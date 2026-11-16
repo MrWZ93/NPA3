@@ -6,6 +6,7 @@ Plot Coordinator - 绘图协调器
 """
 
 import numpy as np
+from gui.styles import MAIN_PLOT_COLOR
 from PyQt6.QtCore import pyqtSignal, Qt
 
 from .base_plot import BasePlot
@@ -229,7 +230,7 @@ class HistogramPlot(BasePlot):
             
             # 绘制直方图
             self.hist_counts, self.hist_bin_edges, _ = self.ax.hist(
-                cleaned_data, bins=bins, alpha=0.7, density=False
+                cleaned_data, bins=bins, alpha=0.7, density=False, color=MAIN_PLOT_COLOR
             )
             
             # 计算bin中心点

@@ -349,19 +349,7 @@ class HistogramUIBuilder:
         splitter.setHandleWidth(8)  # 设置分割柄宽度
         
         # 设置分割器样式，使其更美观
-        splitter.setStyleSheet("""
-            QSplitter::handle {
-                background-color: #e0e0e0;
-                border: 1px solid #c0c0c0;
-                border-radius: 2px;
-            }
-            QSplitter::handle:hover {
-                background-color: #d0d0d0;
-            }
-            QSplitter::handle:pressed {
-                background-color: #b0b0b0;
-            }
-        """)
+        splitter.setStyleSheet("")
         
         # 上半部分：Gaussian Fit Results
         fit_results_section = self._create_fit_results_section()

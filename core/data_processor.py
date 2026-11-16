@@ -141,6 +141,13 @@ class TrimProcessor(DataProcessorBase):
             channels_to_process = [selected_channel] if selected_channel else data.keys()
             has_time_channel = "Time" in data
             
+            # 改变数据长度的裁切（正剪切、负剪切的"删除平移"）必须作用于所有通道：
+            # 各通道共用同一条时间轴，只裁一个通道会导致通道长度不一致，
+            # 被裁切的通道在共享的 X 轴上只占一小段。
+            changes_length = (trim_mode == "positive" or negative_strategy == "delete_shift")
+            if changes_length:
+                channels_to_process = list(data.keys())
+            
             # 如果没有Time通道但有current_time_axis，且是正剪切，需要创建保持原始时间轴的Time通道
             if not has_time_channel and current_time_axis is not None and trim_mode == "positive":
                 # 计算裁切区间的索引
@@ -1048,6 +1055,94 @@ class BaselineCorrectionProcessor(DataProcessorBase):
         return fitted_baseline
 
 
+class ConductanceProcessor(DataProcessorBase):
+    """
+    电流 -> 电导换算：G = I / V
+
+    参数 (params):
+        current_channel   电流通道名
+        current_scale     电流单位换算到安培的系数 (nA -> 1e-9)
+        voltage_source    "constant" | "channel_mean" | "channel"
+        voltage_value     恒定电压数值 (voltage_source == "constant")
+        voltage_channel   电压通道名 (voltage_source 为 channel_mean / channel)
+        voltage_scale     电压单位换算到伏特的系数 (mV -> 1e-3)
+        output_scale      西门子换算到输出单位的系数 (nS -> 1e9)
+        output_unit       输出单位名称，用于通道命名
+        keep_current      是否保留原电流通道
+
+    结果作为新通道加入数据，原有通道不被修改。
+    """
+    
+    # 逐点相除时，|V| 小于"电压最大绝对值 × 该比例"的点没有意义，结果记为 NaN
+    MIN_VOLTAGE_FRACTION = 1e-3
+    
+    def process(self, data, params, current_time_axis=None):
+        if not isinstance(data, dict):
+            raise ValueError("Conductance conversion needs named channels")
+        
+        current_channel = params.get("current_channel")
+        if current_channel not in data or not isinstance(data[current_channel], np.ndarray):
+            raise ValueError(f"Current channel not found: {current_channel}")
+        
+        current_A = np.asarray(data[current_channel], dtype=float) * float(params.get("current_scale", 1e-9))
+        v_scale = float(params.get("voltage_scale", 1e-3))
+        source = params.get("voltage_source", "constant")
+        
+        if source == "constant":
+            voltage_V = float(params.get("voltage_value", 0.0)) * v_scale
+            if voltage_V == 0:
+                raise ValueError("Voltage must not be zero")
+            conductance_S = current_A / voltage_V
+            voltage_note = f"V = {voltage_V:.6g} V (constant)"
+        else:
+            voltage_channel = params.get("voltage_channel")
+            if voltage_channel not in data or not isinstance(data[voltage_channel], np.ndarray):
+                raise ValueError(f"Voltage channel not found: {voltage_channel}")
+            if voltage_channel == current_channel:
+                raise ValueError("Voltage and current must be different channels")
+            voltage_V = np.asarray(data[voltage_channel], dtype=float) * v_scale
+            if len(voltage_V) != len(current_A):
+                raise ValueError("Voltage and current channels have different lengths")
+            
+            if source == "channel_mean":
+                mean_V = float(np.nanmean(voltage_V))
+                if mean_V == 0 or not np.isfinite(mean_V):
+                    raise ValueError("Mean of the voltage channel is zero")
+                conductance_S = current_A / mean_V
+                voltage_note = f"V = mean of {voltage_channel} = {mean_V:.6g} V"
+            else:  # 逐点相除
+                v_max = float(np.nanmax(np.abs(voltage_V))) if len(voltage_V) else 0.0
+                if v_max == 0:
+                    raise ValueError("Voltage channel is zero everywhere")
+                valid = np.abs(voltage_V) >= v_max * self.MIN_VOLTAGE_FRACTION
+                conductance_S = np.full(len(current_A), np.nan)
+                conductance_S[valid] = current_A[valid] / voltage_V[valid]
+                voltage_note = f"V = {voltage_channel} (point by point)"
+        
+        output_unit = params.get("output_unit", "nS")
+        conductance = conductance_S * float(params.get("output_scale", 1e9))
+        
+        # 通道命名：沿用电流通道的分组前缀，例如 "Dev1/Current (nA)" -> "Dev1/Conductance (nS)"
+        prefix = current_channel.rsplit("/", 1)[0] + "/" if "/" in current_channel else ""
+        name, n = f"{prefix}Conductance ({output_unit})", 2
+        while name in data:
+            name = f"{prefix}Conductance {n} ({output_unit})"
+            n += 1
+        
+        keep_current = params.get("keep_current", True)
+        processed = {}
+        for channel, values in data.items():
+            if channel == current_channel:
+                if keep_current:
+                    processed[channel] = values
+                processed[name] = conductance   # 新通道紧跟在电流通道的位置
+            else:
+                processed[channel] = values
+        
+        self.last_info = f"{name} = {current_channel} / V, {voltage_note}"
+        return processed
+
+
 class FileDataProcessor:
     """文件数据处理类 - 重构版本"""
     def __init__(self):
@@ -1064,6 +1159,7 @@ class FileDataProcessor:
         self.baseline_processor = BaselineCorrectionProcessor()
         self.harmonic_processor = HarmonicFitProcessor()
         self.combo_processor = ComboFilterProcessor(self.harmonic_processor, self.filter_processor)
+        self.conductance_processor = ConductanceProcessor()
         
         # 设置采样率
         self._update_processors_sampling_rate()
@@ -1481,6 +1577,9 @@ class FileDataProcessor:
             elif operation == "基线校正":
                 processed_data = self.baseline_processor.process(self.current_data, params, current_time_axis)
             
+            elif operation == "Conductance":
+                processed_data = self.conductance_processor.process(self.current_data, params, current_time_axis)
+            
             else:
                 return False, None, f"Unknown operation: {operation}"
             
@@ -1509,6 +1608,8 @@ class FileDataProcessor:
     
     def _build_success_message(self, operation, params, processed_data):
         """构建成功处理的消息"""
+        if operation == "Conductance":
+            return f"Conductance channel added: {getattr(self.conductance_processor, 'last_info', '')}"
         if operation in ["Combo_Filter", "组合滤波"]:
             return "Combo filter applied successfully (Harmonic fit + Zero-phase low-pass)"
         elif operation in ["Harmonic_Fit", "工频谐波拟合"]:

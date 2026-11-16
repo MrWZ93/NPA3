@@ -39,6 +39,10 @@ class HistogramDialog(QDialog):
         self.resize(*DialogConfig.INITIAL_SIZE)
         self.setMinimumSize(*DialogConfig.MINIMUM_SIZE)
         
+        # 与主界面统一的外观
+        from gui.styles import dialog_style
+        self.setStyleSheet(dialog_style())
+        
         # 主布局
         self.main_layout = QVBoxLayout(self)
         self.main_layout.setContentsMargins(*DialogConfig.MAIN_MARGINS)

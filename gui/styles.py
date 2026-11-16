@@ -378,6 +378,11 @@ UI = {
 
 # 主界面曲线线宽（只在 DataVisualizer 中使用，不改全局 PLOT_STYLE）
 MAIN_PLOT_LINEWIDTH = 0.8
+# 主界面曲线颜色：低饱和的蓝青色，白底上对比度约 4.3:1，长时间观看不刺眼。
+# MAIN_PLOT_PALETTE 是与之配套的一组颜色（已用色觉障碍可分辨性检查过相邻配色），
+# 目前所有通道都用第一个颜色；如需每个通道不同颜色，可按通道序号取用。
+MAIN_PLOT_PALETTE = ["#2181a8", "#d0794a", "#5a68b5", "#a8861c", "#1c7d57", "#c56d9a", "#a9423f"]
+MAIN_PLOT_COLOR = MAIN_PLOT_PALETTE[0]
 MAIN_PLOT_GRID_COLOR = "#e9ebef"
 
 MAIN_WINDOW_STYLE = f"""
@@ -578,6 +583,11 @@ QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
     background-color: {UI["hover"]};
 }}
 
+QLineEdit:disabled, QTextEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled {{
+    background-color: {UI["bg"]};
+    color: #a3aab4;
+}}
+
 QLineEdit:read-only {{
     background-color: {UI["bg"]};
     color: {UI["muted"]};
@@ -765,3 +775,162 @@ def main_window_style():
     """返回主界面样式表（填入箭头图标路径）。"""
     up, down = _ensure_arrow_icons()
     return MAIN_WINDOW_STYLE.replace("__ARROW_UP__", up).replace("__ARROW_DOWN__", down)
+
+
+# ============================================================================
+# 分析对话框样式 (v3.4)：与主界面同一套配色，用于 Histogram / Curve Fit 对话框
+# ============================================================================
+DIALOG_EXTRA_STYLE = f"""
+QDialog {{
+    background-color: {UI["bg"]};
+}}
+
+QGroupBox {{
+    margin-top: 20px;
+    padding: 6px 4px 4px 4px;
+}}
+
+QGroupBox::title {{
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 2px;
+    top: 3px;
+    padding: 0px;
+    color: {UI["muted"]};
+    font-size: 11px;
+    font-weight: 600;
+    background: transparent;
+}}
+
+QGroupBox[flat="true"] {{
+    border: none;
+    background: transparent;
+    padding: 2px 0px 0px 0px;
+}}
+
+QTabWidget QToolBar {{
+    background-color: {UI["surface"]};
+}}
+
+QPushButton[variant="danger"] {{
+    background-color: {UI["surface"]};
+    color: #b3372f;
+    border: 1px solid #e3b4b0;
+}}
+
+QPushButton[variant="danger"]:hover {{
+    background-color: #fbeceb;
+}}
+
+QToolButton {{
+    background-color: {UI["surface"]};
+    color: {UI["text"]};
+    border: 1px solid {UI["border_strong"]};
+    border-radius: 5px;
+    padding: 2px 6px;
+}}
+
+QToolButton:hover {{
+    background-color: {UI["hover"]};
+}}
+
+QTabWidget::pane {{
+    border: 1px solid {UI["border"]};
+    border-radius: 8px;
+    background-color: {UI["surface"]};
+    top: -1px;
+}}
+
+QTabBar::tab {{
+    padding: 6px 12px;
+}}
+
+QSlider::groove:horizontal {{
+    height: 4px;
+    background: {UI["border"]};
+    border-radius: 2px;
+}}
+
+QSlider::sub-page:horizontal {{
+    background: {UI["accent"]};
+    border-radius: 2px;
+}}
+
+QSlider::handle:horizontal {{
+    background: {UI["surface"]};
+    border: 1px solid {UI["border_strong"]};
+    width: 12px;
+    height: 12px;
+    margin: -5px 0;
+    border-radius: 6px;
+}}
+
+QSplitter::handle:horizontal {{
+    width: 5px;
+}}
+
+QSplitter::handle:vertical {{
+    height: 5px;
+}}
+
+QStatusBar {{
+    background-color: {UI["surface"]};
+    color: {UI["muted"]};
+    border-top: 1px solid {UI["border"]};
+    font-size: 12px;
+}}
+
+QScrollBar:vertical {{
+    border: none;
+    background: transparent;
+    width: 8px;
+}}
+
+QScrollBar::handle:vertical {{
+    background-color: #c9ced6;
+    min-height: 30px;
+    border-radius: 4px;
+}}
+
+QTextEdit, QPlainTextEdit {{
+    border: 1px solid {UI["border"]};
+    border-radius: 8px;
+    background-color: {UI["surface"]};
+}}
+"""
+
+
+def dialog_style():
+    """分析对话框使用的样式表：主界面样式 + 对话框补充。"""
+    return main_window_style() + DIALOG_EXTRA_STYLE
+
+
+def button_css(kind="normal"):
+    """给仍然通过 setStyleSheet 设置外观的按钮用的样式片段（与 UI 配色一致）。"""
+    base = f"""
+        QPushButton {{
+            border-radius: 6px;
+            padding: 5px 10px;
+            font-weight: normal;
+            font-size: 12px;
+            background-color: {UI["surface"]};
+            color: {UI["text"]};
+            border: 1px solid {UI["border_strong"]};
+        }}
+        QPushButton:hover {{ background-color: {UI["hover"]}; }}
+        QPushButton:pressed {{ background-color: #dfe3e9; }}
+        QPushButton:checked {{ background-color: {UI["accent_soft"]}; border-color: #c5d6f7; color: {UI["accent_text"]}; }}
+        QPushButton:disabled {{ background-color: {UI["bg"]}; color: #a3aab4; border-color: {UI["border"]}; }}
+    """
+    if kind == "primary":
+        base += f"""
+        QPushButton {{ background-color: {UI["accent"]}; color: white; border: 1px solid {UI["accent"]}; font-weight: 600; }}
+        QPushButton:hover {{ background-color: {UI["accent_hover"]}; }}
+        QPushButton:pressed {{ background-color: {UI["accent_hover"]}; }}
+        """
+    elif kind == "danger":
+        base += """
+        QPushButton { color: #b3372f; border: 1px solid #e3b4b0; }
+        QPushButton:hover { background-color: #fbeceb; }
+        """
+    return base

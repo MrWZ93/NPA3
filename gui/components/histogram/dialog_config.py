@@ -10,7 +10,7 @@ class DialogConfig:
     """对话框配置类"""
     
     # 窗口配置
-    WINDOW_TITLE = "Histogram Analysis - Enhanced"
+    WINDOW_TITLE = "Histogram Analysis"
     WINDOW_ICON = ""  # 移除emoji，使用空字符串或实际图标路径
     INITIAL_SIZE = (1200, 850)
     MINIMUM_SIZE = (900, 600)
@@ -20,10 +20,10 @@ class DialogConfig:
     MAIN_SPACING = 5
     
     # 面板宽度
-    SIDE_PANEL_WIDTH = 250
+    SIDE_PANEL_WIDTH = 270
     
     # 分割器比例 (左:中:右)
-    SPLITTER_SIZES = [250, 900, 250]
+    SPLITTER_SIZES = [270, 880, 270]
     
     # 面板样式
     PANEL_MARGINS = (6, 6, 6, 6)
@@ -50,8 +50,8 @@ class DialogConfig:
     
     # 状态栏配置
     STATUS_BAR_HEIGHT = 24
-    STATUS_BAR_BACKGROUND = "rgb(44, 62, 80)"  # 改为Main window一致的颜色
-    STATUS_BAR_TEXT_COLOR = "white"  # 改为白色字体
+    STATUS_BAR_BACKGROUND = "#ffffff"  # 改为Main window一致的颜色
+    STATUS_BAR_TEXT_COLOR = "#6b7480"  # 改为白色字体
     
     # 状态消息
     STATUS_MESSAGES = {
@@ -87,9 +87,9 @@ class UITexts:
     """UI文本常量"""
     
     # 组标题
-    FILE_CONTROL = "File & Data Control"
+    FILE_CONTROL = "Data"
     DISPLAY_SETTINGS = "Display Settings"
-    EXPORT_TOOLS = "Export & Tools"
+    EXPORT_TOOLS = "Export"
     FIT_RESULTS = "Gaussian Fit Results"
     CURSOR_MANAGEMENT = "Cursor Management"
     
@@ -114,127 +114,22 @@ class UITexts:
 
 
 class StyleSheets:
-    """样式表常量"""
+    """样式表常量。外观统一由 gui.styles.dialog_style() 控制，这里只保留按钮的三种类型。"""
     
     @staticmethod
     def get_button_style(button_type='normal'):
         """获取按钮样式"""
-        base_style = """
-            QPushButton {
-                border: none;
-                border-radius: 4px;
-                padding: 6px 12px;
-                font-weight: bold;
-                font-size: 11px;
-                min-height: 16px;
-            }
-            QPushButton:disabled {
-                background-color: #cccccc;
-                color: #666666;
-            }
-        """
-        
-        if button_type == 'danger':
-            return base_style + """
-                QPushButton {
-                    background-color: #f44336;
-                    color: white;
-                }
-                QPushButton:hover {
-                    background-color: #da190b;
-                }
-                QPushButton:pressed {
-                    background-color: #c62828;
-                }
-            """
-        elif button_type == 'primary':
-            return base_style + """
-                QPushButton {
-                    background-color: #2196F3;
-                    color: white;
-                }
-                QPushButton:hover {
-                    background-color: #1976D2;
-                }
-                QPushButton:pressed {
-                    background-color: #0D47A1;
-                }
-            """
-        else:  # normal
-            return base_style + """
-                QPushButton {
-                    background-color: #f5f5f5;
-                    color: #333333;
-                    border: 1px solid #cccccc;
-                }
-                QPushButton:hover {
-                    background-color: #e8e8e8;
-                    border-color: #999999;
-                }
-                QPushButton:pressed {
-                    background-color: #d4d4d4;
-                }
-                QPushButton:disabled {
-                    background-color: #f9f9f9;
-                    color: #999999;
-                    border-color: #e0e0e0;
-                }
-            """
+        from gui.styles import button_css
+        return button_css(button_type)
     
     @staticmethod
     def get_groupbox_style():
-        """获取群组框样式"""
-        return """
-            QGroupBox {
-                font-weight: bold;
-                font-size: 11px;
-                border: 1px solid #d0d0d0;
-                border-radius: 6px;
-                margin-top: 6px;
-                padding-top: 8px;
-                color: #2c3e50;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 8px;
-                padding: 0 6px 0 6px;
-                background-color: white;
-            }
-        """
+        return ""
     
     @staticmethod
     def get_tabwidget_style():
-        """获取标签页控件样式"""
-        return """
-            QTabWidget::pane {
-                border: 1px solid #c0c0c0;
-                border-radius: 4px;
-                background-color: white;
-            }
-            QTabBar::tab {
-                background-color: #f0f0f0;
-                border: 1px solid #c0c0c0;
-                padding: 6px 12px;
-                margin-right: 2px;
-                border-radius: 4px 4px 0px 0px;
-            }
-            QTabBar::tab:selected {
-                background-color: white;
-                border-bottom-color: white;
-            }
-            QTabBar::tab:hover {
-                background-color: #e0e0e0;
-            }
-        """
+        return ""
     
     @staticmethod
     def get_toolbar_style():
-        """获取工具栏样式"""
-        return """
-            QToolBar {
-                border: none;
-                spacing: 2px;
-                background-color: #f8f9fa;
-                padding: 2px;
-            }
-        """
+        return ""

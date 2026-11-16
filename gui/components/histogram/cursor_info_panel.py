@@ -5,6 +5,7 @@ Cursor Info Panel - Cursor信息面板
 提供cursor信息的显示、选择和删除功能
 """
 
+from gui.styles import button_css
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QListWidget, 
                             QListWidgetItem, QPushButton, QLabel, QDoubleSpinBox,
                             QMessageBox, QGroupBox, QFrame)
@@ -41,57 +42,15 @@ class CursorInfoPanel(QWidget):
         
         # 操作按钮组 - 改为两行布局，确保4个按钮完整显示
         button_group = QGroupBox("Cursor Controls")
-        button_group.setStyleSheet("""
-            QGroupBox {
-                font-weight: bold;
-                font-size: 12px;
-                border: 1px solid #cccccc;
-                border-radius: 5px;
-                margin-top: 8px;
-                padding-top: 8px;
-                min-height: 80px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 8px;
-                padding: 0 5px 0 5px;
-                color: #333333;
-            }
-        """)
+        button_group.setFlat(True)
+        button_group.setStyleSheet("")
         
         button_main_layout = QVBoxLayout()
         button_main_layout.setSpacing(10)  # 增大间距，防止按钮重叠
         button_main_layout.setContentsMargins(8, 12, 8, 12)  # 增大内边距，给按钮更多空间
         
         # 统一的按钮样式 - 增强字体颜色对比度，调整高度
-        button_style = """
-            QPushButton {
-                background-color: #f5f5f5;
-                border: 1px solid #d0d0d0;
-                border-radius: 4px;
-                padding: 6px 6px;
-                font-size: 11px;
-                color: #1a1a1a;
-                min-height: 14px;
-                max-height: 22px;
-                font-weight: 500;
-            }
-            QPushButton:hover {
-                background-color: #e8e8e8;
-                border-color: #b0b0b0;
-                color: #000000;
-            }
-            QPushButton:pressed {
-                background-color: #d4d4d4;
-                border-color: #888888;
-                color: #000000;
-            }
-            QPushButton:disabled {
-                background-color: #f9f9f9;
-                border-color: #e0e0e0;
-                color: #666666;
-            }
-        """
+        button_style = button_css("normal")
         
         # 第一行按钮：Add 和 Delete Selected - 增大间距，避免重叠
         first_row_layout = QHBoxLayout()
@@ -143,22 +102,8 @@ class CursorInfoPanel(QWidget):
         
         # Cursor列表 - 修复高度问题
         cursor_list_group = QGroupBox("Cursor List")
-        cursor_list_group.setStyleSheet("""
-            QGroupBox {
-                font-weight: bold;
-                font-size: 12px;
-                border: 1px solid #cccccc;
-                border-radius: 5px;
-                margin-top: 8px;
-                padding-top: 8px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 8px;
-                padding: 0 5px 0 5px;
-                color: #333333;
-            }
-        """)
+        cursor_list_group.setFlat(True)
+        cursor_list_group.setStyleSheet("")
         
         cursor_list_layout = QVBoxLayout()
         cursor_list_layout.setContentsMargins(8, 8, 8, 8)  # 减小边距
@@ -176,26 +121,7 @@ class CursorInfoPanel(QWidget):
         # 设置大小策略，让组件能够正确适应父容器
         from PyQt6.QtWidgets import QSizePolicy
         self.cursor_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.cursor_list.setStyleSheet("""
-            QListWidget {
-                border: 1px solid #cccccc;
-                border-radius: 4px;
-                background-color: white;
-                selection-background-color: #e3f2fd;
-                font-size: 12px;
-            }
-            QListWidget::item {
-                padding: 8px;
-                border-bottom: 1px solid #f0f0f0;
-            }
-            QListWidget::item:selected {
-                background-color: #e3f2fd;
-                color: #1976d2;
-            }
-            QListWidget::item:hover {
-                background-color: #f5f5f5;
-            }
-        """)
+        self.cursor_list.setStyleSheet("")
         
         cursor_list_layout.addWidget(self.cursor_list, 1)  # 给cursor_list分配更大的权重，让它占据更多空间
         cursor_list_group.setLayout(cursor_list_layout)
@@ -203,20 +129,8 @@ class CursorInfoPanel(QWidget):
         
         # 位置控制组
         position_group = QGroupBox("Position Control")
-        position_group.setStyleSheet("""
-            QGroupBox {
-                font-weight: bold;
-                border: 1px solid #cccccc;
-                border-radius: 5px;
-                margin-top: 8px;
-                padding-top: 8px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 8px;
-                padding: 0 5px 0 5px;
-            }
-        """)
+        position_group.setFlat(True)
+        position_group.setStyleSheet("")
         position_layout = QVBoxLayout()
         
         # 位置标签和输入框
@@ -231,19 +145,7 @@ class CursorInfoPanel(QWidget):
         self.position_spinbox.setSingleStep(0.01)
         self.position_spinbox.valueChanged.connect(self.on_position_changed)
         self.position_spinbox.setEnabled(False)  # 初始状态为禁用
-        self.position_spinbox.setStyleSheet("""
-            QDoubleSpinBox {
-                border: 1px solid #cccccc;
-                border-radius: 4px;
-                padding: 4px;
-                font-size: 11px;
-                background-color: white;
-            }
-            QDoubleSpinBox:disabled {
-                background-color: #f5f5f5;
-                color: #888888;
-            }
-        """)
+        self.position_spinbox.setStyleSheet("")
         pos_row.addWidget(self.position_spinbox)
         
         position_layout.addLayout(pos_row)
@@ -521,30 +423,9 @@ class CursorInfoPanel(QWidget):
             # 在histogram tab中，由于cursor不可见，禁用Position Control
             self.pos_label.setText("Position (Hidden):")
             self.position_spinbox.setEnabled(False)
-            self.position_spinbox.setStyleSheet("""
-                QDoubleSpinBox {
-                    border: 1px solid #cccccc;
-                    border-radius: 4px;
-                    padding: 4px;
-                    font-size: 11px;
-                    background-color: #f5f5f5;
-                    color: #888888;
-                }
-            """)
+            self.position_spinbox.setStyleSheet("")
         else:
             # 在main view中，cursor可见，正常显示Y Position
             self.pos_label.setText("Y Position:")
             # position_spinbox的启用状态由选中状态决定，这里只恢复样式
-            self.position_spinbox.setStyleSheet("""
-                QDoubleSpinBox {
-                    border: 1px solid #cccccc;
-                    border-radius: 4px;
-                    padding: 4px;
-                    font-size: 11px;
-                    background-color: white;
-                }
-                QDoubleSpinBox:disabled {
-                    background-color: #f5f5f5;
-                    color: #888888;
-                }
-            """)
+            self.position_spinbox.setStyleSheet("")

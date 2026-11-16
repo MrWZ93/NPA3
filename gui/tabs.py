@@ -425,7 +425,8 @@ class ProcessingTab(QWidget):
             "High-pass Filter", 
             "AC Notch Filter",  # NEW: Add AC Notch Filter option
             "Combo Filter (60Hz + 10kHz)",  # NEW: 60Hz Harmonics Fit + Zero-phase 10kHz Low-pass
-            "Baseline Correction"
+            "Baseline Correction",
+            "Conductance"   # 电流 -> 电导 (G = I / V)
         ])
         self.operation_combo.currentIndexChanged.connect(self.on_operation_changed)
         
@@ -541,7 +542,8 @@ class ProcessingTab(QWidget):
             "High-pass Filter": "高通滤波", 
             "AC Notch Filter": "AC_Notch_Filter",  # NEW: Add AC Notch Filter mapping
             "Combo Filter (60Hz + 10kHz)": "Combo_Filter",  # NEW: Combo Filter mapping
-            "Baseline Correction": "基线校正"
+            "Baseline Correction": "基线校正",
+            "Conductance": "Conductance"
         }
 
     
@@ -555,6 +557,11 @@ class ProcessingTab(QWidget):
         
         self.param_widgets = {}
         
+        # Conductance 自带电流/电压通道选择，不使用通用的通道选择和滤波对比预览
+        is_conductance = self.operation_combo.currentText() == "Conductance"
+        self.channel_group.setVisible(not is_conductance)
+        self.preview_button.setEnabled(not is_conductance)
+        
         if index == 0:  # "Select operation..."
             self.current_operation = None
             return
@@ -566,7 +573,8 @@ class ProcessingTab(QWidget):
         # 根据操作类型添加相应参数控件
         if self.current_operation == "裁切":  # Trim
             # 添加时间范围说明标签
-            time_range_label = QLabel("Select time range based on x-axis values (0-based)")
+            time_range_label = QLabel("Time range in x-axis values. Trims that change the data length "
+                                      "(Positive Trim, Delete && Shift) always apply to all channels.")
             time_range_label.setProperty("role", "hint")
             time_range_label.setWordWrap(True)
             self.params_layout.addRow("", time_range_label)
@@ -697,6 +705,9 @@ class ProcessingTab(QWidget):
             self.param_widgets["max_harmonic"] = max_harmonic_spin
             
         # NEW: Add Combo Filter (60Hz Harmonics + 10kHz Low-pass) parameter setup
+        elif self.current_operation == "Conductance":
+            self._build_conductance_params()
+        
         elif self.current_operation == "Combo_Filter":
             combo_desc_label = QLabel("Harmonic Sin/Cos Fit (60 Hz + 10 Harmonics) & Zero-Phase Low-pass Filter")
             combo_desc_label.setProperty("role", "hint")
@@ -889,6 +900,164 @@ class ProcessingTab(QWidget):
                 self.negative_strategy_label.setVisible(True)
                 self.param_widgets["negative_strategy"].setVisible(True)
     
+    # ------------------------------------------------------------------
+    # Conductance (G = I / V)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _guess_unit(channel_name, units, default):
+        """从通道名里的 "(nA)" 之类的标注猜测单位"""
+        name = str(channel_name).replace("µ", "μ")
+        for unit in sorted(units, key=len, reverse=True):
+            if f"({unit})" in name or f"[{unit}]" in name:
+                return unit
+        return default
+    
+    def _data_channel_names(self):
+        """当前数据里的通道名（不含 All Channels 和 Time）"""
+        names = [self.channel_combo.itemText(i) for i in range(self.channel_combo.count())]
+        return [n for n in names if n != "All Channels" and n.lower() != "time"]
+    
+    def _build_conductance_params(self):
+        desc = QLabel("G = I / V. Adds a conductance channel; existing channels are not changed. "
+                      "Use Save Results to store it.")
+        desc.setProperty("role", "hint")
+        desc.setWordWrap(True)
+        self.params_layout.addRow("", desc)
+        
+        channels = self._data_channel_names()
+        saved = getattr(self, "_conductance_settings", {})
+        
+        def pick(keywords, fallback_index):
+            for kw in keywords:
+                for ch in channels:
+                    if kw in ch.lower() and "conductance" not in ch.lower():
+                        return ch
+            return channels[min(fallback_index, len(channels) - 1)] if channels else ""
+        
+        # --- 电流 ---
+        current_combo = QComboBox()
+        for ch in channels:
+            current_combo.addItem(ch, ch)
+        default_current = saved.get("current_channel")
+        if default_current not in channels:
+            default_current = pick(["current", "(na)", "(pa)", "(μa)", "(µa)"], 0)
+        current_combo.setCurrentText(default_current)
+        self.params_layout.addRow("Current Channel:", current_combo)
+        self.param_widgets["current_channel"] = current_combo
+        
+        current_units = {"pA": 1e-12, "nA": 1e-9, "μA": 1e-6, "mA": 1e-3, "A": 1.0}
+        current_unit = QComboBox()
+        for unit, scale in current_units.items():
+            current_unit.addItem(unit, scale)
+        current_unit.setCurrentText(saved.get("current_unit") or
+                                    self._guess_unit(default_current, current_units, "nA"))
+        self.params_layout.addRow("Current Unit:", current_unit)
+        self.param_widgets["current_scale"] = current_unit
+        
+        # --- 电压 ---
+        source_combo = QComboBox()
+        source_combo.addItem("Constant value", "constant")
+        source_combo.addItem("Mean of a channel", "channel_mean")
+        source_combo.addItem("Channel, point by point", "channel")
+        self.params_layout.addRow("Voltage From:", source_combo)
+        self.param_widgets["voltage_source"] = source_combo
+        
+        voltage_value = QDoubleSpinBox()
+        voltage_value.setRange(-1e6, 1e6)
+        voltage_value.setDecimals(4)
+        voltage_value.setValue(saved.get("voltage_value", 100.0))
+        voltage_value_label = QLabel("Voltage Value:")
+        self.params_layout.addRow(voltage_value_label, voltage_value)
+        self.param_widgets["voltage_value"] = voltage_value
+        
+        voltage_combo = QComboBox()
+        for ch in channels:
+            voltage_combo.addItem(ch, ch)
+        default_voltage = saved.get("voltage_channel")
+        if default_voltage not in channels:
+            default_voltage = pick(["voltage", "(mv)", "(v)"], 1)
+        voltage_combo.setCurrentText(default_voltage)
+        voltage_channel_label = QLabel("Voltage Channel:")
+        self.params_layout.addRow(voltage_channel_label, voltage_combo)
+        self.param_widgets["voltage_channel"] = voltage_combo
+        
+        voltage_units = {"mV": 1e-3, "V": 1.0}
+        voltage_unit = QComboBox()
+        for unit, scale in voltage_units.items():
+            voltage_unit.addItem(unit, scale)
+        self.params_layout.addRow("Voltage Unit:", voltage_unit)
+        self.param_widgets["voltage_scale"] = voltage_unit
+        
+        # --- 输出 ---
+        output_units = {"pS": 1e12, "nS": 1e9, "μS": 1e6, "mS": 1e3, "S": 1.0}
+        output_unit = QComboBox()
+        for unit, scale in output_units.items():
+            output_unit.addItem(unit, scale)
+        output_unit.setCurrentText(saved.get("output_unit", "nS"))
+        self.params_layout.addRow("Conductance Unit:", output_unit)
+        self.param_widgets["output_scale"] = output_unit
+        
+        keep_check = QCheckBox("Keep the current channel")
+        keep_check.setChecked(saved.get("keep_current", True))
+        self.params_layout.addRow("", keep_check)
+        self.param_widgets["keep_current"] = keep_check
+        
+        # 电压单位按"恒定值 / 通道"分别记忆：恒定值常用 mV，通道的单位取决于采集设置，
+        # 两者混用会让结果差 1000 倍。
+        unit_choice = {
+            "constant": saved.get("voltage_unit_constant", "mV"),
+            "channel": saved.get("voltage_unit_channel"),   # None = 按通道名猜测
+        }
+        self._conductance_unit_choice = unit_choice
+        
+        def source_kind():
+            return "constant" if source_combo.currentData() == "constant" else "channel"
+        
+        def on_unit_chosen(_):
+            unit_choice[source_kind()] = voltage_unit.currentText()
+        
+        voltage_unit.activated.connect(on_unit_chosen)
+        
+        def update_voltage_rows():
+            constant = source_kind() == "constant"
+            voltage_value_label.setVisible(constant)
+            voltage_value.setVisible(constant)
+            voltage_channel_label.setVisible(not constant)
+            voltage_combo.setVisible(not constant)
+            if constant:
+                voltage_unit.setCurrentText(unit_choice["constant"])
+            else:
+                voltage_unit.setCurrentText(
+                    unit_choice["channel"] or
+                    self._guess_unit(voltage_combo.currentText(), voltage_units, "V"))
+        
+        source_index = source_combo.findData(saved.get("voltage_source", "constant"))
+        source_combo.setCurrentIndex(max(source_index, 0))
+        source_combo.currentIndexChanged.connect(lambda _: update_voltage_rows())
+        voltage_combo.currentIndexChanged.connect(lambda _: update_voltage_rows())
+        update_voltage_rows()
+        
+        if len(channels) < 2:
+            source_combo.model().item(1).setEnabled(False)
+            source_combo.model().item(2).setEnabled(False)
+    
+    def _conductance_parameters(self, params):
+        """补充 Conductance 需要的单位名称，并记住本次设置供下次使用"""
+        w = self.param_widgets
+        params["output_unit"] = w["output_scale"].currentText()
+        self._conductance_settings = {
+            "current_channel": w["current_channel"].currentText(),
+            "current_unit": w["current_scale"].currentText(),
+            "voltage_source": w["voltage_source"].currentData(),
+            "voltage_value": w["voltage_value"].value(),
+            "voltage_channel": w["voltage_channel"].currentText(),
+            "voltage_unit_constant": self._conductance_unit_choice["constant"],
+            "voltage_unit_channel": self._conductance_unit_choice["channel"],
+            "output_unit": w["output_scale"].currentText(),
+            "keep_current": w["keep_current"].isChecked(),
+        }
+        return params
+    
     def get_parameters(self):
         """获取当前参数设置"""
         if not self.current_operation:
@@ -945,6 +1114,9 @@ class ProcessingTab(QWidget):
             if hasattr(widget, 'value'):
                 widget_value = widget.value()
                 print(f"**DEBUG UI**: Widget {key} value: {widget_value} (type: {type(widget).__name__})")
+        
+        if self.current_operation == "Conductance":
+            return self._conductance_parameters(params)
         
         # 添加通道选择参数
         selected_channel = self.channel_combo.currentText()

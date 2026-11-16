@@ -78,7 +78,10 @@ class HistogramDataManager:
         channels = []
         
         if isinstance(self.data, dict):
-            channels = list(self.data.keys())
+            # "Time" 是时间轴（例如 Trim 之后生成），不是可分析的数据通道
+            channels = [k for k in self.data.keys() if str(k).lower() != "time"]
+            if not channels:
+                channels = list(self.data.keys())
         elif isinstance(self.data, np.ndarray):
             if self.data.ndim == 1:
                 channels = ["Channel 1"]

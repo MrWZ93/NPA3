@@ -6,6 +6,7 @@ Base Plot - 基础绘图功能
 """
 
 import numpy as np
+from gui.styles import MAIN_PLOT_COLOR
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 import matplotlib.pyplot as plt
@@ -136,7 +137,7 @@ class BasePlot(FigureCanvas):
             return
         
         # 绘制全数据图
-        self.ax1.plot(time_axis, plot_data, linewidth=0.7)
+        self.ax1.plot(time_axis, plot_data, linewidth=0.7, color=MAIN_PLOT_COLOR)
         
         # 设置初始高亮区域
         self._set_initial_highlight_region(data, time_axis)
@@ -201,7 +202,7 @@ class BasePlot(FigureCanvas):
         highlighted_data = self.data_cleaner.clean_data(highlighted_data)
         highlighted_time = time_axis[self.highlight_min:self.highlight_max]
         
-        self.ax2.plot(highlighted_time, highlighted_data, linewidth=0.7)
+        self.ax2.plot(highlighted_time, highlighted_data, linewidth=0.7, color=MAIN_PLOT_COLOR)
     
     def _plot_histogram(self):
         """绘制直方图"""
@@ -212,7 +213,8 @@ class BasePlot(FigureCanvas):
             highlighted_data, 
             bins=self.bins, 
             orientation='horizontal',
-            alpha=0.7
+            alpha=0.7,
+                color=MAIN_PLOT_COLOR
         )
         
         return counts, bins
@@ -305,14 +307,15 @@ class BasePlot(FigureCanvas):
                 return
             
             # 绘制高亮区域数据
-            self.ax2.plot(highlighted_time, highlighted_data, linewidth=0.7)
+            self.ax2.plot(highlighted_time, highlighted_data, linewidth=0.7, color=MAIN_PLOT_COLOR)
             
             # 绘制直方图
             counts, bins, _ = self.ax3.hist(
                 highlighted_data, 
                 bins=self.bins, 
                 orientation='horizontal',
-                alpha=0.7
+                alpha=0.7,
+                color=MAIN_PLOT_COLOR
             )
             
             # 修复：使用更宽松的对数刻度有效性检查

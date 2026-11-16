@@ -15,6 +15,7 @@ import time
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
+from matplotlib.lines import Line2D
 from PyQt6.QtCore import QObject, pyqtSignal, Qt, QTimer
 from PyQt6.QtWidgets import QApplication
 
@@ -106,8 +107,14 @@ class PlotInteractionController(QObject):
         """为所有 Subplot 初始化淡色垂直 Crosshair 虚线"""
         self.crosshair_lines.clear()
         for ax in self.visualizer.axes:
-            line = ax.axvline(x=0, color='#888888', linestyle='--', linewidth=0.8, alpha=0.6, visible=False)
+            # 注意：不能用 ax.axvline(x=0)。它会把 x=0 计入坐标轴的数据范围，
+            # 当数据的时间轴不从 0 开始时（例如 Trim 之后保留原始时间），
+            # 自动缩放会把视图拉到包含 0，数据就只占窗口的一小部分。
+            # add_artist 不参与数据范围计算。
+            line = Line2D([0, 0], [0, 1], transform=ax.get_xaxis_transform(),
+                          color='#888888', linestyle='--', linewidth=0.8, alpha=0.6, visible=False)
             line.set_animated(True)
+            ax.add_artist(line)
             self.crosshair_lines[ax] = line
 
     def push_view_history(self):

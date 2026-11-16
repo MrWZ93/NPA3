@@ -11,7 +11,7 @@ from matplotlib.figure import Figure
 
 # 导入自定义样式
 from gui.styles import (PLOT_STYLE, PLOT_COLORS, COLORS, UI,
-                        MAIN_PLOT_LINEWIDTH, MAIN_PLOT_GRID_COLOR)
+                        MAIN_PLOT_LINEWIDTH, MAIN_PLOT_GRID_COLOR, MAIN_PLOT_COLOR)
 
 # 引入信号机制
 from PyQt6.QtCore import pyqtSignal, QObject
@@ -218,7 +218,7 @@ class DataVisualizer(FigureCanvas):
                             plot_line(ax, values, time_data=time_data,
                                       sampling_rate=self.sampling_rate,
                                       enabled=self.decimation_enabled,
-                                      linewidth=MAIN_PLOT_LINEWIDTH)
+                                      linewidth=MAIN_PLOT_LINEWIDTH, color=MAIN_PLOT_COLOR)
                             
                             # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                             if i == 0:  # 只在第一个通道时存储时间轴
@@ -232,7 +232,7 @@ class DataVisualizer(FigureCanvas):
                             _, time_axis = plot_line(ax, values,
                                                      sampling_rate=self.sampling_rate,
                                                      enabled=self.decimation_enabled,
-                                                     linewidth=MAIN_PLOT_LINEWIDTH)
+                                                     linewidth=MAIN_PLOT_LINEWIDTH, color=MAIN_PLOT_COLOR)
                             
                             # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                             if i == 0:  # 只在第一个通道时存储时间轴
@@ -277,7 +277,7 @@ class DataVisualizer(FigureCanvas):
                     _, time_axis = plot_line(ax, self.data,
                                              sampling_rate=self.sampling_rate,
                                              enabled=self.decimation_enabled,
-                                             linewidth=MAIN_PLOT_LINEWIDTH)
+                                             linewidth=MAIN_PLOT_LINEWIDTH, color=MAIN_PLOT_COLOR)
                     if time_axis is None:
                         time_axis = np.arange(len(self.data)) / self.sampling_rate
                     
@@ -327,7 +327,7 @@ class DataVisualizer(FigureCanvas):
                         _, time_axis = plot_line(ax, self.data[:, i],
                                                  sampling_rate=self.sampling_rate,
                                                  enabled=self.decimation_enabled,
-                                                 linewidth=MAIN_PLOT_LINEWIDTH)
+                                                 linewidth=MAIN_PLOT_LINEWIDTH, color=MAIN_PLOT_COLOR)
                         
                         # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                         if i == 0:  # 只在第一个通道时存储时间轴

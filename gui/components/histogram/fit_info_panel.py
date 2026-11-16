@@ -5,6 +5,7 @@ Fit Info Panel - 拟合信息面板
 提供拟合结果的显示和交互功能
 """
 
+from gui.styles import button_css
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
                             QPushButton, QListWidget, QListWidgetItem, 
                             QAbstractItemView, QMenu, QDialog, QFormLayout,
@@ -223,31 +224,7 @@ class FitInfoPanel(QWidget):
         button_layout.setContentsMargins(0, 8, 0, 8)  # 适当的上下边距
         
         # 更高的按钮样式 - 改善字体颜色对比度
-        button_style = """
-            QPushButton {
-                font-size: 10px;
-                padding: 8px 4px;
-                min-height: 24px;
-                max-height: 32px;
-                border-radius: 4px;
-                background-color: #f0f0f0;
-                border: 1px solid #d0d0d0;
-                color: #333333;  /* 深色字体，提高对比度 */
-            }
-            QPushButton:hover {
-                background-color: #e8e8e8;
-                border-color: #b0b0b0;
-                color: #222222;  /* 悬停时字体更深 */
-            }
-            QPushButton:pressed {
-                background-color: #d4d4d4;
-                color: #000000;  /* 按下时字体最深 */
-            }
-            QPushButton:disabled {
-                background-color: #f9f9f9;
-                color: #999999;
-            }
-        """
+        button_style = button_css("normal")
         
         # 删除选中项按钮 - 更高
         self.delete_selected_btn = QPushButton("Delete Selected")

@@ -893,6 +893,19 @@ class FileExplorerApp(QMainWindow):
 
     def _apply_processed_result(self, operation, processed_data, message, show_info_dialog=True):
         """应用处理结果到主窗口和可视化器"""
+        # 处理后新增的数据通道（例如 Conductance）默认显示出来
+        previous = self.data_processor.current_data
+        if isinstance(processed_data, dict) and isinstance(previous, dict):
+            new_channels = [k for k in processed_data
+                            if k not in previous and str(k).lower() != "time"]
+            if new_channels and self.visualizer.visible_channels:
+                for ch in new_channels:
+                    if ch not in self.visualizer.visible_channels:
+                        self.visualizer.visible_channels.append(ch)
+                selected = self.viz_controls_tab.selected_channels
+                self.viz_controls_tab.selected_channels = selected + [
+                    ch for ch in new_channels if ch not in selected]
+        
         self.processed_data = processed_data
         self.data_processor.current_data = processed_data
         
@@ -918,7 +931,10 @@ class FileExplorerApp(QMainWindow):
         if show_info_dialog:
             QMessageBox.information(self, "Success", message if message == "处理成功" else "Processing successful")
             
-        self.statusBar.showMessage(f"Processing complete: {operation_display}")
+        if operation == "Conductance":
+            self.statusBar.showMessage(message)
+        else:
+            self.statusBar.showMessage(f"Processing complete: {operation_display}")
         
         # 自动建议保存文件名（仅当输入框为空时填入，不覆盖用户自定义内容）
         base_name = os.path.splitext(os.path.basename(self.current_file_path))[0]
@@ -1027,7 +1043,7 @@ class FileExplorerApp(QMainWindow):
         
         # 检查可视化器中的数据
         if hasattr(self, 'visualizer') and hasattr(self.visualizer, 'data') and self.visualizer.data is not None:
-            current_data = self.visualizer.data
+            current_data = self._analysis_data()
             
             # 尝试获取数据标题
             if hasattr(self.visualizer, 'fig') and hasattr(self.visualizer.fig, '_suptitle') and self.visualizer.fig._suptitle:
@@ -1119,6 +1135,15 @@ class FileExplorerApp(QMainWindow):
                               f"{len(selected_channels)} channels"
                 self.statusBar.showMessage(f"Displaying channels: {channel_str}", 3000)
 
+    def _analysis_data(self):
+        """传给各分析对话框的数据：去掉 "Time" 时间轴通道，只保留真正的数据通道"""
+        data = self.visualizer.data
+        if isinstance(data, dict):
+            channels = {k: v for k, v in data.items() if str(k).lower() != "time"}
+            if channels:
+                return channels
+        return data
+    
     def open_curve_fitter(self):
         """打开曲线拟合工具"""
         # 创建拟合对话框（不强制要求已加载数据——用户可通过文件浏览器选择文件）
@@ -1126,7 +1151,7 @@ class FileExplorerApp(QMainWindow):
         
         # 如果主窗口已有数据，自动传入
         if hasattr(self.visualizer, 'data') and self.visualizer.data is not None:
-            dialog.set_data(self.visualizer.data)
+            dialog.set_data(self._analysis_data())
         
         # 显示对话框
         dialog.exec()
@@ -1145,7 +1170,7 @@ class FileExplorerApp(QMainWindow):
         if hasattr(self, 'spikes_detector_dialog') and self.spikes_detector_dialog is not None:
             # 更新数据（以防用户加载了新文件）并传递文件路径
             self.spikes_detector_dialog.set_data(
-                self.visualizer.data, 
+                self._analysis_data(), 
                 self.visualizer.sampling_rate,
                 source_file_path=self.current_file_path
             )
@@ -1158,7 +1183,7 @@ class FileExplorerApp(QMainWindow):
             
             # 设置数据、采样率和文件路径
             self.spikes_detector_dialog.set_data(
-                self.visualizer.data, 
+                self._analysis_data(), 
                 self.visualizer.sampling_rate,
                 source_file_path=self.current_file_path
             )
@@ -1175,13 +1200,13 @@ class FileExplorerApp(QMainWindow):
             
         # 如果对话框已存在，则显示并激活它，同时更新数据
         if hasattr(self, 'histogram_dialog') and self.histogram_dialog is not None:
-            self.histogram_dialog.set_data(self.visualizer.data, self.visualizer.sampling_rate)
+            self.histogram_dialog.set_data(self._analysis_data(), self.visualizer.sampling_rate)
             self.histogram_dialog.show()
             self.histogram_dialog.raise_()
             self.histogram_dialog.activateWindow()
         else:
             self.histogram_dialog = HistogramDialog(self)
-            self.histogram_dialog.set_data(self.visualizer.data, self.visualizer.sampling_rate)
+            self.histogram_dialog.set_data(self._analysis_data(), self.visualizer.sampling_rate)
             self.histogram_dialog.show()
             self.histogram_dialog.raise_()
             self.histogram_dialog.activateWindow()

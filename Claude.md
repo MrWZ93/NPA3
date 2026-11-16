@@ -4,7 +4,7 @@
 
 **项目名称：** NPA3 - Neural Physics Data Visualization and Analysis Tool  
 **开发者：** mr.curlyw (zwang094@fiu.edu)  
-**当前版本：** 3.3 (分支 `ui_polish`，基于 `plot_decimation`，均未合并到 main)  
+**当前版本：** 3.4 (分支 `v3.4_conductance_dialogs`，基于 `ui_polish` ← `plot_decimation`，均未合并到 main)  
 **项目性质：** 个人持续优化项目  
 **最后更新：** 2025-09-03  
 **开发语言：** Python 3.13  
@@ -105,7 +105,8 @@ NPA3/
 | v3.1 | 已提交，tag `v3.1` (main) | 组合滤波、滤波前后对比预览；大数据绘图优化前的基线 |
 | v3.2 | 分支 `plot_decimation`，待真实 TDMS 数据验证后合并 | 主界面 min-max 降采样绘图 (`core/plot_decimation.py`) |
 | v3.3 | 分支 `ui_polish`（基于 `plot_decimation`），待在 macOS 上实际查看后合并 | 主界面样式与布局精简 |
-| v3.4 | 计划中，视 v3.2 实测效果决定是否需要 | 后台线程载入文件 + 最近文件缓存 + 预读下一个文件 |
+| v3.4 | 分支 `v3.4_conductance_dialogs`（基于 `ui_polish`），待实际使用验证后合并 | Trim 显示 bug 修复、曲线颜色、Conductance 换算、Histogram 外观、Curve Fit 重做 |
+| v3.5 | 计划中，视 v3.2 实测效果决定是否需要 | 后台线程载入文件 + 最近文件缓存 + 预读下一个文件 |
 
 ### v3.2 说明：min-max 降采样绘图
 - 只影响主界面曲线的显示。`DataVisualizer.data` / `FileDataProcessor.current_data` 始终是完整数据，处理、分析、保存均不受影响。
@@ -122,6 +123,15 @@ NPA3/
 - 版本号统一在 `gui/__init__.py` 的 `APP_VERSION`。
 - 顺带修复：View 标签页的通道列表现在正确显示选中状态并保留已应用的选择；TDMS 的 Info 中 Channels 显示通道数（原来显示的是组数，现另列 Groups）。
 - 下拉框/数字框的箭头图标在首次启动时生成到 `~/.npa/ui_icons/`。
+
+### v3.4 说明
+- **Trim 后数据只占窗口一小部分（bug）**：原因是十字准星用 `ax.axvline(x=0)` 创建，x=0 被计入坐标轴数据范围；Trim 后时间轴不从 0 开始，自动缩放就把视图拉到包含 0。改为不参与数据范围的 `add_artist`（`core/plot_interaction_controller.py`）。
+- **Trim 生成的 `Time` 通道**：传给 Histogram / Curve Fit / Spikes / PSD 的数据不再包含 `Time`（`main_window._analysis_data`），Histogram 不会再把时间轴当成默认数据通道。
+- **Trim 作用范围**：改变数据长度的裁切（Positive Trim、Delete & Shift）始终作用于所有通道，避免通道长度不一致。
+- **曲线颜色**：主界面和 Histogram 的曲线改为 `MAIN_PLOT_COLOR = #2181a8`（`gui/styles.py`，配套色板 `MAIN_PLOT_PALETTE`）。
+- **Conductance**：Process 标签页新增操作 `Conductance`（G = I / V，`ConductanceProcessor`）。电压可选恒定值 / 通道均值 / 通道逐点；结果作为新通道加入，可用 Save Results 保存。测试：`tests/test_conductance.py`。
+- **Histogram 对话框**：改用与主界面一致的样式（`gui.styles.dialog_style()`），布局和功能不变。
+- **Curve Fit 对话框**：重做为单窗口。载入后自动拟合全范围，在原始数据图上拖动即按所选区间重新拟合；I-V 图和结果在同一窗口；通道/单位/κ/θ 修改后自动保存；对比曲线在右下列表。拟合公式和结果数值与旧版一致。导出 CSV 的数值现在与表头单位一致（旧版在选 mV/pA 时表头与数值不符）。
 
 ## 最新开发进展
 

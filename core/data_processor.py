@@ -74,6 +74,20 @@ class DataProcessorBase:
             if cutoff_hz >= nyquist:
                 return False, f"Cutoff frequency must be less than Nyquist frequency ({nyquist} Hz)"
         
+        elif operation in ["Combo_Filter", "组合滤波"]:
+            if params.get("apply_lowpass", True):
+                cutoff_hz = params.get("cutoff_hz", 10000)
+                nyquist = sampling_rate / 2
+                if cutoff_hz <= 0:
+                    return False, "Cutoff frequency must be positive"
+                if cutoff_hz >= nyquist:
+                    return False, f"Cutoff frequency must be less than Nyquist frequency ({nyquist} Hz)"
+        
+        elif operation in ["Harmonic_Fit", "工频谐波拟合"]:
+            base_freq = params.get("power_frequency", 60)
+            if base_freq <= 0:
+                return False, "Power frequency must be positive"
+        
         elif operation == "基线校正":
             fit_start = params.get("fit_start_time", 0)
             fit_end = params.get("fit_end_time", 6)
@@ -425,10 +439,10 @@ class TrimProcessor(DataProcessorBase):
 
 
 class FilterProcessor(DataProcessorBase):
-    """滤波处理器"""
+    """滤波处理器 - 支持零相位 SOS (sosfiltfilt) 和标准 IIR 滤波"""
     
     def design_filter(self, filter_type, cutoff_hz, sampling_rate, order=4):
-        """设计滤波器"""
+        """设计传统滤波器 (b, a)"""
         nyquist = sampling_rate / 2
         
         # 安全检查：确保截止频率小于奈奎斯特频率
@@ -443,9 +457,20 @@ class FilterProcessor(DataProcessorBase):
             return b, a
         except Exception as e:
             raise ValueError(f"滤波器设计失败: {str(e)}")
+
+    def design_sos_filter(self, filter_type, cutoff_hz, sampling_rate, order=4):
+        """设计零相位SOS滤波器 (Second-Order Sections，数值稳定性更高)"""
+        nyquist = sampling_rate / 2.0
+        if cutoff_hz >= nyquist:
+            cutoff_hz = 0.99 * nyquist
+        try:
+            sos = signal.butter(order, cutoff_hz, btype=filter_type, output='sos', fs=sampling_rate)
+            return sos
+        except Exception as e:
+            raise ValueError(f"SOS滤波器设计失败: {str(e)}")
     
     def apply_filter(self, data, b, a):
-        """应用滤波器"""
+        """应用滤波器 (filtfilt)"""
         if data.ndim == 1:
             return signal.filtfilt(b, a, data)
         else:
@@ -454,27 +479,49 @@ class FilterProcessor(DataProcessorBase):
             for i in range(data.shape[1]):
                 filtered_data[:, i] = signal.filtfilt(b, a, data[:, i])
             return filtered_data
+
+    def apply_sos_filter(self, data, sos):
+        """应用零相位SOS滤波器 (sosfiltfilt)"""
+        if data.ndim == 1:
+            return signal.sosfiltfilt(sos, data)
+        else:
+            filtered_data = np.zeros_like(data)
+            for i in range(data.shape[1]):
+                filtered_data[:, i] = signal.sosfiltfilt(sos, data[:, i])
+            return filtered_data
     
     def process_lowpass(self, data, params, current_time_axis=None):
-        """低通滤波处理"""
+        """低通滤波处理 (默认采用零相位 sosfiltfilt)"""
         cutoff_hz = params.get("cutoff_hz", 1000)
         sampling_rate = params.get("sampling_rate", self.sampling_rate)
         selected_channel = params.get("channel", None)
+        order = int(params.get("order", 4))
+        use_sos = params.get("use_sos", True)
         
-        b, a = self.design_filter('low', cutoff_hz, sampling_rate)
-        return self._apply_filter_to_data(data, b, a, selected_channel)
+        if use_sos:
+            sos = self.design_sos_filter('low', cutoff_hz, sampling_rate, order=order)
+            return self._apply_sos_to_data(data, sos, selected_channel)
+        else:
+            b, a = self.design_filter('low', cutoff_hz, sampling_rate, order=order)
+            return self._apply_filter_to_data(data, b, a, selected_channel)
     
     def process_highpass(self, data, params, current_time_axis=None):
-        """高通滤波处理"""
+        """高通滤波处理 (默认采用零相位 sosfiltfilt)"""
         cutoff_hz = params.get("cutoff_hz", 1000)
         sampling_rate = params.get("sampling_rate", self.sampling_rate)
         selected_channel = params.get("channel", None)
+        order = int(params.get("order", 4))
+        use_sos = params.get("use_sos", True)
         
-        b, a = self.design_filter('high', cutoff_hz, sampling_rate)
-        return self._apply_filter_to_data(data, b, a, selected_channel)
+        if use_sos:
+            sos = self.design_sos_filter('high', cutoff_hz, sampling_rate, order=order)
+            return self._apply_sos_to_data(data, sos, selected_channel)
+        else:
+            b, a = self.design_filter('high', cutoff_hz, sampling_rate, order=order)
+            return self._apply_filter_to_data(data, b, a, selected_channel)
     
     def _apply_filter_to_data(self, data, b, a, selected_channel=None):
-        """将滤波器应用到数据"""
+        """将传统滤波器应用到数据"""
         processed_data = {}
         
         if isinstance(data, dict):
@@ -500,6 +547,178 @@ class FilterProcessor(DataProcessorBase):
             processed_data = self.apply_filter(data, b, a)
         
         return processed_data
+
+    def _apply_sos_to_data(self, data, sos, selected_channel=None):
+        """将SOS零相位滤波器应用到数据"""
+        processed_data = {}
+        
+        if isinstance(data, dict):
+            channels_to_process = [selected_channel] if selected_channel else data.keys()
+            
+            for channel in data.keys():
+                channel_data = data[channel]
+                
+                if channel in channels_to_process or channel == "Time":
+                    if isinstance(channel_data, np.ndarray):
+                        if channel == "Time":
+                            # 时间通道不进行滤波
+                            processed_data[channel] = channel_data.copy()
+                        else:
+                            # 应用零相位滤波
+                            processed_data[channel] = signal.sosfiltfilt(sos, channel_data)
+                    else:
+                        processed_data[channel] = channel_data
+                else:
+                    processed_data[channel] = channel_data
+        
+        elif isinstance(data, np.ndarray):
+            processed_data = self.apply_sos_filter(data, sos)
+        
+        return processed_data
+
+
+class HarmonicFitProcessor(DataProcessorBase):
+    """
+    工频谐波拟合消除处理器 (非 Notch 陷波器)
+    对信号每段拟合 60 Hz (或 50 Hz) 及其前 10 次谐波的 sin/cos 并直接相减。
+    彻底避免传统 Notch 滤波器的边沿振铃 (Ringing) 效应，完美保留快沿事件幅度和上升时间。
+    """
+    
+    def remove_harmonics_1d(self, data, sampling_rate, base_freq=60.0, num_harmonics=10, segment_duration=1.0):
+        """
+        对单通道一维数据按段拟合 base_freq 及其前 num_harmonics 次谐波的 sin/cos，并直接相减。
+        """
+        if not isinstance(data, np.ndarray) or data.size == 0:
+            return data
+            
+        data_clean = data.copy().astype(np.float64)
+        n_samples = len(data_clean)
+        nyquist = sampling_rate / 2.0
+        
+        # 筛选低于奈奎斯特频率的有效谐波
+        valid_harmonics = [k for k in range(1, num_harmonics + 1) if k * base_freq < nyquist * 0.95]
+        if not valid_harmonics:
+            return data_clean
+            
+        # 计算每段的周期数与点数（确保每段包含整数个 base_freq 周期，消除频谱泄漏）
+        n_cycles = max(1, int(round(segment_duration * base_freq)))
+        L = int(round(n_cycles * sampling_rate / base_freq))
+        if L > n_samples:
+            L = n_samples
+            
+        t_seg = np.arange(L) / sampling_rate
+        t_centered = t_seg - np.mean(t_seg)
+        cols = [np.ones(L), t_centered]
+        for k in valid_harmonics:
+            cols.append(np.cos(2 * np.pi * k * base_freq * t_seg))
+            cols.append(np.sin(2 * np.pi * k * base_freq * t_seg))
+        X = np.column_stack(cols)
+        
+        with np.errstate(all='ignore'):
+            try:
+                XtX_inv_Xt = np.linalg.pinv(X)
+            except Exception:
+                XtX_inv_Xt = np.linalg.lstsq(X, np.eye(L), rcond=None)[0]
+                
+            num_full_segs = n_samples // L
+            for i in range(num_full_segs):
+                s = i * L
+                e = s + L
+                seg = data_clean[s:e]
+                coeffs = XtX_inv_Xt @ seg
+                # 只减去谐波分量 (索引 2:)，保留常数基线与慢趋势项
+                hum_fit = X[:, 2:] @ coeffs[2:]
+                data_clean[s:e] -= hum_fit
+                
+            # 处理尾部不足一个标准分段的剩余样本
+            if num_full_segs * L < n_samples:
+                s = num_full_segs * L
+                seg_rem = data_clean[s:]
+                L_rem = len(seg_rem)
+                if L_rem > len(valid_harmonics) * 2 + 2:
+                    t_rem = np.arange(L_rem) / sampling_rate
+                    t_rem_c = t_rem - np.mean(t_rem)
+                    cols_rem = [np.ones(L_rem), t_rem_c]
+                    for k in valid_harmonics:
+                        cols_rem.append(np.cos(2 * np.pi * k * base_freq * t_rem))
+                        cols_rem.append(np.sin(2 * np.pi * k * base_freq * t_rem))
+                    X_rem = np.column_stack(cols_rem)
+                    coeffs_rem = np.linalg.lstsq(X_rem, seg_rem, rcond=None)[0]
+                    hum_rem = X_rem[:, 2:] @ coeffs_rem[2:]
+                    data_clean[s:] -= hum_rem
+                    
+        return data_clean
+        
+    def process_harmonic_fit(self, data, params, current_time_axis=None):
+        """工频谐波拟合处理接口"""
+        base_freq = float(params.get("power_frequency", 60.0))
+        num_harmonics = int(params.get("harmonics_count", 10))
+        segment_duration = float(params.get("segment_duration", 1.0))
+        sampling_rate = float(params.get("sampling_rate", self.sampling_rate))
+        selected_channel = params.get("channel", None)
+        
+        processed_data = {}
+        if isinstance(data, dict):
+            channels_to_process = [selected_channel] if selected_channel else data.keys()
+            for channel in data.keys():
+                channel_data = data[channel]
+                if (channel in channels_to_process or channel == "Time") and isinstance(channel_data, np.ndarray):
+                    if channel == "Time":
+                        processed_data[channel] = channel_data.copy()
+                    else:
+                        processed_data[channel] = self.remove_harmonics_1d(
+                            channel_data, sampling_rate, base_freq, num_harmonics, segment_duration
+                        )
+                else:
+                    processed_data[channel] = channel_data
+        elif isinstance(data, np.ndarray):
+            if data.ndim == 1:
+                processed_data = self.remove_harmonics_1d(
+                    data, sampling_rate, base_freq, num_harmonics, segment_duration
+                )
+            else:
+                processed_data = np.zeros_like(data, dtype=np.float64)
+                for i in range(data.shape[1]):
+                    processed_data[:, i] = self.remove_harmonics_1d(
+                        data[:, i], sampling_rate, base_freq, num_harmonics, segment_duration
+                    )
+        else:
+            processed_data = data
+            
+        return processed_data
+
+
+class ComboFilterProcessor(DataProcessorBase):
+    """
+    组合滤波处理器：
+    1. 工频谐波正余弦分段拟合消除 (60 Hz 及前 10 次谐波，无边沿振铃)
+    2. 零相位低通滤波 (sosfiltfilt，默认 10 kHz，σ 显著降低且上升时间不变)
+    """
+    def __init__(self, harmonic_processor=None, filter_processor=None):
+        super().__init__()
+        self.harmonic_processor = harmonic_processor or HarmonicFitProcessor()
+        self.filter_processor = filter_processor or FilterProcessor()
+        
+    def process(self, data, params, current_time_axis=None):
+        sampling_rate = float(params.get("sampling_rate", self.sampling_rate))
+        apply_harmonic = params.get("apply_hum_removal", True)
+        apply_lowpass = params.get("apply_lowpass", True)
+        
+        current = data
+        # 第一步：拟合消除工频谐波
+        if apply_harmonic:
+            current = self.harmonic_processor.process_harmonic_fit(current, params, current_time_axis)
+            
+        # 第二步：零相位低通滤波
+        if apply_lowpass:
+            lowpass_params = dict(params)
+            lowpass_params["cutoff_hz"] = float(params.get("cutoff_hz", 10000.0))
+            lowpass_params["order"] = int(params.get("filter_order", 4))
+            lowpass_params["use_sos"] = True
+            lowpass_params["sampling_rate"] = sampling_rate
+            current = self.filter_processor.process_lowpass(current, lowpass_params, current_time_axis)
+            
+        return current
 
 
 class NotchFilterProcessor(DataProcessorBase):
@@ -843,6 +1062,8 @@ class FileDataProcessor:
         self.filter_processor = FilterProcessor()
         self.notch_processor = NotchFilterProcessor()
         self.baseline_processor = BaselineCorrectionProcessor()
+        self.harmonic_processor = HarmonicFitProcessor()
+        self.combo_processor = ComboFilterProcessor(self.harmonic_processor, self.filter_processor)
         
         # 设置采样率
         self._update_processors_sampling_rate()
@@ -850,7 +1071,8 @@ class FileDataProcessor:
     def _update_processors_sampling_rate(self):
         """更新所有处理器的采样率"""
         processors = [self.trim_processor, self.filter_processor, 
-                     self.notch_processor, self.baseline_processor]
+                     self.notch_processor, self.baseline_processor,
+                     self.harmonic_processor, self.combo_processor]
         for processor in processors:
             processor.sampling_rate = self.sampling_rate
     
@@ -1243,6 +1465,12 @@ class FileDataProcessor:
             elif operation == "高通滤波":
                 processed_data = self.filter_processor.process_highpass(self.current_data, params, current_time_axis)
             
+            elif operation in ["Combo_Filter", "组合滤波"]:
+                processed_data = self.combo_processor.process(self.current_data, params, current_time_axis)
+
+            elif operation in ["Harmonic_Fit", "工频谐波拟合"]:
+                processed_data = self.harmonic_processor.process_harmonic_fit(self.current_data, params, current_time_axis)
+
             elif operation == "AC_Notch_Filter":
                 processed_data = self.notch_processor.process_ac_notch(self.current_data, params, current_time_axis)
             
@@ -1280,7 +1508,11 @@ class FileDataProcessor:
     
     def _build_success_message(self, operation, params, processed_data):
         """构建成功处理的消息"""
-        if operation == "裁切":
+        if operation in ["Combo_Filter", "组合滤波"]:
+            return "Combo filter applied successfully (Harmonic fit + Zero-phase low-pass)"
+        elif operation in ["Harmonic_Fit", "工频谐波拟合"]:
+            return "Harmonic fit hum removal applied successfully"
+        elif operation == "裁切":
             trim_mode = params.get("trim_mode", "positive")
             
             # 计算处理后数据长度

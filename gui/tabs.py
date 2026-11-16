@@ -430,6 +430,7 @@ class ProcessingTab(QWidget):
             "Low-pass Filter", 
             "High-pass Filter", 
             "AC Notch Filter",  # NEW: Add AC Notch Filter option
+            "Combo Filter (60Hz + 10kHz)",  # NEW: 60Hz Harmonics Fit + Zero-phase 10kHz Low-pass
             "Baseline Correction"
         ])
         self.operation_combo.setStyleSheet("""
@@ -541,6 +542,26 @@ class ProcessingTab(QWidget):
         # ─────────────────────────────────────────────────────────────────
 
         # 操作按钮
+        # 预览/对比按钮
+        self.preview_button = QPushButton("Preview / Compare")
+        self.preview_button.setIcon(QIcon.fromTheme("view-preview"))
+        self.preview_button.setIconSize(QSize(16, 16))
+        self.preview_button.setMinimumHeight(36)
+        self.preview_button.setToolTip("Compare raw and filtered signals with difference residual and Welch PSD")
+        self.preview_button.setStyleSheet("""
+            QPushButton {
+                background-color: #34495e;
+                color: white;
+                border: none;
+                border-radius: 4px;
+                padding: 6px 14px;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: #2c3e50;
+            }
+        """)
+
         # 创建美观的按钮
         self.process_button = QPushButton("Process Data")
         self.process_button.setIcon(QIcon.fromTheme("system-run"))
@@ -552,12 +573,17 @@ class ProcessingTab(QWidget):
         self.save_button.setIconSize(QSize(16, 16))
         self.save_button.setMinimumHeight(36)
         
+        # 按钮组合布局
+        action_buttons_layout = QHBoxLayout()
+        action_buttons_layout.addWidget(self.preview_button)
+        action_buttons_layout.addWidget(self.process_button)
+
         # 布局添加
         self.layout.addWidget(self.operation_group)
         self.layout.addWidget(self.channel_group)  # 添加通道选择区域
         self.layout.addWidget(self.params_group)
         self.layout.addWidget(self.output_group)   # 输出文件名
-        self.layout.addWidget(self.process_button)
+        self.layout.addLayout(action_buttons_layout)
         self.layout.addWidget(self.save_button)
         self.layout.addStretch()
         
@@ -573,6 +599,7 @@ class ProcessingTab(QWidget):
             "Low-pass Filter": "低通滤波",
             "High-pass Filter": "高通滤波", 
             "AC Notch Filter": "AC_Notch_Filter",  # NEW: Add AC Notch Filter mapping
+            "Combo Filter (60Hz + 10kHz)": "Combo_Filter",  # NEW: Combo Filter mapping
             "Baseline Correction": "基线校正"
         }
 
@@ -744,6 +771,66 @@ class ProcessingTab(QWidget):
             
             self.params_layout.addRow("Max Harmonic:", max_harmonic_spin)
             self.param_widgets["max_harmonic"] = max_harmonic_spin
+            
+        # NEW: Add Combo Filter (60Hz Harmonics + 10kHz Low-pass) parameter setup
+        elif self.current_operation == "Combo_Filter":
+            combo_desc_label = QLabel("Harmonic Sin/Cos Fit (60 Hz + 10 Harmonics) & Zero-Phase Low-pass Filter")
+            combo_desc_label.setStyleSheet("color: #0078d7; font-style: italic;")
+            self.params_layout.addRow("", combo_desc_label)
+            
+            # --- Harmonic Hum Removal Section ---
+            apply_hum_check = QCheckBox("Enable 60 Hz Harmonic Sin/Cos Fit (No Ringing)")
+            apply_hum_check.setChecked(True)
+            self.params_layout.addRow("Harmonic Hum Fit:", apply_hum_check)
+            self.param_widgets["apply_hum_removal"] = apply_hum_check
+            
+            power_freq_combo = QComboBox()
+            power_freq_combo.addItems(["60 Hz (US Standard)", "50 Hz (Standard)"])
+            power_freq_combo.setCurrentIndex(0)
+            power_freq_combo.setMinimumWidth(200)
+            self.params_layout.addRow("Power Frequency:", power_freq_combo)
+            self.param_widgets["power_frequency"] = power_freq_combo
+            
+            harmonics_spin = QSpinBox()
+            harmonics_spin.setRange(1, 20)
+            harmonics_spin.setValue(10)
+            harmonics_spin.setToolTip("Fit fundamental and up to N harmonics")
+            harmonics_spin.setMinimumWidth(200)
+            self.params_layout.addRow("Harmonics Count:", harmonics_spin)
+            self.param_widgets["harmonics_count"] = harmonics_spin
+            
+            seg_duration_spin = QDoubleSpinBox()
+            seg_duration_spin.setRange(0.1, 10.0)
+            seg_duration_spin.setValue(1.0)
+            seg_duration_spin.setSingleStep(0.5)
+            seg_duration_spin.setSuffix(" s")
+            seg_duration_spin.setToolTip("Segment length for least-squares harmonic regression")
+            seg_duration_spin.setMinimumWidth(200)
+            self.params_layout.addRow("Segment Duration:", seg_duration_spin)
+            self.param_widgets["segment_duration"] = seg_duration_spin
+            
+            # --- Zero-Phase Low-pass Section ---
+            apply_lp_check = QCheckBox("Enable Zero-Phase Low-pass Filter (sosfiltfilt)")
+            apply_lp_check.setChecked(True)
+            self.params_layout.addRow("Low-pass Filter:", apply_lp_check)
+            self.param_widgets["apply_lowpass"] = apply_lp_check
+            
+            cutoff_spin = QDoubleSpinBox()
+            cutoff_spin.setRange(10, 200000)
+            cutoff_spin.setValue(10000.0)  # Default 10 kHz (10000 Hz)
+            cutoff_spin.setSuffix(" Hz")
+            cutoff_spin.setDecimals(1)
+            cutoff_spin.setSingleStep(1000)
+            cutoff_spin.setMinimumWidth(200)
+            self.params_layout.addRow("Cutoff Frequency:", cutoff_spin)
+            self.param_widgets["cutoff_hz"] = cutoff_spin
+            
+            order_spin = QSpinBox()
+            order_spin.setRange(1, 8)
+            order_spin.setValue(4)
+            order_spin.setMinimumWidth(200)
+            self.params_layout.addRow("Filter Order:", order_spin)
+            self.param_widgets["filter_order"] = order_spin
             
         elif self.current_operation == "基线校正":  # Baseline Correction
             # 添加基线校正说明标签

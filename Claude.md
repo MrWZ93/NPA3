@@ -101,6 +101,8 @@ NPA3/
 ## 最新开发进展
 
 ### 2025年9月更新 (当前)
+- **新增功能**: 组合滤波 `Combo Filter (60Hz + 10kHz)`（60Hz及前10次谐波最小二乘拟合去除工频，无边沿振铃 + 零相位 `sosfiltfilt` 10kHz低通）
+- **新增功能**: 滤波前后对比预览窗口 `FilterComparisonDialog`（时域叠加对比、残差差值显示、Welch PSD功率谱对比及降噪倍数/dB实时统计）
 - **新增功能**: histogram cursor交互功能
 - **Bug修复**: fit曲线切换tab后消失的问题
 - **优化改进**: histogram线宽调整为0.7，提升查看体验

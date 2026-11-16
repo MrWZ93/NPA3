@@ -642,6 +642,7 @@ class FileExplorerApp(QMainWindow):
     def connect_signals(self):
         """连接信号和槽"""
         # 处理按钮点击
+        self.processing_tab.preview_button.clicked.connect(self.preview_filter_comparison)
         self.processing_tab.process_button.clicked.connect(self.process_data)
         self.processing_tab.save_button.clicked.connect(self.save_processed_data)
         
@@ -864,11 +865,14 @@ class FileExplorerApp(QMainWindow):
             return
         
         params = self.processing_tab.get_parameters()
+        if params is None:
+            QMessageBox.warning(self, "Error", "Invalid parameters")
+            return
         
         # Add current sampling rate to params
         params["sampling_rate"] = self.viz_controls_tab.sampling_rate_input.value()
         
-        # **关键修复**: 获取当前可视化的时间轴，传递给数据处理器
+        # 获取当前可视化的时间轴，传递给数据处理器
         current_time_axis = None
         if hasattr(self.visualizer, 'get_current_time_axis'):
             current_time_axis = self.visualizer.get_current_time_axis()
@@ -880,51 +884,85 @@ class FileExplorerApp(QMainWindow):
         success, processed_data, message = self.data_processor.process_data(operation, params, current_time_axis)
         
         if success:
-            self.processed_data = processed_data
-            
-            # **修复问题2**: 更新数据处理器的current_data为处理后的数据，以便后续处理基于已处理的数据
-            self.data_processor.current_data = processed_data
-            
-            # Get operation display name (English)
-            operation_display = operation
-            for eng, ch in self.processing_tab.operation_mappings.items():
-                if ch == operation:
-                    operation_display = eng
-                    break
-            
-            # 可视化处理后数据 - use current sampling rate
-            self.visualizer.plot_data(
-                processed_data, 
-                title=f"{os.path.basename(self.current_file_path)} (After {operation_display})",
-                sampling_rate=self.viz_controls_tab.sampling_rate_input.value()
-            )
-            
-            # **修复问题1**: 更新可视化器的original_data为处理后的数据，确保可视化显示处理后的数据
-            # **重要**: 强制清除可视化器的缓存数据，确保显示处理后的数据
-            self.visualizer.data = processed_data
-            self.visualizer.original_data = processed_data
-            
-            # 更新通道选择器，以适应处理后的数据结构
-            self.update_channel_selector(processed_data)
-            
-            QMessageBox.information(self, "Success", message if message == "处理成功" else "Processing successful")
-            
-            # 更新状态栏
-            operation_display = operation
-            for eng, ch in self.processing_tab.operation_mappings.items():
-                if ch == operation:
-                    operation_display = eng
-                    break
-            self.statusBar.showMessage(f"Processing complete: {operation_display}")
-
-            # 自动建议保存文件名（仅当输入框为空时填入，不覆盖用户自定义内容）
-            base_name = os.path.splitext(os.path.basename(self.current_file_path))[0]
-            op_short = operation_display.lower().replace(" ", "_").replace("-", "_")
-            suggested_name = f"{base_name}_{op_short}"
-            self.processing_tab.set_default_filename(suggested_name)
-
+            self._apply_processed_result(operation, processed_data, message, show_info_dialog=True)
         else:
             QMessageBox.warning(self, "Error", message)
+
+    def preview_filter_comparison(self):
+        """预览并对比滤波前后的差异（弹出 FilterComparisonDialog）"""
+        if not self.current_file_path or self.data_processor.current_data is None:
+            QMessageBox.warning(self, "Error", "Please select and load a file first")
+            return
+            
+        operation = self.processing_tab.current_operation
+        if not operation:
+            QMessageBox.warning(self, "Error", "Please select a processing operation")
+            return
+            
+        params = self.processing_tab.get_parameters()
+        if params is None:
+            QMessageBox.warning(self, "Error", "Invalid parameters")
+            return
+            
+        params["sampling_rate"] = self.viz_controls_tab.sampling_rate_input.value()
+        
+        current_time_axis = None
+        if hasattr(self.visualizer, 'get_current_time_axis'):
+            current_time_axis = self.visualizer.get_current_time_axis()
+            
+        raw_data = self.data_processor.current_data
+        
+        success, processed_data, message = self.data_processor.process_data(operation, params, current_time_axis)
+        if not success:
+            QMessageBox.warning(self, "Error", f"Processing error: {message}")
+            return
+            
+        from gui.components.filter_comparison_dialog import FilterComparisonDialog
+        dialog = FilterComparisonDialog(
+            original_data=raw_data,
+            filtered_data=processed_data,
+            sampling_rate=params["sampling_rate"],
+            time_axis=current_time_axis,
+            parent=self
+        )
+        if dialog.exec():
+            # 用户点击了 "Apply to Data"
+            self._apply_processed_result(operation, processed_data, message, show_info_dialog=False)
+
+    def _apply_processed_result(self, operation, processed_data, message, show_info_dialog=True):
+        """应用处理结果到主窗口和可视化器"""
+        self.processed_data = processed_data
+        self.data_processor.current_data = processed_data
+        
+        # Get operation display name (English)
+        operation_display = operation
+        for eng, ch in self.processing_tab.operation_mappings.items():
+            if ch == operation:
+                operation_display = eng
+                break
+        
+        # 可视化处理后数据
+        self.visualizer.plot_data(
+            processed_data, 
+            title=f"{os.path.basename(self.current_file_path)} (After {operation_display})",
+            sampling_rate=self.viz_controls_tab.sampling_rate_input.value()
+        )
+        
+        self.visualizer.data = processed_data
+        self.visualizer.original_data = processed_data
+        
+        self.update_channel_selector(processed_data)
+        
+        if show_info_dialog:
+            QMessageBox.information(self, "Success", message if message == "处理成功" else "Processing successful")
+            
+        self.statusBar.showMessage(f"Processing complete: {operation_display}")
+        
+        # 自动建议保存文件名（仅当输入框为空时填入，不覆盖用户自定义内容）
+        base_name = os.path.splitext(os.path.basename(self.current_file_path))[0]
+        op_short = operation_display.lower().replace(" ", "_").replace("-", "_")
+        suggested_name = f"{base_name}_{op_short}"
+        self.processing_tab.set_default_filename(suggested_name)
     
     def save_processed_data(self):
         """保存处理后数据"""

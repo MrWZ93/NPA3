@@ -31,28 +31,26 @@ class FileDetailsTab(QWidget):
         scroll_area.setWidget(self.info_label)
         scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
         
-        self.info_label.setStyleSheet("""
-            QTextEdit {
-                background-color: white;
-                border: 1px solid #cccccc;
-                border-radius: 4px;
-                padding: 8px;
-                font-size: 11pt;
-            }
-        """)
+        self.info_label.setStyleSheet("QTextEdit { border: none; background: transparent; padding: 0px; }")
+        self.info_label.setPlaceholderText("Select a file to see its details")
+        self.layout.setContentsMargins(4, 10, 4, 4)
         
         self.layout.addWidget(scroll_area)
         self.setLayout(self.layout)
     
     def update_info(self, info_dict):
         """更新文件信息"""
-        info_text = f"<style>\n.info-table {{width: 100%; border-collapse: collapse;}}\n.info-table td {{padding: 8px; border-bottom: 1px solid #eeeeee;}}\n.info-key {{font-weight: bold; color: {COLORS['secondary']}; width: 40%;}}\n.info-value {{width: 60%;}}\n</style>\n"
-        info_text += "<table class='info-table'>\n"
+        from html import escape
+        info_text = "<table width='100%' cellspacing='0' cellpadding='0'>\n"
         
         for key, value in info_dict.items():
             # Translate keys to English
-            translated_key = self.translate_key(key)
-            info_text += f"<tr><td class='info-key'>{translated_key}:</td><td class='info-value'>{value}</td></tr>\n"
+            translated_key = escape(str(self.translate_key(key)))
+            info_text += (
+                f"<tr><td style='padding: 4px 0 1px 0; color: #6b7480; font-size: 11px;'>{translated_key}</td></tr>\n"
+                f"<tr><td style='padding: 0 0 7px 0; color: #1f2933; font-size: 13px; "
+                f"border-bottom: 1px solid #eceef2;'>{escape(str(value))}</td></tr>\n"
+            )
             
         info_text += "</table>"
         
@@ -93,12 +91,15 @@ class NotesTab(QWidget):
         # 标题和信息区域
         self.info_area = QWidget()
         self.info_layout = QHBoxLayout(self.info_area)
+        self.info_layout.setContentsMargins(2, 0, 2, 0)
+        self.layout.setContentsMargins(0, 10, 0, 0)
+        self.layout.setSpacing(8)
         
         self.info_label = QLabel("No file selected")
-        self.info_label.setStyleSheet("color: #777; font-style: italic;")
+        self.info_label.setProperty("role", "hint")
         
         self.storage_info = QLabel("")
-        self.storage_info.setStyleSheet("font-size: 10pt; color: #3498db;")
+        self.storage_info.setProperty("role", "hint")
         
         self.info_layout.addWidget(self.info_label)
         self.info_layout.addStretch(1)
@@ -113,17 +114,7 @@ class NotesTab(QWidget):
         scroll_area.setWidget(self.notes_edit)
         scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
         
-        self.notes_edit.setStyleSheet("""
-            QTextEdit {
-                background-color: white;
-                border: 1px solid #cccccc;
-                border-radius: 4px;
-                padding: 8px;
-                font-family: Arial, sans-serif;
-                font-size: 11pt;
-                line-height: 1.5;
-            }
-        """)
+        self.notes_edit.setPlaceholderText("Notes for the selected file…")
         
         # 按钮区域
         self.button_area = QWidget()
@@ -133,17 +124,11 @@ class NotesTab(QWidget):
         # 使用漂亮的按钮
         self.save_button = QPushButton()
         self.save_button.setText("Save Notes")
-        self.save_button.setIcon(QIcon.fromTheme("document-save"))
-        self.save_button.setIconSize(QSize(16, 16))
-        self.save_button.setMinimumHeight(36)
+        self.save_button.setProperty("variant", "primary")
         self.save_button.clicked.connect(self.save_note)
         
         self.delete_button = QPushButton()
         self.delete_button.setText("Clear Notes")
-        self.delete_button.setIcon(QIcon.fromTheme("edit-clear"))
-        self.delete_button.setIconSize(QSize(16, 16))
-        self.delete_button.setMinimumHeight(36)
-        self.delete_button.setProperty("class", "secondary")
         self.delete_button.clicked.connect(self.clear_note)
         
         self.button_layout.addWidget(self.save_button)
@@ -237,6 +222,8 @@ class VisualizationControlsTab(QWidget):
     def __init__(self, parent=None):
         super(VisualizationControlsTab, self).__init__(parent)
         self.layout = QVBoxLayout(self)
+        self.layout.setContentsMargins(0, 10, 0, 0)
+        self.layout.setSpacing(8)
         
         # 存储当前可用通道
         self.available_channels = []
@@ -248,7 +235,7 @@ class VisualizationControlsTab(QWidget):
         self.sampling_rate_group = QGroupBox()
         self.sampling_rate_layout = QHBoxLayout()
         
-        self.sampling_rate_label = QLabel("Sampling Rate (Hz):")
+        self.sampling_rate_label = QLabel("Rate (Hz)")
         self.sampling_rate_input = QDoubleSpinBox()
         self.sampling_rate_input.setRange(0.1, 1000000.0)
         self.sampling_rate_input.setValue(50000.0)  # Default to 50 kHz
@@ -265,7 +252,7 @@ class VisualizationControlsTab(QWidget):
         self.sampling_rate_group.setLayout(rate_layout)
 
         # 设置采样率输入框的最小宽度
-        self.sampling_rate_input.setMinimumWidth(150)
+        self.sampling_rate_input.setMinimumWidth(120)
         
         # 子图高度设置 - 使用更现代的标题
         subplot_header = StyleHelper.header_label("Subplot Configuration")
@@ -274,9 +261,8 @@ class VisualizationControlsTab(QWidget):
         
         # 添加配置按钮（与高度配置同行）
         height_layout = QHBoxLayout()
-        self.subplot_label = QLabel("Configure subplot heights:")
-        self.subplot_button = QPushButton("Configure Subplots")
-        self.subplot_button.setIcon(QIcon.fromTheme("preferences-system"))
+        self.subplot_label = QLabel("Subplot heights")
+        self.subplot_button = QPushButton("Configure…")
         
         height_layout.addWidget(self.subplot_label)
         height_layout.addWidget(self.subplot_button)
@@ -285,8 +271,7 @@ class VisualizationControlsTab(QWidget):
         
         # 添加通道选择功能
         self.channel_layout = QVBoxLayout()
-        self.channel_select_label = QLabel("Select channels to display:")
-        self.channel_select_label.setStyleSheet("margin-top: 10px;")
+        self.channel_select_label = QLabel("Channels to display")
         self.channel_layout.addWidget(self.channel_select_label)
         
         self.channel_list = QListWidget()
@@ -296,11 +281,14 @@ class VisualizationControlsTab(QWidget):
         
         # 添加全选/取消全选按钮
         self.channel_buttons_layout = QHBoxLayout()
-        self.select_all_button = QPushButton("Select All")
+        self.select_all_button = QPushButton("All")
+        self.select_all_button.setToolTip("Select all channels")
         self.select_all_button.clicked.connect(self.select_all_channels)
-        self.deselect_all_button = QPushButton("Deselect All")
+        self.deselect_all_button = QPushButton("None")
+        self.deselect_all_button.setToolTip("Deselect all channels")
         self.deselect_all_button.clicked.connect(self.deselect_all_channels)
         self.apply_channel_button = QPushButton("Apply")
+        self.apply_channel_button.setProperty("variant", "primary")
         self.apply_channel_button.clicked.connect(self.apply_channel_selection)
         
         self.channel_buttons_layout.addWidget(self.select_all_button)
@@ -348,6 +336,7 @@ class VisualizationControlsTab(QWidget):
         ]
         for label, val in windows:
             btn = QPushButton(label)
+            btn.setStyleSheet("padding: 5px 2px;")
             btn.clicked.connect(lambda checked, v=val: self.view_window_requested.emit(v))
             self.view_win_buttons_layout.addWidget(btn)
 
@@ -364,17 +353,20 @@ class VisualizationControlsTab(QWidget):
         # 添加通道选择相关的方法
     def update_available_channels(self, channels):
         """更新可用通道列表"""
+        # 如果之前应用过的通道选择在新列表中仍然有效，则保留；否则默认全选
+        previous = [ch for ch in self.selected_channels if ch in channels]
+        selected = previous if previous else list(channels)
+        
         self.available_channels = channels
         self.channel_list.clear()
         
-        # 添加所有通道到列表中，并默认选中
         for channel in channels:
             item = QListWidgetItem(channel)
-            item.setSelected(True)  # 默认选中所有通道
             self.channel_list.addItem(item)
+            item.setSelected(channel in selected)  # 必须在加入列表之后设置才生效
         
         # 更新选中的通道
-        self.selected_channels = channels[:]
+        self.selected_channels = selected
     
     def select_all_channels(self):
         """选中所有通道"""
@@ -413,6 +405,8 @@ class ProcessingTab(QWidget):
     def __init__(self, parent=None):
         super(ProcessingTab, self).__init__(parent)
         self.layout = QVBoxLayout(self)
+        self.layout.setContentsMargins(0, 10, 0, 0)
+        self.layout.setSpacing(8)
         
         # 存储可视化组件的引用
         self.visualizer = None
@@ -433,20 +427,6 @@ class ProcessingTab(QWidget):
             "Combo Filter (60Hz + 10kHz)",  # NEW: 60Hz Harmonics Fit + Zero-phase 10kHz Low-pass
             "Baseline Correction"
         ])
-        self.operation_combo.setStyleSheet("""
-            QComboBox {
-                padding: 6px;
-                border: 1px solid #cccccc;
-                border-radius: 4px;
-                background-color: white;
-            }
-            QComboBox::drop-down {
-                subcontrol-origin: padding;
-                subcontrol-position: top right;
-                width: 20px;
-                border-left: 1px solid #cccccc;
-            }
-        """)
         self.operation_combo.currentIndexChanged.connect(self.on_operation_changed)
         
         self.operation_layout.addWidget(self.operation_combo)
@@ -462,26 +442,13 @@ class ProcessingTab(QWidget):
         self.channel_layout = QVBoxLayout()
         
         # 添加通道选择说明标签
-        channel_description = QLabel("Select a specific channel to process or 'All Channels' to process all:")
-        channel_description.setStyleSheet("color: #666; font-size: 10pt;")
+        channel_description = QLabel("Process one channel, or all channels.")
+        channel_description.setProperty("role", "hint")
+        channel_description.setWordWrap(True)
         self.channel_layout.addWidget(channel_description)
         
         self.channel_combo = QComboBox()
         self.channel_combo.addItem("All Channels")
-        self.channel_combo.setStyleSheet("""
-            QComboBox {
-                padding: 6px;
-                border: 1px solid #cccccc;
-                border-radius: 4px;
-                background-color: white;
-            }
-            QComboBox::drop-down {
-                subcontrol-origin: padding;
-                subcontrol-position: top right;
-                width: 20px;
-                border-left: 1px solid #cccccc;
-            }
-        """)
         
         self.channel_layout.addWidget(self.channel_combo)
         # 添加标题和通道选择器到布局
@@ -494,6 +461,10 @@ class ProcessingTab(QWidget):
         params_header = StyleHelper.header_label("Parameters")
         self.params_group = QGroupBox()
         self.params_layout = QFormLayout()
+        # 侧栏较窄：标签在上、控件在下，控件占满整行
+        self.params_layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        self.params_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self.params_layout.setVerticalSpacing(4)
         # 添加标题和参数设置到布局
         params_wrapper = QVBoxLayout()
         params_wrapper.addWidget(params_header)
@@ -501,36 +472,25 @@ class ProcessingTab(QWidget):
         self.params_group.setLayout(params_wrapper)
 
         # 设置下拉框的最小宽度
-        self.operation_combo.setMinimumWidth(200)
-        self.channel_combo.setMinimumWidth(200)
+        self.operation_combo.setMinimumWidth(160)
+        self.channel_combo.setMinimumWidth(160)
 
         # ── 输出文件名设置区域 ────────────────────────────────────────────
         output_header = StyleHelper.header_label("Output File Name")
         self.output_group = QGroupBox()
         output_inner = QVBoxLayout()
 
-        output_desc = QLabel("Set the file name for the saved result (without extension):")
-        output_desc.setStyleSheet("color: #666; font-size: 10pt;")
+        output_desc = QLabel("File name for the saved result (without extension).")
+        output_desc.setProperty("role", "hint")
+        output_desc.setWordWrap(True)
         output_inner.addWidget(output_desc)
 
         filename_row = QHBoxLayout()
         self.filename_input = QLineEdit()
         self.filename_input.setPlaceholderText("e.g. proc_0001")
-        self.filename_input.setMinimumHeight(32)
-        self.filename_input.setStyleSheet("""
-            QLineEdit {
-                padding: 4px 8px;
-                border: 1px solid #cccccc;
-                border-radius: 4px;
-                background-color: white;
-                font-size: 11pt;
-            }
-            QLineEdit:focus {
-                border: 1.5px solid #0078d7;
-            }
-        """)
+
         self.ext_label = QLabel(".h5")
-        self.ext_label.setStyleSheet("color: #555; font-size: 10pt; padding-left: 4px;")
+        self.ext_label.setProperty("role", "hint")
         filename_row.addWidget(self.filename_input)
         filename_row.addWidget(self.ext_label)
         output_inner.addLayout(filename_row)
@@ -544,34 +504,15 @@ class ProcessingTab(QWidget):
         # 操作按钮
         # 预览/对比按钮
         self.preview_button = QPushButton("Preview / Compare")
-        self.preview_button.setIcon(QIcon.fromTheme("view-preview"))
-        self.preview_button.setIconSize(QSize(16, 16))
-        self.preview_button.setMinimumHeight(36)
+
         self.preview_button.setToolTip("Compare raw and filtered signals with difference residual and Welch PSD")
-        self.preview_button.setStyleSheet("""
-            QPushButton {
-                background-color: #34495e;
-                color: white;
-                border: none;
-                border-radius: 4px;
-                padding: 6px 14px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #2c3e50;
-            }
-        """)
+
 
         # 创建美观的按钮
         self.process_button = QPushButton("Process Data")
-        self.process_button.setIcon(QIcon.fromTheme("system-run"))
-        self.process_button.setIconSize(QSize(16, 16))
-        self.process_button.setMinimumHeight(36)
+        self.process_button.setProperty("variant", "primary")
         
         self.save_button = QPushButton("Save Results")
-        self.save_button.setIcon(QIcon.fromTheme("document-save"))
-        self.save_button.setIconSize(QSize(16, 16))
-        self.save_button.setMinimumHeight(36)
         
         # 按钮组合布局
         action_buttons_layout = QHBoxLayout()
@@ -626,32 +567,14 @@ class ProcessingTab(QWidget):
         if self.current_operation == "裁切":  # Trim
             # 添加时间范围说明标签
             time_range_label = QLabel("Select time range based on x-axis values (0-based)")
-            time_range_label.setStyleSheet("color: #0078d7; font-style: italic;")
+            time_range_label.setProperty("role", "hint")
+            time_range_label.setWordWrap(True)
             self.params_layout.addRow("", time_range_label)
             
             # 添加 "使用当前窗口" 按钮
             use_window_button = QPushButton("Use Current Window Range")
-            use_window_button.setIcon(QIcon.fromTheme("zoom-fit-best"))
-            use_window_button.setIconSize(QSize(16, 16))
-            use_window_button.setMinimumHeight(32)
             use_window_button.setToolTip("Set start/end time to match the current visible window in the plot")
             use_window_button.clicked.connect(self.use_current_window_range)
-            use_window_button.setStyleSheet("""
-                QPushButton {
-                    background-color: #0078d7;
-                    color: white;
-                    border: none;
-                    border-radius: 4px;
-                    padding: 6px 12px;
-                    font-weight: bold;
-                }
-                QPushButton:hover {
-                    background-color: #005a9e;
-                }
-                QPushButton:pressed {
-                    background-color: #004578;
-                }
-            """)
             self.params_layout.addRow("", use_window_button)
             # 不将按钮添加到 param_widgets，因为它不是参数控件
             # self.param_widgets["use_window_button"] = use_window_button
@@ -733,7 +656,8 @@ class ProcessingTab(QWidget):
         elif self.current_operation == "AC_Notch_Filter":  # AC Notch Filter
             # Add description label
             ac_desc_label = QLabel("Remove AC power line interference and harmonics")
-            ac_desc_label.setStyleSheet("color: #0078d7; font-style: italic;")
+            ac_desc_label.setProperty("role", "hint")
+            ac_desc_label.setWordWrap(True)
             self.params_layout.addRow("", ac_desc_label)
             
             # Power frequency selector
@@ -758,7 +682,7 @@ class ProcessingTab(QWidget):
             # Remove harmonics checkbox
             harmonics_check = QCheckBox()
             harmonics_check.setChecked(True)
-            harmonics_check.setText("Also remove 2nd, 3rd, 4th, and 5th harmonics")
+            harmonics_check.setText("Also remove 2nd–5th harmonics")
             
             self.params_layout.addRow("Remove Harmonics:", harmonics_check)
             self.param_widgets["remove_harmonics"] = harmonics_check
@@ -775,11 +699,12 @@ class ProcessingTab(QWidget):
         # NEW: Add Combo Filter (60Hz Harmonics + 10kHz Low-pass) parameter setup
         elif self.current_operation == "Combo_Filter":
             combo_desc_label = QLabel("Harmonic Sin/Cos Fit (60 Hz + 10 Harmonics) & Zero-Phase Low-pass Filter")
-            combo_desc_label.setStyleSheet("color: #0078d7; font-style: italic;")
+            combo_desc_label.setProperty("role", "hint")
+            combo_desc_label.setWordWrap(True)
             self.params_layout.addRow("", combo_desc_label)
             
             # --- Harmonic Hum Removal Section ---
-            apply_hum_check = QCheckBox("Enable 60 Hz Harmonic Sin/Cos Fit (No Ringing)")
+            apply_hum_check = QCheckBox("Enable (sin/cos fit, no ringing)")
             apply_hum_check.setChecked(True)
             self.params_layout.addRow("Harmonic Hum Fit:", apply_hum_check)
             self.param_widgets["apply_hum_removal"] = apply_hum_check
@@ -810,7 +735,7 @@ class ProcessingTab(QWidget):
             self.param_widgets["segment_duration"] = seg_duration_spin
             
             # --- Zero-Phase Low-pass Section ---
-            apply_lp_check = QCheckBox("Enable Zero-Phase Low-pass Filter (sosfiltfilt)")
+            apply_lp_check = QCheckBox("Enable (zero-phase, sosfiltfilt)")
             apply_lp_check.setChecked(True)
             self.params_layout.addRow("Low-pass Filter:", apply_lp_check)
             self.param_widgets["apply_lowpass"] = apply_lp_check
@@ -835,7 +760,8 @@ class ProcessingTab(QWidget):
         elif self.current_operation == "基线校正":  # Baseline Correction
             # 添加基线校正说明标签
             baseline_desc_label = QLabel("Select initial stable period for baseline fitting (relative time from start)")
-            baseline_desc_label.setStyleSheet("color: #0078d7; font-style: italic;")
+            baseline_desc_label.setProperty("role", "hint")
+            baseline_desc_label.setWordWrap(True)
             self.params_layout.addRow("", baseline_desc_label)
             
             # 基线校正方法选择

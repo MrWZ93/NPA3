@@ -4,7 +4,7 @@
 
 **项目名称：** NPA3 - Neural Physics Data Visualization and Analysis Tool  
 **开发者：** mr.curlyw (zwang094@fiu.edu)  
-**当前版本：** 3.2 (分支 `plot_decimation`，未合并到 main)  
+**当前版本：** 3.3 (分支 `ui_polish`，基于 `plot_decimation`，均未合并到 main)  
 **项目性质：** 个人持续优化项目  
 **最后更新：** 2025-09-03  
 **开发语言：** Python 3.13  
@@ -104,7 +104,8 @@ NPA3/
 |---|---|---|
 | v3.1 | 已提交，tag `v3.1` (main) | 组合滤波、滤波前后对比预览；大数据绘图优化前的基线 |
 | v3.2 | 分支 `plot_decimation`，待真实 TDMS 数据验证后合并 | 主界面 min-max 降采样绘图 (`core/plot_decimation.py`) |
-| v3.3 | 计划中，视 v3.2 实测效果决定是否需要 | 后台线程载入文件 + 最近文件缓存 + 预读下一个文件 |
+| v3.3 | 分支 `ui_polish`（基于 `plot_decimation`），待在 macOS 上实际查看后合并 | 主界面样式与布局精简 |
+| v3.4 | 计划中，视 v3.2 实测效果决定是否需要 | 后台线程载入文件 + 最近文件缓存 + 预读下一个文件 |
 
 ### v3.2 说明：min-max 降采样绘图
 - 只影响主界面曲线的显示。`DataVisualizer.data` / `FileDataProcessor.current_data` 始终是完整数据，处理、分析、保存均不受影响。
@@ -113,6 +114,14 @@ NPA3/
 - 关闭方法：`visualizer.decimation_enabled = False`。
 - 已知限制：同一个桶（约半个像素宽）内的多个同向尖峰只显示幅度最大的一个，放大后可分辨。
 - 测试：`python tests/test_plot_decimation.py`
+
+### v3.3 说明：主界面样式与布局
+- 主界面样式在 `gui/styles.py` 的 `UI` / `MAIN_WINDOW_STYLE`，只加在主窗口中央区域和状态栏上；各分析对话框仍用 `GLOBAL_STYLE`，外观未变。
+- 布局：去掉深色标题栏和 "Data Visualization" 标题；顶部改为一行文字工具栏；侧栏折叠按钮移到绘图工具行两端；Process / View 标签页内容可滚动，参数表单改为标签在上、控件在下。
+- 主界面曲线线宽 0.8（`MAIN_PLOT_LINEWIDTH`），不改全局 `PLOT_STYLE`。
+- 版本号统一在 `gui/__init__.py` 的 `APP_VERSION`。
+- 顺带修复：View 标签页的通道列表现在正确显示选中状态并保留已应用的选择；TDMS 的 Info 中 Channels 显示通道数（原来显示的是组数，现另列 Groups）。
+- 下拉框/数字框的箭头图标在首次启动时生成到 `~/.npa/ui_icons/`。
 
 ## 最新开发进展
 

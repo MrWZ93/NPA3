@@ -1108,7 +1108,8 @@ class FileDataProcessor:
             "File Path": file_path,
             "File Size": f"{os.path.getsize(file_path) / (1024*1024):.2f} MB",
             "Modified Time": datetime.fromtimestamp(os.path.getmtime(file_path)).strftime('%Y-%m-%d %H:%M:%S'),
-            "Channels": len(tdms_file.groups())
+            "Groups": len(tdms_file.groups()),
+            "Channels": sum(len(group.channels()) for group in tdms_file.groups())
         }
         
         # 加载数据

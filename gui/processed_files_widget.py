@@ -19,11 +19,14 @@ class ProcessedFilesWidget(QWidget):
     def __init__(self, parent=None):
         super(ProcessedFilesWidget, self).__init__(parent)
         self.layout = QVBoxLayout(self)
-        self.layout.setContentsMargins(5, 5, 5, 5)  # 减小边距使内容更紧凑
+        self.layout.setContentsMargins(0, 0, 0, 0)
+        self.layout.setSpacing(6)
         
         # 标题和操作按钮
         header_layout = QHBoxLayout()
-        self.title_label = StyleHelper.header_label("Processed Files")
+        header_layout.setContentsMargins(2, 0, 0, 0)
+        self.title_label = QLabel("PROCESSED FILES")
+        self.title_label.setProperty("role", "section")
         header_layout.addWidget(self.title_label)
         header_layout.addStretch(1)
         
@@ -31,18 +34,13 @@ class ProcessedFilesWidget(QWidget):
         self.actions_layout = QHBoxLayout()
         
         self.refresh_button = QPushButton("Refresh")
-        self.refresh_button.setIcon(QIcon.fromTheme("view-refresh"))
-        self.refresh_button.setIconSize(QSize(16, 16))
-        self.refresh_button.setMaximumWidth(100)
-        self.refresh_button.setMinimumHeight(36)
-        self.refresh_button.setProperty("class", "secondary")
+        self.refresh_button.setProperty("variant", "tool")
+        self.refresh_button.setToolTip("Rescan the current folder for .h5 files")
         
-        self.clear_button = QPushButton("Clear All")
-        self.clear_button.setIcon(QIcon.fromTheme("edit-clear"))
-        self.clear_button.setIconSize(QSize(16, 16))
-        self.clear_button.setMaximumWidth(100)
-        self.clear_button.setMinimumHeight(36)
-        self.clear_button.setProperty("class", "secondary")
+        self.clear_button = QPushButton("Clear")
+        self.clear_button.setProperty("variant", "tool")
+        self.clear_button.setToolTip("Clear this list (files on disk are not deleted)")
+        self.actions_layout.setSpacing(0)
         
         self.actions_layout.addWidget(self.refresh_button)
         self.actions_layout.addWidget(self.clear_button)
@@ -54,31 +52,10 @@ class ProcessedFilesWidget(QWidget):
         self.files_list.itemDoubleClicked.connect(self.rename_file)
         self.files_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.files_list.customContextMenuRequested.connect(self._on_files_list_context_menu)
-        self.files_list.setAlternatingRowColors(True)
         
-        # 启用工具提示和文件名缩略
+        # 启用工具提示和文件名缩略（外观由主界面样式表统一控制）
         self.files_list.setMouseTracking(True)
         self.files_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        self.files_list.setStyleSheet("""
-            QListWidget {
-                font-size: 11pt;
-                border: 1px solid #d0d7de;
-                border-radius: 6px;
-                background-color: white;
-            }
-            QListWidget::item {
-                padding: 8px;
-                border-bottom: 1px solid #f0f0f0;
-            }
-            QListWidget::item:selected {
-                background-color: #3498db;
-                color: white;
-                border-radius: 4px;
-            }
-            QListWidget::item:alternate {
-                background-color: #f8f9fa;
-            }
-        """)
         
         self.layout.addLayout(header_layout)
         self.layout.addWidget(self.files_list)

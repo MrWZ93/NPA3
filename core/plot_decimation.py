@@ -266,21 +266,23 @@ class DecimatedLine(Line2D):
         super().draw(renderer)
 
 
-def plot_line(ax, values, time_data=None, sampling_rate=1.0, enabled=True):
+def plot_line(ax, values, time_data=None, sampling_rate=1.0, enabled=True, **line_kwargs):
     """
     在 ax 上绘制一条曲线。数据量大时使用 min-max 降采样，否则与 ax.plot 完全一致。
 
     time_data 为 None 时，X 轴为 采样点下标 / sampling_rate。
+    line_kwargs 为曲线外观参数（如 linewidth），两种绘制方式都会使用。
     返回 (line, x_axis)；x_axis 仅在走全量绘制且自动生成时间轴时返回，否则为 None。
     """
     if enabled:
         dec = MinMaxDecimator(values, x=time_data, sampling_rate=sampling_rate)
         if dec.active:
-            line = DecimatedLine(dec, color=ax._get_lines.get_next_color())
+            line_kwargs.setdefault("color", ax._get_lines.get_next_color())
+            line = DecimatedLine(dec, **line_kwargs)
             ax.add_line(line)
             ax.autoscale_view()
             return line, None
     if time_data is not None:
-        return ax.plot(time_data, values)[0], None
+        return ax.plot(time_data, values, **line_kwargs)[0], None
     x_axis = np.arange(len(values)) / sampling_rate
-    return ax.plot(x_axis, values)[0], x_axis
+    return ax.plot(x_axis, values, **line_kwargs)[0], x_axis

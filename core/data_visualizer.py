@@ -10,7 +10,8 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 
 # 导入自定义样式
-from gui.styles import PLOT_STYLE, PLOT_COLORS, COLORS
+from gui.styles import (PLOT_STYLE, PLOT_COLORS, COLORS, UI,
+                        MAIN_PLOT_LINEWIDTH, MAIN_PLOT_GRID_COLOR)
 
 # 引入信号机制
 from PyQt6.QtCore import pyqtSignal, QObject
@@ -50,6 +51,15 @@ class DataVisualizer(FigureCanvas):
         # 初始化交互控制器
         self.controller = PlotInteractionController(self)
     
+    @staticmethod
+    def _style_axes(ax):
+        """主界面子图的统一外观：浅色实线网格、细边框"""
+        ax.grid(True, linestyle='-', linewidth=0.6, color=MAIN_PLOT_GRID_COLOR, alpha=1.0)
+        ax.set_axisbelow(True)
+        for side in ('left', 'bottom'):
+            ax.spines[side].set_color(UI["border_strong"])
+            ax.spines[side].set_linewidth(0.8)
+    
     def contextMenuEvent(self, event):
         """拦截 Qt 右键上下文菜单，使用户可以右键单步撤销视图"""
         event.accept()
@@ -69,7 +79,7 @@ class DataVisualizer(FigureCanvas):
         for key, value in PLOT_STYLE.items():
             plt.rcParams[key] = value
         plt.rcParams['axes.prop_cycle'] = plt.cycler(color=PLOT_COLORS)
-        self.fig.patch.set_facecolor(COLORS["card"])
+        self.fig.patch.set_facecolor(UI["surface"])
         
         # **重要修复**: 强制更新存储的数据为处理后的数据
         self.data = data
@@ -207,7 +217,8 @@ class DataVisualizer(FigureCanvas):
                             # 这样trim后的数据会保持用户选择的时间范围
                             plot_line(ax, values, time_data=time_data,
                                       sampling_rate=self.sampling_rate,
-                                      enabled=self.decimation_enabled)
+                                      enabled=self.decimation_enabled,
+                                      linewidth=MAIN_PLOT_LINEWIDTH)
                             
                             # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                             if i == 0:  # 只在第一个通道时存储时间轴
@@ -215,12 +226,13 @@ class DataVisualizer(FigureCanvas):
                             
                             # 使用真实时间数据时，需要设置X轴标签
                             if i == num_channels - 1 or not self.sync_mode:  # 只在底部图或非同步图中显示X轴标签
-                                ax.set_xlabel("Time (s)", fontsize=10, fontweight='bold')
+                                ax.set_xlabel("Time (s)", fontsize=10, color=UI["muted"])
                         else:
                             # 基于采样率的时间轴（大数据量时曲线本身不需要完整时间轴）
                             _, time_axis = plot_line(ax, values,
                                                      sampling_rate=self.sampling_rate,
-                                                     enabled=self.decimation_enabled)
+                                                     enabled=self.decimation_enabled,
+                                                     linewidth=MAIN_PLOT_LINEWIDTH)
                             
                             # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                             if i == 0:  # 只在第一个通道时存储时间轴
@@ -232,19 +244,19 @@ class DataVisualizer(FigureCanvas):
                             if self.sync_mode and i < num_channels - 1:
                                 ax.tick_params(labelbottom=False)
                             else:
-                                ax.set_xlabel("Time (s)", fontsize=10, fontweight='bold')
+                                ax.set_xlabel("Time (s)", fontsize=10, color=UI["muted"])
                     except Exception as e:
                         print(f"Error plotting channel {channel}: {str(e)}")
                         
                     # 美化轴标签
-                    ax.set_ylabel(channel, fontsize=10, fontweight='bold')
-                    ax.tick_params(labelsize=9)
-                    ax.grid(True, linestyle='--', alpha=0.7)
+                    ax.set_ylabel(channel, fontsize=10, color=UI["muted"])
+                    ax.tick_params(labelsize=9, colors=UI["muted"], length=3)
+                    self._style_axes(ax)
                     ax.spines['top'].set_visible(False)
                     ax.spines['right'].set_visible(False)
                 
                 # Set main title
-                self.fig.suptitle(title, fontsize=12, fontweight='bold', color=COLORS["primary"])
+                self.fig.suptitle(title, fontsize=11, fontweight='bold', color=UI["text"])
                 
                 # X轴已经在创建子图时共享，这里不需要再共享
                 # 只需要设置标签可见性
@@ -264,18 +276,19 @@ class DataVisualizer(FigureCanvas):
                     # Generate time axis
                     _, time_axis = plot_line(ax, self.data,
                                              sampling_rate=self.sampling_rate,
-                                             enabled=self.decimation_enabled)
+                                             enabled=self.decimation_enabled,
+                                             linewidth=MAIN_PLOT_LINEWIDTH)
                     if time_axis is None:
                         time_axis = np.arange(len(self.data)) / self.sampling_rate
                     
                     # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                     self.current_time_axis = time_axis
                     
-                    ax.set_title(title, fontsize=12, fontweight='bold', color=COLORS["primary"])
-                    ax.set_xlabel(xlabel, fontsize=10, fontweight='bold')
-                    ax.set_ylabel(ylabel, fontsize=10, fontweight='bold')
-                    ax.tick_params(labelsize=9)
-                    ax.grid(True, linestyle='--', alpha=0.7)
+                    ax.set_title(title, fontsize=11, fontweight='bold', color=UI["text"])
+                    ax.set_xlabel(xlabel, fontsize=10, color=UI["muted"])
+                    ax.set_ylabel(ylabel, fontsize=10, color=UI["muted"])
+                    ax.tick_params(labelsize=9, colors=UI["muted"], length=3)
+                    self._style_axes(ax)
                     ax.spines['top'].set_visible(False)
                     ax.spines['right'].set_visible(False)
                     
@@ -313,7 +326,8 @@ class DataVisualizer(FigureCanvas):
                         # Generate time axis
                         _, time_axis = plot_line(ax, self.data[:, i],
                                                  sampling_rate=self.sampling_rate,
-                                                 enabled=self.decimation_enabled)
+                                                 enabled=self.decimation_enabled,
+                                                 linewidth=MAIN_PLOT_LINEWIDTH)
                         
                         # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                         if i == 0:  # 只在第一个通道时存储时间轴
@@ -322,9 +336,9 @@ class DataVisualizer(FigureCanvas):
                             self.current_time_axis = time_axis
                         
                         # 美化轴标签
-                        ax.set_ylabel(f"Channel {i+1}", fontsize=10, fontweight='bold')
-                        ax.tick_params(labelsize=9)
-                        ax.grid(True, linestyle='--', alpha=0.7)
+                        ax.set_ylabel(f"Channel {i+1}", fontsize=10, color=UI["muted"])
+                        ax.tick_params(labelsize=9, colors=UI["muted"], length=3)
+                        self._style_axes(ax)
                         ax.spines['top'].set_visible(False)
                         ax.spines['right'].set_visible(False)
                         
@@ -332,10 +346,10 @@ class DataVisualizer(FigureCanvas):
                         if self.sync_mode and i < num_channels - 1:
                             ax.tick_params(labelbottom=False)
                         else:
-                            ax.set_xlabel(xlabel, fontsize=10, fontweight='bold')
+                            ax.set_xlabel(xlabel, fontsize=10, color=UI["muted"])
                     
                     # Set main title
-                    self.fig.suptitle(title, fontsize=12, fontweight='bold', color=COLORS["primary"])
+                    self.fig.suptitle(title, fontsize=11, fontweight='bold', color=UI["text"])
         else:
             # 如果没有数据，显示空白图表和提示
             ax = self.fig.add_subplot(111)

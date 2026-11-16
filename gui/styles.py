@@ -355,3 +355,413 @@ class StyleHelper:
         for key, value in PLOT_STYLE.items():
             plt.rcParams[key] = value
         plt.rcParams['axes.prop_cycle'] = plt.cycler(color=PLOT_COLORS)
+
+
+# ============================================================================
+# 主界面样式 (v3.3)
+# 只作用于主窗口的中央区域 (FileExplorerApp.central_widget) 和状态栏。
+# 各分析对话框 (Histogram / PSD / Spikes / Fitter) 仍使用上面的 GLOBAL_STYLE。
+# ============================================================================
+UI = {
+    "bg": "#f5f6f8",            # 窗口背景
+    "surface": "#ffffff",       # 面板 / 卡片
+    "border": "#e1e4e9",        # 分隔线、卡片边框
+    "border_strong": "#cfd4dc", # 输入框、按钮边框
+    "text": "#1f2933",          # 正文
+    "muted": "#6b7480",         # 次要文字
+    "accent": "#2f6fde",        # 主操作 / 选中状态
+    "accent_hover": "#255fc4",
+    "accent_soft": "#e7effd",   # 选中项背景
+    "accent_text": "#1d4fa8",   # 选中项文字
+    "hover": "#eceef2",         # 悬停背景
+}
+
+# 主界面曲线线宽（只在 DataVisualizer 中使用，不改全局 PLOT_STYLE）
+MAIN_PLOT_LINEWIDTH = 0.8
+MAIN_PLOT_GRID_COLOR = "#e9ebef"
+
+MAIN_WINDOW_STYLE = f"""
+QWidget#npaRoot {{
+    background-color: {UI["bg"]};
+}}
+
+QWidget {{
+    color: {UI["text"]};
+    font-size: 13px;
+}}
+
+QLabel {{
+    background: transparent;
+}}
+
+QLabel[role="section"], QLabel[class="header"] {{
+    color: {UI["muted"]};
+    font-size: 11px;
+    font-weight: 600;
+    background: transparent;
+    padding: 0px;
+    border-radius: 0px;
+}}
+
+QLabel[role="hint"] {{
+    color: {UI["muted"]};
+    font-size: 11px;
+}}
+
+/* ---------------- 按钮 ---------------- */
+QPushButton {{
+    background-color: {UI["surface"]};
+    color: {UI["text"]};
+    border: 1px solid {UI["border_strong"]};
+    border-radius: 6px;
+    padding: 5px 12px;
+    font-weight: normal;
+    min-height: 18px;
+}}
+
+QPushButton:hover {{
+    background-color: {UI["hover"]};
+}}
+
+QPushButton:pressed {{
+    background-color: #dfe3e9;
+}}
+
+QPushButton:disabled {{
+    background-color: {UI["bg"]};
+    color: #a3aab4;
+    border-color: {UI["border"]};
+}}
+
+QPushButton[variant="primary"] {{
+    background-color: {UI["accent"]};
+    color: white;
+    border: 1px solid {UI["accent"]};
+    font-weight: 600;
+}}
+
+QPushButton[variant="primary"]:hover {{
+    background-color: {UI["accent_hover"]};
+    border-color: {UI["accent_hover"]};
+}}
+
+QPushButton[variant="tool"] {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    padding: 5px 10px;
+}}
+
+QPushButton[variant="tool"]:hover {{
+    background-color: {UI["hover"]};
+}}
+
+QPushButton[variant="tool"]:pressed {{
+    background-color: #dfe3e9;
+}}
+
+QPushButton[variant="icon"] {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    padding: 2px;
+    min-width: 22px;
+    max-width: 22px;
+    min-height: 22px;
+    max-height: 22px;
+    color: {UI["muted"]};
+}}
+
+QPushButton[variant="icon"]:hover {{
+    background-color: {UI["hover"]};
+    color: {UI["text"]};
+}}
+
+/* ---------------- 顶部工具栏 ---------------- */
+QWidget#appToolbar {{
+    background-color: {UI["surface"]};
+    border-bottom: 1px solid {UI["border"]};
+}}
+
+QFrame#toolbarSeparator {{
+    background-color: {UI["border"]};
+    border: none;
+    max-width: 1px;
+    min-width: 1px;
+}}
+
+/* ---------------- 绘图区域 ---------------- */
+QFrame#plotCard {{
+    background-color: {UI["surface"]};
+    border: 1px solid {UI["border"]};
+    border-radius: 8px;
+}}
+
+QToolBar {{
+    background-color: {UI["bg"]};
+    border: none;
+    spacing: 2px;
+    padding: 0px;
+}}
+
+QToolBar QToolButton {{
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: 3px;
+}}
+
+QToolBar QToolButton:hover {{
+    background-color: {UI["hover"]};
+}}
+
+QToolBar QToolButton:checked {{
+    background-color: {UI["accent_soft"]};
+    border-color: #c5d6f7;
+}}
+
+QToolBar QLabel {{
+    color: {UI["muted"]};
+    font-size: 12px;
+}}
+
+/* ---------------- 输入控件 ---------------- */
+QLineEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
+    border: 1px solid {UI["border_strong"]};
+    border-radius: 6px;
+    padding: 4px 8px;
+    background-color: {UI["surface"]};
+    selection-background-color: {UI["accent"]};
+    selection-color: white;
+}}
+
+QLineEdit:focus, QTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
+    border: 1px solid {UI["accent"]};
+}}
+
+QSpinBox, QDoubleSpinBox {{
+    padding: 4px 22px 4px 6px;
+}}
+
+QSpinBox::up-button, QDoubleSpinBox::up-button {{
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 18px;
+    border: none;
+    border-left: 1px solid {UI["border"]};
+    border-top-right-radius: 5px;
+    background: transparent;
+}}
+
+QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-origin: border;
+    subcontrol-position: bottom right;
+    width: 18px;
+    border: none;
+    border-left: 1px solid {UI["border"]};
+    border-bottom-right-radius: 5px;
+    background: transparent;
+}}
+
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+    image: url("__ARROW_UP__");
+    width: 8px;
+    height: 8px;
+}}
+
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+    image: url("__ARROW_DOWN__");
+    width: 8px;
+    height: 8px;
+}}
+
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
+    background-color: {UI["hover"]};
+}}
+
+QLineEdit:read-only {{
+    background-color: {UI["bg"]};
+    color: {UI["muted"]};
+}}
+
+QComboBox::drop-down {{
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 22px;
+    border: none;
+}}
+
+QComboBox::down-arrow {{
+    image: url("__ARROW_DOWN__");
+    width: 8px;
+    height: 8px;
+}}
+
+QComboBox QAbstractItemView {{
+    border: 1px solid {UI["border_strong"]};
+    background-color: {UI["surface"]};
+    selection-background-color: {UI["accent_soft"]};
+    selection-color: {UI["accent_text"]};
+    outline: none;
+}}
+
+/* ---------------- 列表 ---------------- */
+QListWidget {{
+    border: 1px solid {UI["border"]};
+    border-radius: 8px;
+    background-color: {UI["surface"]};
+    padding: 3px;
+    outline: none;
+}}
+
+QListWidget::item {{
+    padding: 4px 6px;
+    border: none;
+    border-radius: 5px;
+}}
+
+QListWidget::item:hover {{
+    background-color: {UI["hover"]};
+}}
+
+QListWidget::item:selected {{
+    background-color: {UI["accent_soft"]};
+    color: {UI["accent_text"]};
+}}
+
+/* ---------------- 标签页 ---------------- */
+QTabWidget::pane {{
+    border: none;
+    border-top: 1px solid {UI["border"]};
+    background-color: transparent;
+}}
+
+QTabBar {{
+    background: transparent;
+}}
+
+QTabBar::tab {{
+    background-color: transparent;
+    color: {UI["muted"]};
+    padding: 7px 4px;
+    margin: 0px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0px;
+    font-weight: normal;
+    min-width: 56px;
+}}
+
+QTabBar::tab:hover {{
+    background-color: transparent;
+    color: {UI["text"]};
+}}
+
+QTabBar::tab:selected {{
+    background-color: transparent;
+    color: {UI["accent"]};
+    border-bottom: 2px solid {UI["accent"]};
+    font-weight: 600;
+}}
+
+/* ---------------- 分组 ---------------- */
+QGroupBox {{
+    border: 1px solid {UI["border"]};
+    border-radius: 8px;
+    margin-top: 0px;
+    background-color: {UI["surface"]};
+    font-weight: normal;
+}}
+
+QCheckBox {{
+    spacing: 6px;
+}}
+
+QScrollArea {{
+    border: none;
+    background: transparent;
+}}
+
+/* ---------------- 分割器 ---------------- */
+QSplitter::handle {{
+    background-color: transparent;
+}}
+
+QSplitter::handle:horizontal {{
+    width: 7px;
+}}
+
+QSplitter::handle:vertical {{
+    height: 7px;
+}}
+
+QToolTip {{
+    background-color: {UI["text"]};
+    color: white;
+    border: none;
+    padding: 4px 6px;
+}}
+"""
+
+STATUS_BAR_STYLE = f"""
+QStatusBar {{
+    background-color: {UI["surface"]};
+    color: {UI["muted"]};
+    border-top: 1px solid {UI["border"]};
+    font-size: 12px;
+}}
+QStatusBar::item {{
+    border: none;
+}}
+QStatusBar QLabel {{
+    color: {UI["muted"]};
+    font-size: 12px;
+    padding: 0 8px;
+}}
+"""
+
+
+def _ensure_arrow_icons():
+    """
+    生成下拉框 / 数字框使用的小箭头图标（样式表自定义这些控件后必须提供箭头图片）。
+    图标保存在 ~/.npa/ui_icons，返回 (up_path, down_path)；失败时返回空路径（只是不显示箭头）。
+    """
+    import os
+    try:
+        from PyQt6.QtGui import QImage, QPainter, QColor, QPolygonF
+        from PyQt6.QtCore import QPointF, Qt
+
+        icon_dir = os.path.join(os.path.expanduser("~"), ".npa", "ui_icons")
+        os.makedirs(icon_dir, exist_ok=True)
+        paths = {}
+        for name in ("up", "down"):
+            for scale, suffix in ((1, ""), (2, "@2x")):
+                path = os.path.join(icon_dir, f"arrow_{name}{suffix}.png")
+                if not suffix:
+                    paths[name] = path
+                if os.path.exists(path):
+                    continue
+                size = 8 * scale
+                img = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
+                img.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(img)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(UI["muted"]))
+                m, lo, hi = size / 2.0, size * 0.28, size * 0.72
+                if name == "up":
+                    pts = [QPointF(size * 0.1, hi), QPointF(m, lo), QPointF(size * 0.9, hi)]
+                else:
+                    pts = [QPointF(size * 0.1, lo), QPointF(m, hi), QPointF(size * 0.9, lo)]
+                painter.drawPolygon(QPolygonF(pts))
+                painter.end()
+                img.save(path)
+        return paths["up"].replace("\\", "/"), paths["down"].replace("\\", "/")
+    except Exception as e:
+        print(f"Could not create arrow icons: {e}")
+        return "", ""
+
+
+def main_window_style():
+    """返回主界面样式表（填入箭头图标路径）。"""
+    up, down = _ensure_arrow_icons()
+    return MAIN_WINDOW_STYLE.replace("__ARROW_UP__", up).replace("__ARROW_DOWN__", down)

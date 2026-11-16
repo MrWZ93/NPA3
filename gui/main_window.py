@@ -12,10 +12,11 @@ from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                             QTabWidget, QLabel, QLineEdit, QPushButton, QFileDialog, 
                             QListWidget, QListWidgetItem, QSplitter, QMessageBox,
                             QDialog, QApplication, QFormLayout, QSpinBox, QToolBar,
-                            QMenu, QSizePolicy)
+                            QMenu, QSizePolicy, QFrame, QFileIconProvider, QStyle, QScrollArea)
 from PyQt6.QtGui import QFont, QIcon, QAction  # 从QtGui导入QAction
 # 导入样式
-from gui.styles import GLOBAL_STYLE, StyleHelper, COLORS
+from gui.styles import GLOBAL_STYLE, main_window_style, STATUS_BAR_STYLE, StyleHelper, COLORS
+from gui import APP_NAME, APP_VERSION
 from PyQt6.QtCore import Qt, QDir, QSize, QFileInfo, QTimer
 from PyQt6.QtGui import QFont, QIcon
 
@@ -109,87 +110,64 @@ class FileExplorerApp(QMainWindow):
         self.setWindowTitle("NP_Analyzer")
         self.resize(1200, 800)  # 减小初始窗口大小以适应小屏幕
         
-        # 应用全局样式
+        # 应用全局样式（对话框沿用）；主界面自己的样式加在中央区域上
         self.setStyleSheet(GLOBAL_STYLE)
-        
-        # 添加一个标题栏
-        title_bar = QWidget()
-        title_bar.setObjectName("titleBar")
-        title_bar.setMinimumHeight(50)
-        title_bar.setMaximumHeight(50)
-        
-        title_layout = QHBoxLayout(title_bar)
-        title_layout.setContentsMargins(10, 5, 10, 5)
-        
-        # 添加图标
-        app_icon = QLabel()
-        app_icon_pixmap = self.windowIcon().pixmap(24, 24)
-        app_icon.setPixmap(app_icon_pixmap)
-        
-        # 添加标题
-        app_title = QLabel("NP_Analyzer")
-        app_title.setFont(QFont("Arial", 14, QFont.Weight.Bold))
-        app_title.setStyleSheet("color: white;")
-        
-        # 添加版本信息
-        app_version = QLabel("Version 3.1")
-        app_version.setFont(QFont("Arial", 10))
-        app_version.setStyleSheet("color: rgba(255, 255, 255, 0.8);")
-        
-        title_layout.addWidget(app_icon)
-        title_layout.addWidget(app_title)
-        title_layout.addStretch(1)
-        title_layout.addWidget(app_version)
         
         # 创建主部件和布局
         self.central_widget = QWidget()
+        self.central_widget.setObjectName("npaRoot")
+        self.central_widget.setStyleSheet(main_window_style())
         self.setCentralWidget(self.central_widget)
         
-        # 使用垂直布局包含标题栏和主内容
+        # 垂直布局：顶部工具栏 + 主内容
         central_layout = QVBoxLayout(self.central_widget)
-        central_layout.setContentsMargins(0, 0, 0, 0)  # 移除外边距
-        central_layout.setSpacing(0)  # 移除组件间的空隙
+        central_layout.setContentsMargins(0, 0, 0, 0)
+        central_layout.setSpacing(0)
         
         # 将主布局保存为类成员变量，以便在createToolbar中使用
         self.central_layout = central_layout
         
-        # 添加标题栏
-        central_layout.addWidget(title_bar)
-        
-        # 创建工具栏并添加到布局中(标题栏下方)
+        # 创建工具栏并添加到布局中
         self.createToolbar()
         
         # 创建内容区域
         content_widget = QWidget()
-        content_widget.setContentsMargins(10, 10, 10, 10)  # 内容区域边距
         central_layout.addWidget(content_widget, 1)  # 1表示占用所有剩余空间
         
         # 对内容区域使用水平布局
         self.main_layout = QHBoxLayout(content_widget)
-        self.main_layout.setContentsMargins(5, 5, 5, 5)
+        self.main_layout.setContentsMargins(10, 10, 10, 8)
         
         # 创建左中右三个区域的分割器
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         # 启用分割器手柄能够折叠区域
         self.splitter.setChildrenCollapsible(True)
         
-        # 左侧文件浏览区域 (不再包含标签页)
+        # ---------------- 左侧：文件浏览 ----------------
         self.left_widget = QWidget()
         self.left_widget.setMinimumWidth(200)  # 设置最小宽度
         self.left_widget.setMaximumWidth(350)  # 设置最大宽度,防止过大
         self.left_layout = QVBoxLayout(self.left_widget)
+        self.left_layout.setContentsMargins(0, 0, 0, 0)
+        self.left_layout.setSpacing(6)
         
-        # 添加文件夹选择区域
-        self.folder_layout = QHBoxLayout()
-        self.folder_label = QLabel("Current Folder:")
+        # 标题行：FILES + 浏览按钮
+        files_header = QHBoxLayout()
+        files_header.setContentsMargins(2, 0, 0, 0)
+        self.folder_label = QLabel("FILES")
+        self.folder_label.setProperty("role", "section")
+        self.browse_button = QPushButton("Browse…")
+        self.browse_button.setProperty("variant", "tool")
+        self.browse_button.setToolTip("Choose another folder")
+        self.browse_button.clicked.connect(self.browse_folder)
+        files_header.addWidget(self.folder_label)
+        files_header.addStretch(1)
+        files_header.addWidget(self.browse_button)
+        
+        # 当前文件夹路径（只读，悬停显示完整路径）
         self.folder_path = QLineEdit()
         self.folder_path.setReadOnly(True)
-        self.browse_button = QPushButton("Browse...")
-        self.browse_button.clicked.connect(self.browse_folder)
-        
-        self.folder_layout.addWidget(self.folder_label)
-        self.folder_layout.addWidget(self.folder_path, 1)  # 1表示拉伸因子
-        self.folder_layout.addWidget(self.browse_button)
+        self.folder_path.textChanged.connect(self._on_folder_path_changed)
         
         # 文件列表
         self.file_list = QListWidget()
@@ -202,6 +180,16 @@ class FileExplorerApp(QMainWindow):
         self.file_list.setToolTip("")
         self.file_list.setMouseTracking(True)
         self.file_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.file_list.setIconSize(QSize(16, 16))
+        
+        # 文件/文件夹图标（使用系统图标）
+        icon_provider = QFileIconProvider()
+        self._folder_icon = icon_provider.icon(QFileIconProvider.IconType.Folder)
+        self._file_icon = icon_provider.icon(QFileIconProvider.IconType.File)
+        if self._folder_icon.isNull():
+            self._folder_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+        if self._file_icon.isNull():
+            self._file_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
         
         # 导航历史记录 - 记住从哪个文件夹进入当前文件夹（必须在load_folder_contents之前初始化）
         self.navigation_history = {}  # {parent_path: last_selected_child_path}
@@ -212,29 +200,11 @@ class FileExplorerApp(QMainWindow):
         # 加载当前文件夹内容
         self.load_folder_contents(self.current_folder)
         
-        # 左侧布局添加组件 - 仅包含文件浏览器
-        self.left_layout.addLayout(self.folder_layout)
-        
-        # 创建文件浏览器标题
-        file_browser_label = QLabel("  File Browser")
-        file_browser_label.setFont(QFont("Arial", 12, QFont.Weight.Bold))
-        file_browser_label.setStyleSheet("color: #0078d7; margin: 8px 0; background-color: #f0f0f0; border-radius: 4px; padding: 4px;")
-        file_browser_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        
-        # 在标签旁边添加图标
-        file_browser_icon = QLabel()
-        icon_pixmap = QIcon.fromTheme("system-file-manager").pixmap(24, 24)
-        file_browser_icon.setPixmap(icon_pixmap)
-        
-        # 创建水平布局来放置图标和标签
-        header_layout = QHBoxLayout()
-        header_layout.addWidget(file_browser_icon)
-        header_layout.addWidget(file_browser_label, 1)  # 1表示拉伸因子
-        
-        self.left_layout.addLayout(header_layout)
+        self.left_layout.addLayout(files_header)
+        self.left_layout.addWidget(self.folder_path)
         self.left_layout.addWidget(self.file_list, 1)  # 文件列表占据全部剩余空间
         
-        # 底部标签页 (将在右侧面板中创建)
+        # 右侧标签页
         self.tabs = QTabWidget()
         
         # 创建笔记管理器
@@ -248,58 +218,71 @@ class FileExplorerApp(QMainWindow):
         # 创建可视化控制标签页
         self.viz_controls_tab = VisualizationControlsTab()
         
+        def scrollable(widget):
+            """内容超出面板高度时可以滚动，而不是把控件挤压在一起"""
+            area = QScrollArea()
+            area.setWidgetResizable(True)
+            area.setFrameShape(QFrame.Shape.NoFrame)
+            area.setWidget(widget)
+            area.viewport().setAutoFillBackground(False)
+            widget.setAutoFillBackground(False)
+            return area
+        
         self.tabs.addTab(self.details_tab, "Info")
-        self.tabs.addTab(self.processing_tab, "Proc")
-        self.tabs.addTab(self.viz_controls_tab, "View")
-        self.tabs.addTab(self.notes_tab, "Note")
+        self.tabs.addTab(scrollable(self.processing_tab), "Process")
+        self.tabs.addTab(scrollable(self.viz_controls_tab), "View")
+        self.tabs.addTab(self.notes_tab, "Notes")
+        self.tabs.tabBar().setExpanding(True)
+        self.tabs.tabBar().setUsesScrollButtons(False)
+        self.tabs.tabBar().setDrawBase(False)
         
-        # 设置选项卡样式
-        self.tabs.setStyleSheet("""
-            QTabBar::tab {
-                min-width: 50px;
-                max-width: 60px;
-                padding: 6px 4px;
-                font-size: 11px;
-            }
-            QTabBar::tab:selected {
-                font-weight: bold;
-            }
-        """)
-        
-        # 设置tab工具提示以显示完整名称
         self.tabs.setTabToolTip(0, "File Details")
         self.tabs.setTabToolTip(1, "Data Processing")
         self.tabs.setTabToolTip(2, "Visualization Controls")
         self.tabs.setTabToolTip(3, "Notes")
         
-        # 中间数据可视化区域
+        # ---------------- 中间：数据可视化 ----------------
         self.center_widget = QWidget()
         self.center_layout = QVBoxLayout(self.center_widget)
+        self.center_layout.setContentsMargins(0, 0, 0, 0)
+        self.center_layout.setSpacing(6)
+        
+        # 绘图卡片
+        self.plot_card = QFrame()
+        self.plot_card.setObjectName("plotCard")
+        plot_card_layout = QVBoxLayout(self.plot_card)
+        plot_card_layout.setContentsMargins(6, 6, 6, 6)
+        plot_card_layout.setSpacing(0)
         
         # 创建数据可视化组件
-        self.visualizer = DataVisualizer(self.center_widget)
+        self.visualizer = DataVisualizer(self.plot_card)
         
         # 创建导航工具栏
         self.toolbar = NavigationToolbar(self.visualizer, self.center_widget)
+        self.toolbar.setIconSize(QSize(18, 18))
         self.visualizer.controller.set_toolbar(self.toolbar)
         
-        # 扩大可视化区域
-        self.visualizer.setMinimumSize(800, 600)  # 设置最小尺寸
+        # 可视化区域最小尺寸
+        self.visualizer.setMinimumSize(480, 320)
+        plot_card_layout.addWidget(self.visualizer, 1)
         
-        # 添加标题标签
+        # 旧版的 "Data Visualization" 标题不再显示（文件名已显示在图上方），保留属性以兼容旧代码
         self.visualization_title = QLabel("Data Visualization")
-        self.visualization_title.setFont(QFont("Arial", 14, QFont.Weight.Bold))
-        self.visualization_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.visualization_title.setStyleSheet("color: #0078d7; margin: 10px 0;")
+        self.visualization_title.setVisible(False)
         
-        # 调整布局以使图表占据全部空间
-        self.center_layout.addWidget(self.visualization_title)
-        self.center_layout.addWidget(self.toolbar)
-        self.center_layout.addWidget(self.visualizer, 1)  # 添加拉伸因子，使可视化区域占据全部空间
+        # 工具行：[折叠左栏] 导航工具栏 ............ [折叠右栏]
+        self.plot_header = QWidget()
+        self.plot_header_layout = QHBoxLayout(self.plot_header)
+        self.plot_header_layout.setContentsMargins(0, 0, 0, 0)
+        self.plot_header_layout.setSpacing(4)
+        self.plot_header_layout.addWidget(self.toolbar, 1)
+        
+        self.center_layout.addWidget(self.plot_header)
+        self.center_layout.addWidget(self.plot_card, 1)  # 可视化区域占据全部剩余空间
         
         # 右侧区域 - 使用垂直分割器分为上下两部分
         self.right_widget = QWidget()
-        self.right_widget.setMinimumWidth(200)  # 设置最小宽度
+        self.right_widget.setMinimumWidth(260)  # 设置最小宽度
         self.right_widget.setMaximumWidth(400)  # 设置最大宽度，防止过大
         self.right_layout = QVBoxLayout(self.right_widget)
         self.right_layout.setContentsMargins(0, 0, 0, 0)
@@ -320,7 +303,9 @@ class FileExplorerApp(QMainWindow):
         self.right_splitter.addWidget(self.tabs)
         
         # 设置右侧分割器的初始比例 (上:下 = 1:2，Processed Files更紧凑)
-        self.right_splitter.setSizes([150, 300])
+        self.right_splitter.setSizes([150, 600])
+        self.right_splitter.setStretchFactor(0, 0)
+        self.right_splitter.setStretchFactor(1, 1)
         
         # 将分割器添加到右侧布局
         self.right_layout.addWidget(self.right_splitter)
@@ -331,10 +316,14 @@ class FileExplorerApp(QMainWindow):
         self.splitter.addWidget(self.right_widget)
         
         # 设置分割器的初始大小，给中间区域更多空间
-        self.splitter.setSizes([220, 900, 280])  # 调整分割器初始大小比例
+        self.splitter.setSizes([230, 860, 320])  # 调整分割器初始大小比例
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setStretchFactor(2, 0)
         
-        # 设置分割器样式
-        self.splitter.setHandleWidth(1)
+        # 分割器手柄（透明，留出面板间距）
+        self.splitter.setHandleWidth(9)
+        self.right_splitter.setHandleWidth(9)
         
         # 添加侧边栏折叠按钮
         self.add_sidebar_toggle_buttons()
@@ -354,9 +343,12 @@ class FileExplorerApp(QMainWindow):
         # 创建状态栏
         self.statusBar = self.statusBar()
         
-        # 添加状态栏右侧固定的版权信息
-        copyright_label = QLabel("© 2025 NPA Visualizer")
-        self.statusBar.addPermanentWidget(copyright_label)
+        self.statusBar.setStyleSheet(STATUS_BAR_STYLE)
+        self.statusBar.setSizeGripEnabled(False)
+        
+        # 状态栏右侧固定显示版本
+        version_label = QLabel(f"{APP_NAME} v{APP_VERSION}")
+        self.statusBar.addPermanentWidget(version_label)
         
         self.statusBar.showMessage("Ready")
         
@@ -367,40 +359,32 @@ class FileExplorerApp(QMainWindow):
 
     
     def add_sidebar_toggle_buttons(self):
-        """添加侧边栏折叠按钮"""
-        # 在分割器上方添加左右折叠按钮
-        left_toggle_layout = QVBoxLayout()
-        left_toggle_layout.setContentsMargins(0, 0, 0, 0)
-        left_toggle_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        
+        """在绘图工具行两端添加左右侧边栏的折叠按钮"""
         self.left_toggle_btn = QPushButton("◀")
-        self.left_toggle_btn.setToolTip("Toggle left sidebar")
-        self.left_toggle_btn.setMaximumWidth(20)
-        self.left_toggle_btn.setMaximumHeight(60)
+        self.left_toggle_btn.setProperty("variant", "icon")
+        self.left_toggle_btn.setToolTip("Hide / show file browser")
         self.left_toggle_btn.clicked.connect(self.toggle_left_sidebar)
-        left_toggle_layout.addWidget(self.left_toggle_btn)
-        
-        right_toggle_layout = QVBoxLayout()
-        right_toggle_layout.setContentsMargins(0, 0, 0, 0)
-        right_toggle_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         
         self.right_toggle_btn = QPushButton("▶")
-        self.right_toggle_btn.setToolTip("Toggle right sidebar")
-        self.right_toggle_btn.setMaximumWidth(20)
-        self.right_toggle_btn.setMaximumHeight(60)
+        self.right_toggle_btn.setProperty("variant", "icon")
+        self.right_toggle_btn.setToolTip("Hide / show right panel")
         self.right_toggle_btn.clicked.connect(self.toggle_right_sidebar)
-        right_toggle_layout.addWidget(self.right_toggle_btn)
         
-        # 将按钮添加到中间区域的左右两侧
-        sidebar_container = QWidget()
-        sidebar_layout = QHBoxLayout(sidebar_container)
-        sidebar_layout.setContentsMargins(0, 0, 0, 0)
-        sidebar_layout.addLayout(left_toggle_layout)
-        sidebar_layout.addStretch(1)
-        sidebar_layout.addLayout(right_toggle_layout)
+        self.plot_header_layout.insertWidget(0, self.left_toggle_btn)
+        self.plot_header_layout.addWidget(self.right_toggle_btn)
         
-        # 将折叠按钮添加到可视化区域的顶部
-        self.center_layout.insertWidget(0, sidebar_container)  # 插入到最上面
+        # 用户直接拖动分割条折叠/展开时，同步箭头方向
+        self.splitter.splitterMoved.connect(self._sync_sidebar_toggle_icons)
+    
+    def _sync_sidebar_toggle_icons(self, *args):
+        sizes = self.splitter.sizes()
+        self.left_toggle_btn.setText("◀" if sizes[0] > 0 else "▶")
+        self.right_toggle_btn.setText("▶" if sizes[2] > 0 else "◀")
+    
+    def _on_folder_path_changed(self, text):
+        """路径过长时显示末尾（最有信息量的部分），完整路径放在工具提示里"""
+        self.folder_path.setToolTip(text)
+        self.folder_path.setCursorPosition(len(text))
     
     def toggle_left_sidebar(self):
         """切换左侧边栏显示/隐藏"""
@@ -432,7 +416,7 @@ class FileExplorerApp(QMainWindow):
             self.right_toggle_btn.setText("◀")  # 更改为左箭头形状
         else:  # 如果右侧边栏当前隐藏
             # 恢复到之前的宽度并显示
-            width = getattr(self, "_right_sidebar_width", 220)  # 默认宽度如果没有保存
+            width = getattr(self, "_right_sidebar_width", 320)  # 默认宽度如果没有保存
             sizes[1] -= width  # 从中间区域减去右侧边栏的宽度
             sizes[2] = width
             self.right_toggle_btn.setText("▶")  # 更改为右箭头形状
@@ -441,73 +425,49 @@ class FileExplorerApp(QMainWindow):
         self.statusBar.showMessage("Right sidebar toggled", 2000)
     
     def createToolbar(self):
-        """创建应用工具栏"""
-        # 创建一个工具栏
+        """创建应用工具栏（紧凑的单行文字按钮）"""
         toolbar_widget = QWidget()
+        toolbar_widget.setObjectName("appToolbar")
+        toolbar_widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         toolbar_layout = QHBoxLayout(toolbar_widget)
-        toolbar_layout.setContentsMargins(5, 0, 5, 0)  # 减少边距使其更紧凑
-        toolbar_layout.setSpacing(5)
+        toolbar_layout.setContentsMargins(8, 5, 8, 5)
+        toolbar_layout.setSpacing(2)
         
-        # 添加工具栏按钮
-        # 打开文件夹按钮
-        open_folder_btn = QPushButton("Open Folder")
-        open_folder_btn.setIcon(QIcon.fromTheme("folder-open"))
-        open_folder_btn.clicked.connect(self.browse_folder)
-        toolbar_layout.addWidget(open_folder_btn)
+        def add_button(text, slot, tooltip=None):
+            btn = QPushButton(text)
+            btn.setProperty("variant", "tool")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            if tooltip:
+                btn.setToolTip(tooltip)
+            btn.clicked.connect(slot)
+            toolbar_layout.addWidget(btn)
+            return btn
         
-        # 数据处理按钮
-        process_data_btn = QPushButton("Process Data")
-        process_data_btn.setIcon(QIcon.fromTheme("system-run"))
-        process_data_btn.clicked.connect(self.process_data)
-        toolbar_layout.addWidget(process_data_btn)
+        def add_separator():
+            sep = QFrame()
+            sep.setObjectName("toolbarSeparator")
+            sep.setFixedSize(1, 18)
+            toolbar_layout.addSpacing(6)
+            toolbar_layout.addWidget(sep)
+            toolbar_layout.addSpacing(6)
         
-        # 保存按钮
-        save_btn = QPushButton("Save Results")
-        save_btn.setIcon(QIcon.fromTheme("document-save"))
-        save_btn.clicked.connect(self.save_processed_data)
-        toolbar_layout.addWidget(save_btn)
+        # 文件
+        add_button("Open Folder", self.browse_folder, "Choose the folder shown in the file browser")
+        add_separator()
+        # 处理
+        add_button("Process Data", self.process_data, "Apply the operation selected in the Process tab")
+        add_button("Save Results", self.save_processed_data, "Save the processed data")
+        add_separator()
+        # 分析工具
+        add_button("PSD Analyzer", self.open_psd_analyzer)
+        add_button("Curve Fit", self.open_curve_fitter)
+        add_button("Spikes Detector", self.open_spikes_detector)
+        add_button("Histogram", self.open_histogram)
         
-        # X轴同步切换按钮
-        # 删除了Sync X-Axis按钮
-        
-        # 添加PSD分析器按钮
-        psd_analyzer_btn = QPushButton("PSD Analyzer")
-        psd_analyzer_btn.setIcon(QIcon.fromTheme("utilities-system-monitor", QIcon.fromTheme("applications-science")))
-        psd_analyzer_btn.clicked.connect(self.open_psd_analyzer)
-        toolbar_layout.addWidget(psd_analyzer_btn)
-        
-        # 添加拟合工具按钮
-        fit_btn = QPushButton("Curve Fit")
-        fit_btn.setIcon(QIcon.fromTheme("accessories-calculator"))
-        fit_btn.clicked.connect(self.open_curve_fitter)
-        toolbar_layout.addWidget(fit_btn)
-        
-        # 添加Spikes Detector按钮
-        spikes_detector_btn = QPushButton("Spikes Detector")
-        spikes_detector_btn.setIcon(QIcon.fromTheme("utilities-system-monitor", QIcon.fromTheme("applications-utilities")))
-        spikes_detector_btn.clicked.connect(self.open_spikes_detector)
-        toolbar_layout.addWidget(spikes_detector_btn)
-        
-        # 添加Histogram按钮
-        histogram_btn = QPushButton("Histogram")
-        histogram_btn.setIcon(QIcon.fromTheme("view-statistics", QIcon.fromTheme("office-chart-bar")))
-        histogram_btn.clicked.connect(self.open_histogram)
-        toolbar_layout.addWidget(histogram_btn)
-        
-        # 添加弹簧使帮助按钮靠右
         toolbar_layout.addStretch(1)
         
-        # 设置默认路径按钮
-        set_default_path_btn = QPushButton("Set Default Path")
-        set_default_path_btn.setIcon(QIcon.fromTheme("preferences-system"))
-        set_default_path_btn.clicked.connect(self.set_default_path)
-        toolbar_layout.addWidget(set_default_path_btn)
-        
-        # 帮助按钮
-        help_btn = QPushButton("Help")
-        help_btn.setIcon(QIcon.fromTheme("help-contents"))
-        help_btn.clicked.connect(self.show_help)
-        toolbar_layout.addWidget(help_btn)
+        add_button("Set Default Path", self.set_default_path, "Choose the folder opened at startup")
+        add_button("Help", self.show_help)
         
         # 将工具栏添加到主布局
         self.central_layout.addWidget(toolbar_widget)
@@ -523,8 +483,10 @@ class FileExplorerApp(QMainWindow):
         
         # 添加返回上级目录的选项
         if os.path.dirname(folder_path) != folder_path:  # 不是根目录
-            parent_item = QListWidgetItem("📁..")
+            parent_item = QListWidgetItem(self._folder_icon, "..")
             parent_item.setData(Qt.ItemDataRole.UserRole, os.path.dirname(folder_path))
+            parent_item.setData(Qt.ItemDataRole.UserRole + 1, "parent")
+            parent_item.setToolTip("Go to parent folder")
             self.file_list.addItem(parent_item)
         
         # 检查导航历史，看是否需要高亮某个项目
@@ -549,7 +511,7 @@ class FileExplorerApp(QMainWindow):
             
             # 先添加目录（按名称排序）
             for dir_name, dir_path in sorted(dirs, key=lambda x: x[0].lower()):
-                list_item = QListWidgetItem(f"📁 {dir_name}")
+                list_item = QListWidgetItem(self._folder_icon, dir_name)
                 list_item.setData(Qt.ItemDataRole.UserRole, dir_path)
                 list_item.setToolTip(dir_path)  # 设置完整路径为工具提示
                 self.file_list.addItem(list_item)
@@ -560,7 +522,7 @@ class FileExplorerApp(QMainWindow):
             
             # 再添加文件（按名称排序）
             for file_name, file_path in sorted(files, key=lambda x: x[0].lower()):
-                list_item = QListWidgetItem(f"📄 {file_name}")
+                list_item = QListWidgetItem(self._file_icon, file_name)
                 list_item.setData(Qt.ItemDataRole.UserRole, file_path)
                 list_item.setToolTip(file_path)  # 设置完整路径为工具提示
                 self.file_list.addItem(list_item)
@@ -677,7 +639,7 @@ class FileExplorerApp(QMainWindow):
             parent_folder = self.current_folder
             
             # 如果选中的是返回上级目录的选项
-            if item.text() == "📁..":
+            if item.data(Qt.ItemDataRole.UserRole + 1) == "parent":
                 # 不记录"..",但是会使用之前记录的历史来高亮
                 pass
             else:

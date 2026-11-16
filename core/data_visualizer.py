@@ -15,6 +15,7 @@ from gui.styles import PLOT_STYLE, PLOT_COLORS, COLORS
 # 引入信号机制
 from PyQt6.QtCore import pyqtSignal, QObject
 from core.plot_interaction_controller import PlotInteractionController
+from core.plot_decimation import plot_line
 
 class DataVisualizer(FigureCanvas):
     """数据可视化组件"""
@@ -42,6 +43,9 @@ class DataVisualizer(FigureCanvas):
         self.visible_channels = []  # 存储需要显示的通道
         self.original_data = None  # 存储原始数据，以便过滤显示通道
         self.current_time_axis = None  # 存储当前显示的时间轴，供trim操作使用
+        # 大数据量时使用 min-max 降采样绘图（只影响显示，self.data 始终是完整数据）。
+        # 设为 False 可恢复为全量绘制。
+        self.decimation_enabled = True
         
         # 初始化交互控制器
         self.controller = PlotInteractionController(self)
@@ -57,7 +61,7 @@ class DataVisualizer(FigureCanvas):
             print(f"Data keys: {list(data.keys())}")
             for key, value in data.items():
                 if isinstance(value, np.ndarray):
-                    print(f"Channel {key} shape: {value.shape}, min: {np.min(value)}, max: {np.max(value)}")
+                    print(f"Channel {key} shape: {value.shape}")
                 else:
                     print(f"Channel {key} type: {type(value)}")
         
@@ -201,8 +205,9 @@ class DataVisualizer(FigureCanvas):
                         if time_data is not None and len(time_data) == len(values):
                             # **修复**: 直接使用时间数据，不要重置时间轴
                             # 这样trim后的数据会保持用户选择的时间范围
-                            current_x_axis = time_data
-                            ax.plot(time_data, values)
+                            plot_line(ax, values, time_data=time_data,
+                                      sampling_rate=self.sampling_rate,
+                                      enabled=self.decimation_enabled)
                             
                             # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                             if i == 0:  # 只在第一个通道时存储时间轴
@@ -212,14 +217,16 @@ class DataVisualizer(FigureCanvas):
                             if i == num_channels - 1 or not self.sync_mode:  # 只在底部图或非同步图中显示X轴标签
                                 ax.set_xlabel("Time (s)", fontsize=10, fontweight='bold')
                         else:
-                            # 生成基于采样率的时间轴
-                            time_axis = np.arange(len(values)) / self.sampling_rate
-                            current_x_axis = time_axis
-                            ax.plot(time_axis, values)
+                            # 基于采样率的时间轴（大数据量时曲线本身不需要完整时间轴）
+                            _, time_axis = plot_line(ax, values,
+                                                     sampling_rate=self.sampling_rate,
+                                                     enabled=self.decimation_enabled)
                             
                             # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                             if i == 0:  # 只在第一个通道时存储时间轴
-                                self.current_time_axis = time_axis.copy()
+                                if time_axis is None:
+                                    time_axis = np.arange(len(values)) / self.sampling_rate
+                                self.current_time_axis = time_axis
                             
                             # 同步时，只在底部子图显示X轴标签
                             if self.sync_mode and i < num_channels - 1:
@@ -255,11 +262,14 @@ class DataVisualizer(FigureCanvas):
                     self.axes = [ax]
                     
                     # Generate time axis
-                    time_axis = np.arange(len(self.data)) / self.sampling_rate
-                    ax.plot(time_axis, self.data)
+                    _, time_axis = plot_line(ax, self.data,
+                                             sampling_rate=self.sampling_rate,
+                                             enabled=self.decimation_enabled)
+                    if time_axis is None:
+                        time_axis = np.arange(len(self.data)) / self.sampling_rate
                     
                     # **关键修复**: 存储当前使用的时间轴，供trim操作参考
-                    self.current_time_axis = time_axis.copy()
+                    self.current_time_axis = time_axis
                     
                     ax.set_title(title, fontsize=12, fontweight='bold', color=COLORS["primary"])
                     ax.set_xlabel(xlabel, fontsize=10, fontweight='bold')
@@ -301,12 +311,15 @@ class DataVisualizer(FigureCanvas):
                         self.axes.append(ax)
                         
                         # Generate time axis
-                        time_axis = np.arange(self.data.shape[0]) / self.sampling_rate
-                        ax.plot(time_axis, self.data[:, i])
+                        _, time_axis = plot_line(ax, self.data[:, i],
+                                                 sampling_rate=self.sampling_rate,
+                                                 enabled=self.decimation_enabled)
                         
                         # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                         if i == 0:  # 只在第一个通道时存储时间轴
-                            self.current_time_axis = time_axis.copy()
+                            if time_axis is None:
+                                time_axis = np.arange(self.data.shape[0]) / self.sampling_rate
+                            self.current_time_axis = time_axis
                         
                         # 美化轴标签
                         ax.set_ylabel(f"Channel {i+1}", fontsize=10, fontweight='bold')

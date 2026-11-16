@@ -4,7 +4,7 @@
 
 **项目名称：** NPA3 - Neural Physics Data Visualization and Analysis Tool  
 **开发者：** mr.curlyw (zwang094@fiu.edu)  
-**当前版本：** 3.1  
+**当前版本：** 3.2 (分支 `plot_decimation`，未合并到 main)  
 **项目性质：** 个人持续优化项目  
 **最后更新：** 2025-09-03  
 **开发语言：** Python 3.13  
@@ -97,6 +97,22 @@ NPA3/
     ├── config_manager.py      # 配置管理
     └── notes_manager.py       # 笔记管理系统
 ```
+
+## 版本计划
+
+| 版本 | 状态 | 内容 |
+|---|---|---|
+| v3.1 | 已提交，tag `v3.1` (main) | 组合滤波、滤波前后对比预览；大数据绘图优化前的基线 |
+| v3.2 | 分支 `plot_decimation`，待真实 TDMS 数据验证后合并 | 主界面 min-max 降采样绘图 (`core/plot_decimation.py`) |
+| v3.3 | 计划中，视 v3.2 实测效果决定是否需要 | 后台线程载入文件 + 最近文件缓存 + 预读下一个文件 |
+
+### v3.2 说明：min-max 降采样绘图
+- 只影响主界面曲线的显示。`DataVisualizer.data` / `FileDataProcessor.current_data` 始终是完整数据，处理、分析、保存均不受影响。
+- 每个像素列分 2 个桶，每桶保留首尾点、最小/最大值点及其相邻点，全部是真实采样点；每次重绘按当前可见范围重新计算，放大后直接显示原始点。
+- 不超过 50,000 点的通道、时间轴不单调的数据不做降采样，按原方式绘制。
+- 关闭方法：`visualizer.decimation_enabled = False`。
+- 已知限制：同一个桶（约半个像素宽）内的多个同向尖峰只显示幅度最大的一个，放大后可分辨。
+- 测试：`python tests/test_plot_decimation.py`
 
 ## 最新开发进展
 

@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Nanopipette IV-Curve Fitter
-Single-panel: left file browser | right IV plot + controls + results
-Formula: D = (4/κ) × (1 / (R·π·tanθ))
+Nanopipette IV-Curve Fitter (v3.4 单窗口版)
+
+布局：左 文件浏览 | 中 通道设置 + 原始数据 + I-V 图 | 右 结果 / 参数 / 曲线对比
+流程：选文件（或从主界面带入数据）后自动对全范围做线性拟合；
+      在原始数据图上拖动选择区间后自动对该区间重新拟合。
+公式：I = G·V + b,  D = (4/κ) × (1 / (R·π·tanθ))
 """
 
 import os
-import json
 import numpy as np
 from scipy import optimize
 
 from PyQt6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QGroupBox,
+    QDialog, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QComboBox, QPushButton, QWidget, QSplitter,
-    QMessageBox, QTextEdit, QCheckBox, QFormLayout,
+    QMessageBox, QCheckBox, QFormLayout, QFrame,
     QDoubleSpinBox, QListWidget, QListWidgetItem,
-    QLineEdit, QFileDialog, QApplication, QFrame,
-    QSizePolicy
+    QLineEdit, QFileDialog, QApplication, QFileIconProvider, QStyle
 )
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont, QCursor
+from PyQt6.QtCore import Qt, QSize
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
@@ -29,6 +29,18 @@ from matplotlib.widgets import SpanSelector
 
 from core.data_processor import FileDataProcessor
 from utils.config_manager import ConfigManager
+from gui.styles import UI, MAIN_PLOT_PALETTE, MAIN_PLOT_GRID_COLOR, dialog_style
+
+# 图上显示用的颜色
+VOLTAGE_COLOR = MAIN_PLOT_PALETTE[2]     # 靛蓝
+CURRENT_COLOR = MAIN_PLOT_PALETTE[0]     # 蓝青
+FIT_COLOR = MAIN_PLOT_PALETTE[1]         # 橙
+DATA_POINT_COLOR = "#9aa3ad"
+SPAN_COLOR = "#f2b84b"
+PINNED_COLORS = [MAIN_PLOT_PALETTE[i] for i in (4, 5, 3, 6, 2, 0)]
+
+# I-V 散点图最多显示的点数（只影响显示，拟合始终使用全部数据点）
+MAX_SCATTER_POINTS = 4000
 
 
 # ---------------------------------------------------------------------------
@@ -49,374 +61,153 @@ def calculate_pore_diameter(R_GOhm: float,
     return (4.0 / kappa_Sm) * (1.0 / (R_GOhm * np.pi * np.tan(theta)))
 
 
-# ---------------------------------------------------------------------------
-# Selectable value card
-# ---------------------------------------------------------------------------
+def _style_axes(ax):
+    ax.grid(True, linestyle="-", linewidth=0.6, color=MAIN_PLOT_GRID_COLOR)
+    ax.set_axisbelow(True)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(UI["border_strong"])
+    ax.tick_params(labelsize=9, colors=UI["muted"], length=3)
 
-class ValueCard(QFrame):
-    """Colour-coded card that shows a key result. Value text is selectable."""
 
-    def __init__(self, label: str, unit: str, color: str = "#2c3e50", parent=None):
-        super().__init__(parent)
-        self.setFrameShape(QFrame.Shape.StyledPanel)
-        self.setStyleSheet(f"""
-            QFrame {{
-                background-color: {color};
-                border-radius: 6px;
-                border: none;
-            }}
-            QLabel {{
-                background: transparent;
-            }}
-        """)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 8, 12, 8)
-        layout.setSpacing(2)
-
-        lbl = QLabel(label)
-        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lbl.setStyleSheet("color: rgba(255,255,255,0.70); font-size: 11px;")
-
-        # Selectable value
-        self._val = QLabel("—")
-        self._val.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._val.setFont(QFont("Arial", 20, QFont.Weight.Bold))
-        self._val.setStyleSheet("color: white; font-size: 20px;")
-        self._val.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse |
-            Qt.TextInteractionFlag.TextSelectableByKeyboard
-        )
-        self._val.setCursor(QCursor(Qt.CursorShape.IBeamCursor))
-
-        unit_lbl = QLabel(unit)
-        unit_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        unit_lbl.setStyleSheet("color: rgba(255,255,255,0.60); font-size: 10px;")
-
-        layout.addWidget(lbl)
-        layout.addWidget(self._val)
-        layout.addWidget(unit_lbl)
-
-    def set_value(self, text: str):
-        self._val.setText(text)
-
-    def reset(self):
-        self._val.setText("—")
+def _thin(n, limit=MAX_SCATTER_POINTS):
+    """返回用于显示的等间隔下标（最多 limit 个）。"""
+    if n <= limit:
+        return np.arange(n)
+    return np.linspace(0, n - 1, limit).astype(int)
 
 
 # ---------------------------------------------------------------------------
-# I-V canvas
+# I-V canvas：当前拟合 + 已固定的对比曲线
 # ---------------------------------------------------------------------------
 
 class IVPlotCanvas(FigureCanvas):
-    def __init__(self, parent=None, on_region_selected=None):
-        self.fig = Figure(figsize=(6, 4), dpi=100, tight_layout=True)
+    def __init__(self, parent=None):
+        self.fig = Figure(figsize=(5, 4), dpi=100, tight_layout=True)
+        self.fig.patch.set_facecolor(UI["surface"])
         self.ax = self.fig.add_subplot(111)
         super().__init__(self.fig)
         self.setParent(parent)
-        self._fit_line = None
-        self._span = None
-        self._on_region_selected = on_region_selected
-        self._init_axes()
-        self.draw()
+        self.show_curves(None, [])
 
-    def _init_axes(self):
-        self.ax.set_xlabel("Voltage", fontsize=10)
-        self.ax.set_ylabel("Current", fontsize=10)
-        self.ax.grid(True, linestyle="--", alpha=0.45, color="#cccccc")
-        self.ax.spines["top"].set_visible(False)
-        self.ax.spines["right"].set_visible(False)
+    @staticmethod
+    def _fit_line(data):
+        """由拟合结果生成用于显示的拟合直线（显示单位）。"""
+        v_fit = data["v_fit"]
+        fit_v = np.array([v_fit.min(), v_fit.max()])
+        G_nS, offset_nA = data["popt"]
+        return fit_v / data["v_scale"], (G_nS * fit_v + offset_nA) / data["i_scale"]
 
-    def plot_iv(self, voltage, current, xlabel="Voltage (V)", ylabel="Current (nA)", title="I-V Curve"):
+    def show_curves(self, current, pinned):
+        """
+        current: {"name", "data"} 或 None —— 当前拟合（灰色数据点 + 橙色拟合线）
+        pinned : [{"name", "data"}, ...]   —— 用于对比的已固定曲线（只画拟合线）
+        """
         self.ax.clear()
-        self._fit_line = None
-        order = np.argsort(voltage)
-        self.ax.plot(voltage[order], current[order],
-                     linewidth=1.0, color="#2980b9", alpha=0.9, label="Data")
-        self.ax.set_xlabel(xlabel, fontsize=10)
-        self.ax.set_ylabel(ylabel, fontsize=10)
-        self.ax.set_title(title, fontsize=11, fontweight="bold", color="#2c3e50")
-        self.ax.grid(True, linestyle="--", alpha=0.45, color="#cccccc")
-        self.ax.spines["top"].set_visible(False)
-        self.ax.spines["right"].set_visible(False)
-        self.ax.legend(fontsize=9)
-        self.draw()
-        self._install_span()
+        _style_axes(self.ax)
+        v_unit, i_unit = "V", "nA"
 
-    def plot_fit(self, fit_v, fit_i):
-        if self._fit_line is not None:
-            try:
-                self._fit_line.remove()
-            except Exception:
-                pass
-        self._fit_line, = self.ax.plot(
-            fit_v, fit_i, color="#e74c3c", linewidth=2.2,
-            label="Linear Fit", zorder=5)
-        handles, labels = self.ax.get_legend_handles_labels()
-        seen, h2, l2 = set(), [], []
-        for h, l in zip(handles, labels):
-            if l not in seen:
-                seen.add(l); h2.append(h); l2.append(l)
-        self.ax.legend(h2, l2, fontsize=9)
-        self.draw()
+        if current is not None:
+            data = current["data"]
+            v_unit, i_unit = data["v_unit"], data["i_unit"]
+            idx = _thin(len(data["v_fit"]))
+            self.ax.plot(data["v_fit"][idx] / data["v_scale"],
+                         data["i_fit"][idx] / data["i_scale"],
+                         linestyle="", marker="o", markersize=2.5,
+                         markeredgecolor="none", color=DATA_POINT_COLOR,
+                         alpha=0.55, label="Data")
+            fv, fi = self._fit_line(data)
+            self.ax.plot(fv, fi, color=FIT_COLOR, linewidth=1.8, label="Fit", zorder=5)
 
-    def plot_multiple(self, curves_list, title="I-V Curve Comparison"):
-        self.ax.clear()
-        self._fit_line = None
-        
-        if len(curves_list) == 1:
-            data_colors = ["#93a19d"] # RGB(147, 161, 157)
-            fit_colors = ["#de6938"]  # RGB(222, 105, 56)
-            data_alpha = 0.6
+        for k, curve in enumerate(pinned):
+            data = curve["data"]
+            if current is None:
+                v_unit, i_unit = data["v_unit"], data["i_unit"]
+            fv, fi = self._fit_line(data)
+            self.ax.plot(fv, fi, color=PINNED_COLORS[k % len(PINNED_COLORS)],
+                         linewidth=1.4, linestyle="--", label=curve["name"][:22], zorder=4)
+
+        if current is None and not pinned:
+            self.ax.text(0.5, 0.5, "No fit yet", ha="center", va="center",
+                         transform=self.ax.transAxes, color=UI["muted"], fontsize=10)
         else:
-            colors = ["#2980b9", "#27ae60", "#e74c3c", "#8e44ad", "#e67e22", "#16a085", "#f39c12"]
-            data_colors = colors
-            fit_colors = colors
-            # Use 0.01 representing 99% transparency
-            data_alpha = 0.01
-        
-        for idx, curve in enumerate(curves_list):
-            d_color = data_colors[idx % len(data_colors)]
-            f_color = fit_colors[idx % len(fit_colors)]
-            
-            name = curve['name']
-            data = curve['data']
-            v_scale = data.get("v_scale", 1.0)
-            i_scale = data.get("i_scale", 1.0)
-            
-            v = data["v_fit"] / v_scale
-            i = data["i_fit"] / i_scale
-            order = np.argsort(v)
-            self.ax.plot(v[order], i[order], 
-                         marker='o', markersize=3, linestyle='', 
-                         alpha=data_alpha, color=d_color, 
-                         markeredgecolor='none',
-                         label=f"{name[:12]} Data")
-            
-            fit_v_V = np.linspace(data["v_fit"].min(), data["v_fit"].max(), 500)
-            G_nS, offset_nA = data["popt"]
-            fit_i_nA = G_nS * fit_v_V + offset_nA
-            
-            self.ax.plot(fit_v_V / v_scale, fit_i_nA / i_scale, 
-                         color=f_color, linewidth=2.0, alpha=0.9,
-                         label=f"{name[:12]} Fit")
-                         
-        if curves_list:
-            v_unit = curves_list[0]['data']['v_unit']
-            i_unit = curves_list[0]['data']['i_unit']
-            self.ax.set_xlabel(f"Voltage ({v_unit})", fontsize=10)
-            self.ax.set_ylabel(f"Current ({i_unit})", fontsize=10)
-            
-        self.ax.set_title(title, fontsize=11, fontweight="bold", color="#2c3e50")
-        self.ax.grid(True, linestyle="--", alpha=0.45, color="#cccccc")
-        self.ax.spines["top"].set_visible(False)
-        self.ax.spines["right"].set_visible(False)
-        self.ax.legend(fontsize=8, loc='best')
-        self.draw()
+            self.ax.legend(fontsize=8, loc="best", frameon=False)
 
-    def _install_span(self):
-        if self._span is not None:
-            try:
-                self._span.set_visible(False)
-            except Exception:
-                pass
-        if self._on_region_selected:
-            self._span = SpanSelector(
-                self.ax, self._on_region_selected, "horizontal",
-                useblit=True,
-                props=dict(alpha=0.20, facecolor="#f39c12"),
-                interactive=True, drag_from_anywhere=True, minspan=1e-9)
+        self.ax.set_xlabel(f"Voltage ({v_unit})", fontsize=10, color=UI["muted"])
+        self.ax.set_ylabel(f"Current ({i_unit})", fontsize=10, color=UI["muted"])
+        self.ax.set_title("I-V", fontsize=10, color=UI["text"], loc="left")
+        self.draw_idle()
 
 
 # ---------------------------------------------------------------------------
-# Data Canvas (Time/Index Series)
+# 原始数据 canvas（电压、电流随采样点序号），拖动选择拟合区间
 # ---------------------------------------------------------------------------
 
 class DataPlotCanvas(FigureCanvas):
     def __init__(self, parent=None, on_region_selected=None):
-        self.fig = Figure(figsize=(6, 5), dpi=100, tight_layout=True)
+        self.fig = Figure(figsize=(6, 4), dpi=100, tight_layout=True)
+        self.fig.patch.set_facecolor(UI["surface"])
         self.ax_v = self.fig.add_subplot(211)
         self.ax_i = self.fig.add_subplot(212, sharex=self.ax_v)
         super().__init__(self.fig)
         self.setParent(parent)
-        self._span = None
+        self._spans = []
+        self._region_patches = []
         self._on_region_selected = on_region_selected
-        self._init_axes()
-        self.draw()
-
-    def _init_axes(self):
         for ax in (self.ax_v, self.ax_i):
-            ax.grid(True, linestyle="--", alpha=0.45, color="#cccccc")
-            ax.spines["top"].set_visible(False)
-            ax.spines["right"].set_visible(False)
+            _style_axes(ax)
+        self.draw()
 
     def plot_data(self, voltage, current, v_label="Voltage (V)", i_label="Current (nA)", title="Data"):
         self.ax_v.clear()
         self.ax_i.clear()
-        self._init_axes()
-        
+        self._region_patches = []
+        for ax in (self.ax_v, self.ax_i):
+            _style_axes(ax)
+
         indices = np.arange(len(voltage))
-        self.ax_v.plot(indices, voltage, color="#3498db", linewidth=1.0)
-        self.ax_v.set_ylabel(v_label, fontsize=10)
-        self.ax_v.set_title(title, fontsize=11, fontweight="bold", color="#2c3e50")
-        
-        self.ax_i.plot(indices, current, color="#e74c3c", linewidth=1.0)
-        self.ax_i.set_ylabel(i_label, fontsize=10)
-        self.ax_i.set_xlabel("Index", fontsize=10)
+        self.ax_v.plot(indices, voltage, color=VOLTAGE_COLOR, linewidth=0.9)
+        self.ax_v.set_ylabel(v_label, fontsize=10, color=UI["muted"])
+        self.ax_v.set_title(title, fontsize=10, color=UI["text"], loc="left")
+        self.ax_v.tick_params(labelbottom=False)
 
+        self.ax_i.plot(indices, current, color=CURRENT_COLOR, linewidth=0.9)
+        self.ax_i.set_ylabel(i_label, fontsize=10, color=UI["muted"])
+        self.ax_i.set_xlabel("Sample index  (drag to choose the fit range)",
+                             fontsize=9, color=UI["muted"])
         self.draw()
-        self._install_span()
+        self._install_spans()
 
-    def _install_span(self):
-        if self._span is not None:
+    def show_region(self, imin=None, imax=None):
+        """在两个子图上标出当前拟合区间；传 None 表示全范围（不标）。"""
+        for patch in self._region_patches:
             try:
-                self._span.set_visible(False)
+                patch.remove()
             except Exception:
                 pass
-        if self._on_region_selected:
-            self._span = SpanSelector(
-                self.ax_v, self._on_region_selected, "horizontal",
-                useblit=True,
-                props=dict(alpha=0.20, facecolor="#f39c12"),
-                interactive=True, drag_from_anywhere=True, minspan=1)
+        self._region_patches = []
+        if imin is not None and imax is not None:
+            for ax in (self.ax_v, self.ax_i):
+                self._region_patches.append(
+                    ax.axvspan(imin, imax, color=SPAN_COLOR, alpha=0.18, zorder=0))
+        self.draw_idle()
 
-# ---------------------------------------------------------------------------
-# IV Result Dialog
-# ---------------------------------------------------------------------------
-
-class IVResultDialog(QDialog):
-    def __init__(self, parent=None, default_dir=None):
-        super().__init__(parent)
-        self.setWindowTitle("I-V Curve Comparison & Results")
-        self.resize(1100, 600)
-        self.setModal(False)
-        self._default_dir = default_dir or os.path.expanduser("~")
-        
-        self._preview_curve = None
-        self._pinned_curves = []
-        
-        layout = QHBoxLayout(self)
-        
-        left_layout = QVBoxLayout()
-        left_layout.addWidget(QLabel("Saved Curves:"))
-        self._list = QListWidget()
-        self._list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
-        self._list.itemSelectionChanged.connect(self._replot_and_text)
-        left_layout.addWidget(self._list)
-        
-        btn_layout = QHBoxLayout()
-        btn_delete = QPushButton("Delete")
-        btn_delete.setStyleSheet("background-color:#c0392b; color:white; font-weight:bold; padding:4px;")
-        btn_delete.setToolTip("Delete selected curves")
-        btn_delete.clicked.connect(self._delete_selected)
-        btn_layout.addWidget(btn_delete)
-        
-        btn_export = QPushButton("Export")
-        btn_export.setStyleSheet("background-color:#27ae60; color:white; font-weight:bold; padding:4px;")
-        btn_export.setToolTip("Export selected curves data to CSV")
-        btn_export.clicked.connect(self._export_data)
-        btn_layout.addWidget(btn_export)
-        
-        left_layout.addLayout(btn_layout)
-        
-        layout.addLayout(left_layout, 2)
-        
-        center_layout = QVBoxLayout()
-        self._canvas = IVPlotCanvas(self, on_region_selected=None)
-        self._toolbar = NavigationToolbar(self._canvas, self)
-        center_layout.addWidget(self._toolbar)
-        center_layout.addWidget(self._canvas, 1)
-        layout.addLayout(center_layout, 5)
-        
-        right_layout = QVBoxLayout()
-        right_layout.addWidget(QLabel("Fit Details:"))
-        self._detail = QTextEdit()
-        self._detail.setReadOnly(True)
-        self._detail.setFont(QFont("Courier New", 10))
-        right_layout.addWidget(self._detail)
-        layout.addLayout(right_layout, 3)
-
-    def set_preview(self, name, text, fit_data):
-        self._preview_curve = {"name": f"[Preview] {name}", "text": text, "data": fit_data}
-        self._replot_and_text()
-
-    def add_curve(self, base_name, text, fit_data):
-        idx = 1
-        new_name = f"{base_name}_{idx}"
-        existing_names = [c["name"] for c in self._pinned_curves]
-        while new_name in existing_names:
-            idx += 1
-            new_name = f"{base_name}_{idx}"
-            
-        curve = {"name": new_name, "text": text, "data": fit_data}
-        self._pinned_curves.append(curve)
-        
-        item = QListWidgetItem(new_name)
-        item.setData(Qt.ItemDataRole.UserRole, curve)
-        self._list.addItem(item)
-        
-        self._list.clearSelection()
-        item.setSelected(True)
-        
-    def _replot_and_text(self):
-        selected_items = self._list.selectedItems()
-        selected_curves = [item.data(Qt.ItemDataRole.UserRole) for item in selected_items]
-        
-        curves_to_plot = []
-        if self._preview_curve and not selected_curves:
-            curves_to_plot = [self._preview_curve]
-        else:
-            curves_to_plot = selected_curves
-            
-        full_text = ""
-        for c in curves_to_plot:
-            full_text += f"==== {c['name']} ====\n" + c['text'] + "\n\n"
-        self._detail.setPlainText(full_text)
-        
-        if hasattr(self._canvas, "plot_multiple"):
-            self._canvas.plot_multiple(curves_to_plot)
-
-    def _delete_selected(self):
-        selected_items = self._list.selectedItems()
-        if not selected_items:
-            return
-            
-        for item in selected_items:
-            curve = item.data(Qt.ItemDataRole.UserRole)
-            if curve in self._pinned_curves:
-                self._pinned_curves.remove(curve)
-            row = self._list.row(item)
-            self._list.takeItem(row)
-            
-        self._replot_and_text()
-
-    def _export_data(self):
-        selected_items = self._list.selectedItems()
-        if not selected_items:
-            if self._preview_curve and self._list.count() == 0:
-                QMessageBox.information(self, "List Empty", "Please 'Pin' the curve first, then select it to export.")
-            else:
-                QMessageBox.information(self, "No Selection", "Please select at least one pinned curve from the list to export.")
-            return
-            
-        folder = QFileDialog.getExistingDirectory(self, "Select Export Folder", self._default_dir)
-        if not folder: return
-        
-        for item in selected_items:
-            curve = item.data(Qt.ItemDataRole.UserRole)
-            name = curve["name"]
-            data = curve["data"]
-            fname = os.path.join(folder, f"{name}.csv")
+    def _install_spans(self):
+        for span in self._spans:
             try:
-                v = data["v_fit"]
-                i = data["i_fit"]
-                arr = np.column_stack((v, i))
-                header = f"Voltage ({data['v_unit']}),Current ({data['i_unit']})"
-                np.savetxt(fname, arr, delimiter=",", header=header, comments="")
-            except Exception as e:
-                QMessageBox.warning(self, "Export Error", f"Failed to export {name}:\n{e}")
-                
-        QMessageBox.information(self, "Export Complete", f"Exported {len(selected_items)} curves to {folder}")
+                span.set_visible(False)
+                span.disconnect_events()
+            except Exception:
+                pass
+        self._spans = []
+        if self._on_region_selected:
+            for ax in (self.ax_v, self.ax_i):
+                self._spans.append(SpanSelector(
+                    ax, self._on_region_selected, "horizontal",
+                    useblit=True,
+                    props=dict(alpha=0.25, facecolor=SPAN_COLOR),
+                    interactive=False, minspan=1))
 
 
 # ---------------------------------------------------------------------------
@@ -432,33 +223,42 @@ class FileBrowserPanel(QWidget):
         self._current_folder = initial_folder or os.path.expanduser("~")
         self._nav_history = {}
         self._processor = FileDataProcessor()
+
+        provider = QFileIconProvider()
+        self._folder_icon = provider.icon(QFileIconProvider.IconType.Folder)
+        self._file_icon = provider.icon(QFileIconProvider.IconType.File)
+        if self._folder_icon.isNull():
+            self._folder_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+        if self._file_icon.isNull():
+            self._file_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
+
         self._build_ui()
         self._load_folder(self._current_folder)
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
-        layout.setSpacing(4)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
 
-        header = QLabel("File Browser")
-        header.setFont(QFont("Arial", 11, QFont.Weight.Bold))
-        header.setStyleSheet(
-            "color: #2c3e50; padding: 2px 2px 5px 2px;"
-            "border-bottom: 1px solid #d0d7de;")
-        layout.addWidget(header)
+        header = QHBoxLayout()
+        header.setContentsMargins(2, 0, 0, 0)
+        title = QLabel("FILES")
+        title.setProperty("role", "section")
+        browse_btn = QPushButton("Browse…")
+        browse_btn.setProperty("variant", "tool")
+        browse_btn.clicked.connect(self._browse)
+        header.addWidget(title)
+        header.addStretch(1)
+        header.addWidget(browse_btn)
+        layout.addLayout(header)
 
-        path_row = QHBoxLayout()
         self._folder_edit = QLineEdit()
         self._folder_edit.setReadOnly(True)
-        browse_btn = QPushButton("Browse")
-        browse_btn.setMaximumWidth(60)
-        browse_btn.clicked.connect(self._browse)
-        path_row.addWidget(self._folder_edit, 1)
-        path_row.addWidget(browse_btn)
-        layout.addLayout(path_row)
+        layout.addWidget(self._folder_edit)
 
         self._list = QListWidget()
         self._list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self._list.setIconSize(QSize(16, 16))
         self._list.itemClicked.connect(self._on_click)
         layout.addWidget(self._list, 1)
 
@@ -471,15 +271,20 @@ class FileBrowserPanel(QWidget):
     def _load_folder(self, path, highlight=None):
         self._current_folder = path
         self._folder_edit.setText(path)
+        self._folder_edit.setToolTip(path)
+        self._folder_edit.setCursorPosition(len(path))
         self._list.clear()
+
         parent = os.path.dirname(path)
         if parent != path:
-            li = QListWidgetItem("..")
+            li = QListWidgetItem(self._folder_icon, "..")
             li.setData(Qt.ItemDataRole.UserRole, parent)
-            li.setForeground(li.foreground())
+            li.setData(Qt.ItemDataRole.UserRole + 1, "parent")
             self._list.addItem(li)
+
         if highlight is None:
             highlight = self._nav_history.get(path)
+
         try:
             dirs, files = [], []
             for name in os.listdir(path):
@@ -488,27 +293,22 @@ class FileBrowserPanel(QWidget):
                     dirs.append((name, full))
                 elif os.path.splitext(name)[1].lower() in self.SUPPORTED_EXTS:
                     files.append((name, full))
-            for name, fp in sorted(dirs, key=lambda x: x[0].lower()):
-                li = QListWidgetItem(name + "/")
-                li.setData(Qt.ItemDataRole.UserRole, fp)
-                li.setToolTip(fp)
-                self._list.addItem(li)
-                if highlight and fp == highlight:
-                    self._list.setCurrentItem(li)
-            for name, fp in sorted(files, key=lambda x: x[0].lower()):
-                li = QListWidgetItem(name)
-                li.setData(Qt.ItemDataRole.UserRole, fp)
-                li.setToolTip(fp)
-                self._list.addItem(li)
-                if highlight and fp == highlight:
-                    self._list.setCurrentItem(li)
+
+            for icon, entries in ((self._folder_icon, dirs), (self._file_icon, files)):
+                for name, fp in sorted(entries, key=lambda x: x[0].lower()):
+                    li = QListWidgetItem(icon, name)
+                    li.setData(Qt.ItemDataRole.UserRole, fp)
+                    li.setToolTip(fp)
+                    self._list.addItem(li)
+                    if highlight and fp == highlight:
+                        self._list.setCurrentItem(li)
         except Exception as e:
             QMessageBox.warning(self, "Error", str(e))
 
     def _on_click(self, item):
         path = item.data(Qt.ItemDataRole.UserRole)
         if os.path.isdir(path):
-            if item.text() != "..":
+            if item.data(Qt.ItemDataRole.UserRole + 1) != "parent":
                 self._nav_history[self._current_folder] = path
             self._load_folder(path)
         elif os.path.isfile(path):
@@ -521,7 +321,7 @@ class FileBrowserPanel(QWidget):
 # ---------------------------------------------------------------------------
 
 class SimpleFitterDialog(QDialog):
-    """Nanopipette IV-Curve Fitter — single-panel, no tabs."""
+    """Nanopipette IV-Curve Fitter — 单窗口，自动拟合。"""
 
     # unit -> scale factor to convert TO the working unit (V and nA)
     V_UNITS = {"V": 1.0, "mV": 1e-3}
@@ -531,222 +331,238 @@ class SimpleFitterDialog(QDialog):
 
     def __init__(self, parent=None, initial_folder=None):
         super().__init__(parent)
-        self.setWindowTitle("Nanopipette IV-Curve Fitter")
-        self.resize(1200, 760)
+        self.setWindowTitle("I-V Curve Fit")
+        self.resize(1320, 780)
+        self.setStyleSheet(dialog_style())
 
         self._raw_data = None
         self._voltage_data = None  # always stored in V
         self._current_data = None  # always stored in nA
-        self._selected_vmin = None
-        self._selected_vmax = None
+        self._selected_imin = None
+        self._selected_imax = None
         self._initial_folder = initial_folder
         self._current_folder = initial_folder or os.path.expanduser("~")
+        self._current_title = "Data"
         self._config = ConfigManager()
-        self._iv_dialog = None
+        self._last_result_text = ""
+        self._last_fit_data = None
+        self._pinned_curves = []
+        self._loading = True   # 构建界面 / 载入设置期间不触发自动保存和重绘
 
         self._build_ui()
         self._load_settings()
+        self._loading = False
 
     # ------------------------------------------------------------------
     # UI
     # ------------------------------------------------------------------
-
     def _build_ui(self):
         root = QHBoxLayout(self)
-        root.setContentsMargins(6, 6, 6, 6)
+        root.setContentsMargins(10, 10, 10, 10)
         root.setSpacing(0)
 
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        splitter.setHandleWidth(9)
 
-        # Left
         self._browser = FileBrowserPanel(
             parent=self,
             on_file_selected=self._on_file_selected,
             initial_folder=self._initial_folder)
-        self._browser.setMinimumWidth(190)
-        self._browser.setMaximumWidth(260)
+        self._browser.setMinimumWidth(180)
+        self._browser.setMaximumWidth(300)
         splitter.addWidget(self._browser)
 
-        # Right
-        right = QWidget()
-        rl = QVBoxLayout(right)
-        rl.setContentsMargins(8, 4, 4, 4)
-        rl.setSpacing(5)
-
-        rl.addWidget(self._build_channel_row())
-
-        plot_group = QGroupBox("Voltage and Current Data")
-        pg = QVBoxLayout(plot_group)
-        pg.setContentsMargins(4, 8, 4, 4)
-        self._canvas = DataPlotCanvas(parent=self, on_region_selected=self._on_span)
-        self._toolbar = NavigationToolbar(self._canvas, self)
-        self._toolbar.setMaximumHeight(30)
-        pg.addWidget(self._toolbar)
-        pg.addWidget(self._canvas, 1)
-        rl.addWidget(plot_group, 4)
-
-        rl.addWidget(self._build_fit_row())
-        rl.addWidget(self._build_results_area(), 2)
-
-        splitter.addWidget(right)
-        splitter.setSizes([235, 965])
+        splitter.addWidget(self._build_center())
+        splitter.addWidget(self._build_side_panel())
+        splitter.setSizes([220, 800, 300])
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(2, 0)
         root.addWidget(splitter)
 
-    # ── Channel row ──────────────────────────────────────────────────
+    # ── Center: channels + plots + range ─────────────────────────────
+    def _build_center(self):
+        center = QWidget()
+        lay = QVBoxLayout(center)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
 
-    def _build_channel_row(self):
-        g = QGroupBox("Channel Selection")
-        lay = QHBoxLayout(g)
-        lay.setContentsMargins(8, 8, 8, 8)
-        lay.setSpacing(10)
-
-        lay.addWidget(QLabel("Voltage:"))
-        self._v_combo = QComboBox(); self._v_combo.setMinimumWidth(120)
-        lay.addWidget(self._v_combo)
+        # 通道设置（一行，修改后自动保存为默认值）
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.addWidget(QLabel("Voltage"))
+        self._v_combo = QComboBox(); self._v_combo.setMinimumWidth(130)
+        row.addWidget(self._v_combo, 1)
         self._v_unit = QComboBox()
         self._v_unit.addItems(list(self.V_UNITS.keys()))
-        self._v_unit.setMaximumWidth(50)
-        lay.addWidget(self._v_unit)
-
-        lay.addWidget(QLabel("Current:"))
-        self._i_combo = QComboBox(); self._i_combo.setMinimumWidth(120)
-        lay.addWidget(self._i_combo)
+        row.addWidget(self._v_unit)
+        row.addSpacing(10)
+        row.addWidget(QLabel("Current"))
+        self._i_combo = QComboBox(); self._i_combo.setMinimumWidth(130)
+        row.addWidget(self._i_combo, 1)
         self._i_unit = QComboBox()
         self._i_unit.addItems(list(self.I_UNITS.keys()))
-        self._i_unit.setMaximumWidth(55)
-        lay.addWidget(self._i_unit)
-
+        row.addWidget(self._i_unit)
+        row.addSpacing(10)
         self._inv_v = QCheckBox("Invert V")
         self._inv_i = QCheckBox("Invert I")
-        lay.addWidget(self._inv_v)
-        lay.addWidget(self._inv_i)
-        save_ch_btn = QPushButton("Save Channels")
-        save_ch_btn.setStyleSheet("background-color:#7f8c8d; color:white; padding:4px 8px;")
-        save_ch_btn.clicked.connect(self._save_channels)
-        save_ch_btn.setToolTip("Save current Voltage/Current channel and invert settings as default.")
-        lay.addWidget(save_ch_btn)
+        row.addWidget(self._inv_v)
+        row.addWidget(self._inv_i)
+        lay.addLayout(row)
 
-        lay.addStretch(1)
+        for combo in (self._v_combo, self._i_combo, self._v_unit, self._i_unit):
+            combo.currentIndexChanged.connect(lambda _: self._on_setup_changed())
+        self._inv_v.toggled.connect(lambda _: self._on_setup_changed())
+        self._inv_i.toggled.connect(lambda _: self._on_setup_changed())
 
-        self._v_combo.currentIndexChanged.connect(lambda _: self._auto_plot())
-        self._i_combo.currentIndexChanged.connect(lambda _: self._auto_plot())
-        self._v_unit.currentIndexChanged.connect(lambda _: self._auto_plot())
-        self._i_unit.currentIndexChanged.connect(lambda _: self._auto_plot())
-        self._inv_v.toggled.connect(lambda _: self._auto_plot())
-        self._inv_i.toggled.connect(lambda _: self._auto_plot())
+        # 图：左 原始数据，右 I-V
+        card = QFrame()
+        card.setObjectName("plotCard")
+        card_lay = QVBoxLayout(card)
+        card_lay.setContentsMargins(6, 4, 6, 6)
+        card_lay.setSpacing(0)
 
-        return g
+        self._canvas = DataPlotCanvas(parent=self, on_region_selected=self._on_span)
+        self._iv_canvas = IVPlotCanvas(parent=self)
+        self._toolbar = NavigationToolbar(self._canvas, self)
+        self._toolbar.setIconSize(QSize(16, 16))
+        self._toolbar.setStyleSheet(f"QToolBar {{ background-color: {UI['surface']}; }}")
+        card_lay.addWidget(self._toolbar)
 
-    # ── Fit controls ─────────────────────────────────────────────────
+        plots = QSplitter(Qt.Orientation.Horizontal)
+        plots.setHandleWidth(7)
+        plots.addWidget(self._canvas)
+        plots.addWidget(self._iv_canvas)
+        plots.setSizes([520, 380])
+        card_lay.addWidget(plots, 1)
+        lay.addWidget(card, 1)
 
-    def _build_fit_row(self):
-        g = QGroupBox("Fit Controls")
-        lay = QHBoxLayout(g)
-        lay.setContentsMargins(8, 6, 8, 6)
-        lay.setSpacing(10)
+        # 拟合区间
+        range_row = QHBoxLayout()
+        range_row.setSpacing(8)
+        self._range_lbl = QLabel("Fit range: —")
+        self._range_lbl.setProperty("role", "hint")
+        range_row.addWidget(self._range_lbl, 1)
+        self._full_btn = QPushButton("Use Full Range")
+        self._full_btn.setToolTip("Clear the selected range and fit all data points")
+        self._full_btn.setEnabled(False)
+        self._full_btn.clicked.connect(self._use_full_range)
+        range_row.addWidget(self._full_btn)
+        lay.addLayout(range_row)
+        return center
 
-        lay.addWidget(QLabel("Range:"))
-        self._range_lbl = QLabel("Drag on the plot to select a fit region, or click Fit All")
-        self._range_lbl.setStyleSheet("color: #95a5a6; font-style: italic;")
-        lay.addWidget(self._range_lbl, 1)
+    # ── Right: results, parameters, comparison ───────────────────────
+    def _build_side_panel(self):
+        side = QWidget()
+        side.setMinimumWidth(270)
+        side.setMaximumWidth(360)
+        lay = QVBoxLayout(side)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
 
-        for text, color, use_sel in [
-            ("Fit Selected Range", "#d35400", True),
-            ("Fit All",            "#27ae60", False),
-        ]:
-            btn = QPushButton(text)
-            btn.setStyleSheet(
-                f"background-color:{color}; color:white;"
-                "font-weight:bold; padding:6px 14px;")
-            btn.clicked.connect(
-                (lambda s: lambda: self._perform_fit(s))(use_sel))
-            lay.addWidget(btn)
+        def section(text):
+            lbl = QLabel(text)
+            lbl.setProperty("role", "section")
+            lbl.setContentsMargins(2, 4, 0, 0)
+            return lbl
 
-        self._show_iv_btn = QPushButton("Show I-V Curve")
-        self._show_iv_btn.setStyleSheet("background-color:#8e44ad; color:white; font-weight:bold; padding:6px 14px;")
-        self._show_iv_btn.setEnabled(False)
-        self._show_iv_btn.clicked.connect(self._show_iv_dialog)
-        lay.addWidget(self._show_iv_btn)
+        # 结果
+        lay.addWidget(section("RESULT"))
+        result_card = QFrame()
+        result_card.setObjectName("plotCard")
+        grid = QGridLayout(result_card)
+        grid.setContentsMargins(12, 10, 12, 10)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
+        self._value_labels = {}
+        for r, (key, name, unit) in enumerate([
+                ("g", "Conductance", "nS"),
+                ("r", "Resistance", "GΩ"),
+                ("d", "Pore diameter", "nm")]):
+            name_lbl = QLabel(name)
+            name_lbl.setStyleSheet(f"color: {UI['muted']};")
+            value_lbl = QLabel("—")
+            value_lbl.setStyleSheet("font-size: 18px; font-weight: 600;")
+            value_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            value_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            unit_lbl = QLabel(unit)
+            unit_lbl.setStyleSheet(f"color: {UI['muted']};")
+            grid.addWidget(name_lbl, r, 0)
+            grid.addWidget(value_lbl, r, 1)
+            grid.addWidget(unit_lbl, r, 2)
+            self._value_labels[key] = value_lbl
+        grid.setColumnStretch(1, 1)
+        self._quality_lbl = QLabel("Load a file to fit.")
+        self._quality_lbl.setProperty("role", "hint")
+        self._quality_lbl.setWordWrap(True)
+        self._quality_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        grid.addWidget(self._quality_lbl, 3, 0, 1, 3)
+        lay.addWidget(result_card)
 
-        self._pin_btn = QPushButton("Pin to IV Curve")
-        self._pin_btn.setStyleSheet("background-color:#f39c12; color:white; font-weight:bold; padding:6px 14px;")
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(6)
+        self._copy_btn = QPushButton("Copy Results")
+        self._copy_btn.setToolTip("Copy the full fit report to the clipboard")
+        self._copy_btn.setEnabled(False)
+        self._copy_btn.clicked.connect(self._copy_results)
+        self._pin_btn = QPushButton("Pin for Comparison")
+        self._pin_btn.setProperty("variant", "primary")
+        self._pin_btn.setToolTip("Keep this fit in the comparison list below")
         self._pin_btn.setEnabled(False)
         self._pin_btn.clicked.connect(self._pin_iv_curve)
-        lay.addWidget(self._pin_btn)
+        btn_row.addWidget(self._copy_btn)
+        btn_row.addWidget(self._pin_btn)
+        lay.addLayout(btn_row)
 
-        copy_btn = QPushButton("Copy")
-        copy_btn.setMaximumWidth(65)
-        copy_btn.clicked.connect(self._copy_results)
-        lay.addWidget(copy_btn)
-
-        save_btn = QPushButton("Save Settings")
-        save_btn.setMaximumWidth(110)
-        save_btn.setStyleSheet(
-            "background-color:#7f8c8d; color:white; padding:6px 10px;")
-        save_btn.clicked.connect(self._save_settings)
-        save_btn.setToolTip(
-            "Save current channel selection, units, and nanopore parameters")
-        lay.addWidget(save_btn)
-
-        return g
-
-    # ── Results area ─────────────────────────────────────────────────
-
-    def _build_results_area(self):
-        g = QGroupBox("Results")
-        outer = QHBoxLayout(g)
-        outer.setContentsMargins(8, 10, 8, 8)
-        outer.setSpacing(15)
-
-        # Key value cards
-        cards = QHBoxLayout()
-        cards.setSpacing(8)
-        self._card_r   = ValueCard("Resistance",   "GΩ", "#2c3e50")
-        self._card_g   = ValueCard("Conductance",  "nS", "#2471a3")
-        self._card_d   = ValueCard("Pore Diameter","nm", "#148f77")
-        for c in (self._card_r, self._card_g, self._card_d):
-            c.setMinimumHeight(86)
-            cards.addWidget(c)
-        
-        outer.addWidget(self._build_params(), 0)
-        outer.addLayout(cards, 1)
-
-        return g
-
-    def _build_params(self):
-        g = QGroupBox("Nanopore Parameters")
-        g.setMaximumWidth(240)
-        f = QFormLayout(g)
-        f.setContentsMargins(8, 10, 8, 8)
+        # 纳米孔参数（修改后立即重新计算孔径，并自动保存）
+        lay.addWidget(section("NANOPORE PARAMETERS"))
+        form_card = QFrame()
+        form_card.setObjectName("plotCard")
+        f = QFormLayout(form_card)
+        f.setContentsMargins(12, 10, 12, 10)
         f.setSpacing(6)
-        f.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-
         self._kappa = QDoubleSpinBox()
         self._kappa.setRange(0.001, 200)
         self._kappa.setValue(10.5)
         self._kappa.setDecimals(3)
         self._kappa.setSuffix(" S/m")
-        f.addRow("Conductivity κ:", self._kappa)
-
+        f.addRow("Conductivity κ", self._kappa)
         self._theta = QDoubleSpinBox()
         self._theta.setRange(0.1, 89.9)
         self._theta.setValue(5.0)
         self._theta.setDecimals(2)
         self._theta.setSuffix(" °")
-        f.addRow("Half Cone Angle θ:", self._theta)
-
-        note = QLabel(
-            "<small><i>Formula:<br>"
-            "D = (4/κ) (1/(R·π·tan θ))</i></small>")
-        note.setWordWrap(True)
-        note.setStyleSheet("color: #7f8c8d; padding-top: 4px;")
+        f.addRow("Half cone angle θ", self._theta)
+        note = QLabel("D = (4/κ) · 1/(R·π·tan θ)")
+        note.setProperty("role", "hint")
         f.addRow(note)
-        return g
+        self._kappa.valueChanged.connect(lambda _: self._on_params_changed())
+        self._theta.valueChanged.connect(lambda _: self._on_params_changed())
+        lay.addWidget(form_card)
+
+        # 对比
+        lay.addWidget(section("COMPARISON"))
+        self._list = QListWidget()
+        self._list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+        self._list.setToolTip("Selected curves are drawn on the I-V plot (dashed lines)")
+        self._list.itemSelectionChanged.connect(self._refresh_iv_plot)
+        lay.addWidget(self._list, 1)
+
+        cmp_row = QHBoxLayout()
+        cmp_row.setSpacing(6)
+        self._remove_btn = QPushButton("Remove")
+        self._remove_btn.clicked.connect(self._delete_selected)
+        self._export_btn = QPushButton("Export CSV…")
+        self._export_btn.setToolTip("Export the data points of the selected curves")
+        self._export_btn.clicked.connect(self._export_data)
+        cmp_row.addWidget(self._remove_btn)
+        cmp_row.addWidget(self._export_btn)
+        lay.addLayout(cmp_row)
+        return side
 
     # ------------------------------------------------------------------
     # Data loading
     # ------------------------------------------------------------------
-
     def set_data(self, data):
         """Called by main window on open."""
         self._raw_data = data
@@ -758,28 +574,39 @@ class SimpleFitterDialog(QDialog):
         self._i_combo.blockSignals(True)
         self._v_combo.clear()
         self._i_combo.clear()
+
         if data is None:
             self._v_combo.blockSignals(False)
             self._i_combo.blockSignals(False)
             return
-        channels = (list(data.keys()) if isinstance(data, dict)
-                    else [f"Channel {i+1}"
-                          for i in range(data.shape[1] if
-                                         isinstance(data, np.ndarray) and
-                                         data.ndim > 1 else 1)])
+
+        if isinstance(data, dict):
+            # "Time" 是时间轴，不是电压/电流通道
+            channels = [k for k in data.keys() if str(k).lower() != "time"] or list(data.keys())
+        else:
+            channels = [f"Channel {i+1}"
+                        for i in range(data.shape[1] if
+                                       isinstance(data, np.ndarray) and
+                                       data.ndim > 1 else 1)]
+
         self._v_combo.addItems(channels)
         self._i_combo.addItems(channels)
-        if len(channels) >= 2:
-            self._v_combo.setCurrentIndex(0)
-            self._i_combo.setCurrentIndex(1)
-        # Restore saved channel selections (must happen here, after channels
-        # are populated — at _load_settings time the combos are still empty).
+
+        # 默认按通道名猜测，否则按顺序取前两个
+        lowered = [str(c).lower() for c in channels]
+        v_guess = next((i for i, c in enumerate(lowered) if "volt" in c), 0)
+        i_guess = next((i for i, c in enumerate(lowered) if "curr" in c),
+                       1 if len(channels) >= 2 and v_guess == 0 else 0)
+        self._v_combo.setCurrentIndex(v_guess)
+        self._i_combo.setCurrentIndex(i_guess)
+
+        # 上次保存的通道选择优先
         s = self._config.config.get(self._SETTINGS_KEY, {})
         if s.get("v_channel") in channels:
             self._v_combo.setCurrentText(s["v_channel"])
         if s.get("i_channel") in channels:
             self._i_combo.setCurrentText(s["i_channel"])
-            
+
         self._v_combo.blockSignals(False)
         self._i_combo.blockSignals(False)
 
@@ -798,23 +625,30 @@ class SimpleFitterDialog(QDialog):
             self._raw_data = data
             self._current_folder = os.path.dirname(file_path)
             self._populate_combos(data)
-            self._reset_results()
             self._auto_plot(title=os.path.basename(file_path))
         else:
             QMessageBox.warning(self, "Load Error",
                                 info.get("Error", "Unknown error"))
 
+    def _on_setup_changed(self):
+        if self._loading:
+            return
+        self._save_settings()
+        self._auto_plot()
+
     def _auto_plot(self, title=None):
+        """按当前通道/单位设置重画原始数据，并对全范围自动拟合。"""
         if self._raw_data is None:
             return
         if title is not None:
             self._current_title = title
-        elif not hasattr(self, '_current_title'):
-            self._current_title = "I-V Curve"
 
         v = self._get_channel(self._raw_data, self._v_combo)
         i = self._get_channel(self._raw_data, self._i_combo)
         if v is None or i is None:
+            return
+        if len(v) != len(i):
+            self._show_fit_problem("Voltage and current channels have different lengths.")
             return
 
         if self._inv_v.isChecked(): v = -v
@@ -828,65 +662,69 @@ class SimpleFitterDialog(QDialog):
 
         self._voltage_data = v
         self._current_data = i
-        self._selected_vmin = self._selected_vmax = None
-        self._range_lbl.setText("Drag on the plot to select a fit region, or click Fit All")
-        self._range_lbl.setStyleSheet("color: #95a5a6; font-style: italic;")
+        self._selected_imin = self._selected_imax = None
 
-        self._reset_results()
-
-        v_lbl = f"Voltage ({self._v_unit.currentText()})"
-        i_lbl = f"Current ({self._i_unit.currentText()})"
         self._canvas.plot_data(
             v / v_scale, i / i_scale,
-            v_label=v_lbl, i_label=i_lbl,
+            v_label=f"Voltage ({self._v_unit.currentText()})",
+            i_label=f"Current ({self._i_unit.currentText()})",
             title=self._current_title)
+        self._perform_fit()
 
     # ------------------------------------------------------------------
-    # SpanSelector
+    # Fit range
     # ------------------------------------------------------------------
-
     def _on_span(self, imin, imax):
         if self._voltage_data is None:
             return
-        idx_min = max(0, int(imin))
-        idx_max = min(len(self._voltage_data)-1, int(imax))
-        if idx_min >= idx_max:
-             return
-             
+        idx_min = max(0, int(np.ceil(imin)))
+        idx_max = min(len(self._voltage_data) - 1, int(np.floor(imax)))
+        if idx_max - idx_min + 1 < 3:
+            return
         self._selected_imin = idx_min
         self._selected_imax = idx_max
-        self._range_lbl.setText(
-            f"Index: [{idx_min} → {idx_max}]   "
-            f"({idx_max - idx_min + 1} points)")
-        self._range_lbl.setStyleSheet("color: #d35400; font-weight: bold;")
+        self._perform_fit()
+
+    def _use_full_range(self):
+        self._selected_imin = self._selected_imax = None
+        self._perform_fit()
 
     # ------------------------------------------------------------------
     # Fitting
     # ------------------------------------------------------------------
-
-    def _perform_fit(self, use_selection: bool):
+    def _perform_fit(self):
+        """对当前区间（未选择时为全范围）做线性拟合 I = G·V + b。"""
         if self._voltage_data is None:
-            QMessageBox.warning(self, "No Data", "Load and plot a file first.")
             return
 
         v, i = self._voltage_data, self._current_data  # V and nA
+        use_selection = self._selected_imin is not None
 
         if use_selection:
-            if getattr(self, '_selected_imin', None) is None:
-                QMessageBox.information(
-                    self, "No Selection",
-                    "Drag on the Voltage plot to select a data region first.")
-                return
-            v_fit = v[self._selected_imin : self._selected_imax + 1]
-            i_fit = i[self._selected_imin : self._selected_imax + 1]
-            if len(v_fit) < 3:
-                QMessageBox.warning(self, "Too Few Points",
-                                    "Selected region has fewer than 3 points.")
-                return
+            v_fit = v[self._selected_imin: self._selected_imax + 1]
+            i_fit = i[self._selected_imin: self._selected_imax + 1]
             region_str = f"Indices [{self._selected_imin} → {self._selected_imax}]"
+            self._range_lbl.setText(
+                f"Fit range: samples {self._selected_imin} → {self._selected_imax} "
+                f"({len(v_fit)} points)")
+            self._canvas.show_region(self._selected_imin, self._selected_imax)
         else:
             v_fit, i_fit = v, i
             region_str = "full range"
+            self._range_lbl.setText(f"Fit range: all {len(v)} points")
+            self._canvas.show_region(None, None)
+        self._full_btn.setEnabled(use_selection)
+
+        finite = np.isfinite(v_fit) & np.isfinite(i_fit)
+        v_fit, i_fit = v_fit[finite], i_fit[finite]
+        if len(v_fit) < 3:
+            self._show_fit_problem("Fewer than 3 valid points in the fit range.")
+            return
+        if np.ptp(v_fit) == 0:
+            self._show_fit_problem(
+                "Voltage is constant in the fit range, so a slope cannot be fitted. "
+                "Check the Voltage channel or choose a range where the voltage is swept.")
+            return
 
         try:
             popt, pcov = optimize.curve_fit(
@@ -894,77 +732,87 @@ class SimpleFitterDialog(QDialog):
             G_nS, offset_nA = popt  # G in nS (I[nA]/V[V])
             G_err, b_err = np.sqrt(np.diag(pcov))
 
-            i_pred = G_nS * v_fit + offset_nA
-            residuals = i_fit - i_pred
+            residuals = i_fit - (G_nS * v_fit + offset_nA)
             ss_res = np.sum(residuals ** 2)
             ss_tot = np.sum((i_fit - i_fit.mean()) ** 2)
             r2 = 1 - ss_res / ss_tot if ss_tot > 0 else 0.0
             rmse = np.sqrt((residuals ** 2).mean())
-
-            # For the dialog we only need units
-            v_scale = self.V_UNITS.get(self._v_unit.currentText(), 1.0)
-            i_scale = self.I_UNITS.get(self._i_unit.currentText(), 1.0)
-
-            # Key values
-            R_GOhm = 1.0 / G_nS              # nS⁻¹ = GΩ
-
-            kappa  = self._kappa.value()      # S/m
-            theta  = self._theta.value()      # degrees
-
-            # D = (4/κ) (1/(R·π·tanθ))  → nm when R in GΩ, κ in S/m
-            D_nm = calculate_pore_diameter(R_GOhm, kappa, theta)
-
-            # Update cards
-            self._card_r.set_value(f"{R_GOhm:.4g}")
-            self._card_g.set_value(f"{G_nS:.4g}")
-            self._card_d.set_value(f"{D_nm:.2f}")
-
-            # Detail text
-            i_unit = self._i_unit.currentText()
-            G_unit = f"nS  ({i_unit}/V)"
-            b_unit = i_unit
-            rmse_unit = i_unit
-
-            det  = f"Linear Fit   I = G·V + b\n{'─'*42}\n"
-            det += f"  Region    : {region_str}\n"
-            det += f"  G         : {G_nS:.5g} ± {G_err:.2g} {G_unit}\n"
-            det += f"  b         : {offset_nA/i_scale:.5g} ± {b_err/i_scale:.2g} {b_unit}\n"
-            det += f"  R²        : {r2:.6f}\n"
-            det += f"  RMSE      : {rmse/i_scale:.4g} {rmse_unit}\n"
-            det += f"\nPore Size   D = (4/κ) (1/(R·π·tanθ))\n{'─'*42}\n"
-            det += f"  R         : {R_GOhm:.4g} GΩ\n"
-            det += f"  κ         : {kappa:.3f} S/m\n"
-            det += f"  θ         : {theta:.2f}°\n"
-            det += f"  Diameter  : {D_nm:.2f} nm\n"
-            det += f"  Radius    : {D_nm/2:.2f} nm\n"
-
-            self._last_result_text = det
-            self._last_fit_data = {
-                "v_fit": v_fit,
-                "i_fit": i_fit,
-                "popt": popt,
-                "v_unit": self._v_unit.currentText(),
-                "i_unit": self._i_unit.currentText(),
-                "v_scale": v_scale,
-                "i_scale": i_scale
-            }
-            if hasattr(self, '_show_iv_btn'):
-                self._show_iv_btn.setEnabled(True)
-                self._pin_btn.setEnabled(True)
-                
-            if self._iv_dialog is not None and self._iv_dialog.isVisible():
-                title = getattr(self, '_current_title', "Data")
-                self._iv_dialog.set_preview(title, self._last_result_text, self._last_fit_data)
-            else:
-                self._show_iv_dialog()
-
         except Exception as e:
-            QMessageBox.critical(self, "Fit Error", str(e))
+            self._show_fit_problem(f"Fit failed: {e}")
+            return
+        if G_nS == 0 or not np.isfinite(G_nS):
+            self._show_fit_problem("Fitted conductance is zero; resistance is undefined.")
+            return
+
+        self._last_fit_data = {
+            "v_fit": v_fit,
+            "i_fit": i_fit,
+            "popt": popt,
+            "v_unit": self._v_unit.currentText(),
+            "i_unit": self._i_unit.currentText(),
+            "v_scale": self.V_UNITS.get(self._v_unit.currentText(), 1.0),
+            "i_scale": self.I_UNITS.get(self._i_unit.currentText(), 1.0),
+            # 以下用于参数改变时重新生成报告，不参与绘图/导出
+            "G_err": G_err, "b_err": b_err, "r2": r2, "rmse": rmse,
+            "region": region_str,
+        }
+        self._update_results()
+        self._copy_btn.setEnabled(True)
+        self._pin_btn.setEnabled(True)
+        self._refresh_iv_plot()
+
+    def _update_results(self):
+        """由最近一次拟合结果和当前的 κ、θ 更新数值显示和报告文本。"""
+        d = self._last_fit_data
+        if not d:
+            return
+        G_nS, offset_nA = d["popt"]
+        i_scale, i_unit = d["i_scale"], d["i_unit"]
+
+        R_GOhm = 1.0 / G_nS              # nS⁻¹ = GΩ
+        kappa = self._kappa.value()      # S/m
+        theta = self._theta.value()      # degrees
+        # D = (4/κ) (1/(R·π·tanθ))  → nm when R in GΩ, κ in S/m
+        D_nm = calculate_pore_diameter(R_GOhm, kappa, theta)
+
+        self._value_labels["g"].setText(f"{G_nS:.4g}")
+        self._value_labels["r"].setText(f"{R_GOhm:.4g}")
+        self._value_labels["d"].setText(f"{D_nm:.2f}")
+        self._quality_lbl.setStyleSheet("")
+        self._quality_lbl.setText(
+            f"R² {d['r2']:.5f}   ·   RMSE {d['rmse'] / i_scale:.4g} {i_unit}   ·   "
+            f"offset {offset_nA / i_scale:.4g} {i_unit}")
+
+        det  = f"Linear Fit   I = G·V + b\n{'─'*42}\n"
+        det += f"  Region    : {d['region']}\n"
+        det += f"  G         : {G_nS:.5g} ± {d['G_err']:.2g} nS  ({i_unit}/V)\n"
+        det += f"  b         : {offset_nA/i_scale:.5g} ± {d['b_err']/i_scale:.2g} {i_unit}\n"
+        det += f"  R²        : {d['r2']:.6f}\n"
+        det += f"  RMSE      : {d['rmse']/i_scale:.4g} {i_unit}\n"
+        det += f"\nPore Size   D = (4/κ) (1/(R·π·tanθ))\n{'─'*42}\n"
+        det += f"  R         : {R_GOhm:.4g} GΩ\n"
+        det += f"  κ         : {kappa:.3f} S/m\n"
+        det += f"  θ         : {theta:.2f}°\n"
+        det += f"  Diameter  : {D_nm:.2f} nm\n"
+        det += f"  Radius    : {D_nm/2:.2f} nm\n"
+        self._last_result_text = det
+
+    def _show_fit_problem(self, message):
+        """拟合无法进行时，在结果区说明原因（不弹窗打断操作）。"""
+        self._reset_results()
+        self._quality_lbl.setStyleSheet("color: #b3372f;")
+        self._quality_lbl.setText(message)
+        self._refresh_iv_plot()
+
+    def _on_params_changed(self):
+        if self._loading:
+            return
+        self._save_settings()
+        self._update_results()
 
     # ------------------------------------------------------------------
-    # Settings persistence
+    # Settings persistence（修改即保存，不需要手动点保存）
     # ------------------------------------------------------------------
-
     def _settings_dict(self) -> dict:
         return {
             "v_unit":       self._v_unit.currentText(),
@@ -978,15 +826,13 @@ class SimpleFitterDialog(QDialog):
         }
 
     def _save_settings(self):
-        self._config.update_config(self._SETTINGS_KEY, self._settings_dict())
-        QMessageBox.information(
-            self, "Settings Saved",
-            "Current unit selections and nanopore parameters have been saved\n"
-            "and will be restored next time you open the Fitter.")
-
-    def _save_channels(self):
-        self._config.update_config(self._SETTINGS_KEY, self._settings_dict())
-        QMessageBox.information(self, "Channels Saved", "The default Voltage/Current channels and inverted states have been saved.")
+        settings = self._settings_dict()
+        previous = self._config.config.get(self._SETTINGS_KEY, {})
+        # 还没有载入数据时通道下拉框是空的，不要用空值覆盖已保存的通道
+        for key in ("v_channel", "i_channel"):
+            if not settings[key] and previous.get(key):
+                settings[key] = previous[key]
+        self._config.update_config(self._SETTINGS_KEY, settings)
 
     def _load_settings(self):
         s = self._config.config.get(self._SETTINGS_KEY)
@@ -1006,47 +852,88 @@ class SimpleFitterDialog(QDialog):
             self._inv_i.setChecked(s["invert_i"])
 
     # ------------------------------------------------------------------
-    # Helpers
+    # Results / comparison
     # ------------------------------------------------------------------
-
     def _reset_results(self):
-        self._card_r.reset()
-        self._card_g.reset()
-        self._card_d.reset()
+        for lbl in self._value_labels.values():
+            lbl.setText("—")
+        self._quality_lbl.setStyleSheet("")
+        self._quality_lbl.setText("")
         self._last_result_text = ""
         self._last_fit_data = None
-        if hasattr(self, '_show_iv_btn'):
-            self._show_iv_btn.setEnabled(False)
-            self._pin_btn.setEnabled(False)
+        self._copy_btn.setEnabled(False)
+        self._pin_btn.setEnabled(False)
 
     def _copy_results(self):
-        if hasattr(self, '_last_result_text') and self._last_result_text:
+        if self._last_result_text:
             QApplication.clipboard().setText(self._last_result_text)
-            QMessageBox.information(self, "Copied", "Results copied to clipboard.")
-        else:
-            QMessageBox.information(self, "Nothing to Copy", "Run a fit first.")
+            self._quality_lbl.setToolTip("Copied to clipboard")
+            self._copy_btn.setText("Copied")
+            from PyQt6.QtCore import QTimer
+            QTimer.singleShot(1200, lambda: self._copy_btn.setText("Copy Results"))
 
-    def _show_iv_dialog(self):
-        if not hasattr(self, '_last_fit_data') or not self._last_fit_data:
-            return
-            
-        if self._iv_dialog is None:
-            self._iv_dialog = IVResultDialog(self, default_dir=self._current_folder)
-            
-        title = getattr(self, '_current_title', "Data")
-        self._iv_dialog.set_preview(title, self._last_result_text, self._last_fit_data)
-        if not self._iv_dialog.isVisible():
-            self._iv_dialog.show()
+    def _selected_pinned(self):
+        return [item.data(Qt.ItemDataRole.UserRole) for item in self._list.selectedItems()]
+
+    def _refresh_iv_plot(self):
+        current = None
+        if self._last_fit_data:
+            current = {"name": self._current_title, "data": self._last_fit_data}
+        self._iv_canvas.show_curves(current, self._selected_pinned())
 
     def _pin_iv_curve(self):
-        if not hasattr(self, '_last_fit_data') or not self._last_fit_data:
+        if not self._last_fit_data:
             return
-            
-        if self._iv_dialog is None:
-            self._iv_dialog = IVResultDialog(self, default_dir=self._current_folder)
-            
-        title = getattr(self, '_current_title', "Data")
-        base_name = os.path.splitext(title)[0]
-        self._iv_dialog.add_curve(base_name, self._last_result_text, self._last_fit_data)
-        if not self._iv_dialog.isVisible():
-            self._iv_dialog.show()
+        base_name = os.path.splitext(self._current_title)[0]
+        existing = {c["name"] for c in self._pinned_curves}
+        idx = 1
+        while f"{base_name}_{idx}" in existing:
+            idx += 1
+        G_nS = self._last_fit_data["popt"][0]
+        curve = {"name": f"{base_name}_{idx}",
+                 "text": self._last_result_text,
+                 "data": dict(self._last_fit_data)}
+        self._pinned_curves.append(curve)
+        item = QListWidgetItem(f"{curve['name']}   ·   {G_nS:.4g} nS")
+        item.setToolTip(curve["text"])
+        item.setData(Qt.ItemDataRole.UserRole, curve)
+        self._list.addItem(item)
+        item.setSelected(True)
+
+    def _delete_selected(self):
+        for item in self._list.selectedItems():
+            curve = item.data(Qt.ItemDataRole.UserRole)
+            if curve in self._pinned_curves:
+                self._pinned_curves.remove(curve)
+            self._list.takeItem(self._list.row(item))
+        self._refresh_iv_plot()
+
+    def _export_data(self):
+        selected_items = self._list.selectedItems()
+        if not selected_items:
+            QMessageBox.information(
+                self, "Nothing Selected",
+                "Pin a fit first, then select it in the comparison list to export.")
+            return
+
+        folder = QFileDialog.getExistingDirectory(self, "Select Export Folder", self._current_folder)
+        if not folder:
+            return
+
+        exported = 0
+        for item in selected_items:
+            curve = item.data(Qt.ItemDataRole.UserRole)
+            name = curve["name"]
+            data = curve["data"]
+            fname = os.path.join(folder, f"{name}.csv")
+            try:
+                # 按表头标注的单位导出（内部以 V / nA 存储）
+                arr = np.column_stack((data["v_fit"] / data["v_scale"],
+                                       data["i_fit"] / data["i_scale"]))
+                header = f"Voltage ({data['v_unit']}),Current ({data['i_unit']})"
+                np.savetxt(fname, arr, delimiter=",", header=header, comments="")
+                exported += 1
+            except Exception as e:
+                QMessageBox.warning(self, "Export Error", f"Failed to export {name}:\n{e}")
+
+        QMessageBox.information(self, "Export Complete", f"Exported {exported} curves to {folder}")

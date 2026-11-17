@@ -50,7 +50,7 @@ NPA3是一个功能强大的多格式神经物理数据可视化与分析工具�
 - **错误处理**: 支持NaN和Inf数据的处理
 
 #### 峰值检测器 (`spikes_detector/`)
-- **自动检测**: 智能峰值识别算法
+- **事件检测**: 双阈值 (Schmitt) / CUSUM，参考 Nanoscope（见下方"事件检测"说明）
 - **手动选择**: 交互式峰值选择模式
 - **可视化展示**: 专业的峰值分析图表
 
@@ -108,6 +108,7 @@ NPA3/
 | v3.4 | 分支 `v3.4_conductance_dialogs`（基于 `ui_polish`），待实际使用验证后合并 | Trim 显示 bug 修复、曲线颜色、Conductance 换算、Histogram 外观、Curve Fit 重做 |
 | v3.5 | 分支 `v3.5_ui_unify`（基于 `v3.4_conductance_dialogs`），待实际查看后合并 | 全应用统一外观：PSD Analyzer、Spikes Detector、State Label、滤波对比、消息框、菜单等 |
 | v3.6 | 分支 `v3.6_psd`（基于 `v3.5_ui_unify`），待实际使用验证后合并 | PSD Analyzer 计算修正并重做为单窗口；TDMS 自动读取采样率 |
+| — | 分支 `event_detection`（基于 `v3.6_psd`），待实际使用验证后合并 | Spikes Detector 的自动检测重做为事件检测（双阈值 / CUSUM） |
 | v3.7 | 计划中，视 v3.2 实测效果决定是否需要 | 后台线程载入文件 + 最近文件缓存 + 预读下一个文件 |
 
 ### v3.2 说明：min-max 降采样绘图
@@ -152,6 +153,22 @@ NPA3/
 - **采样率**：频率轴完全取决于采样率。TDMS 文件带有 `wf_increment` 时，载入时自动得到采样率并填入主界面（`_load_tdms`）；没有该属性的文件行为不变。
 - 测试：`tests/test_psd.py`（白噪声底、正弦功率、Parseval、与 scipy 一致、1200 万点无偏差）。
 - 删除了不再使用的 `psd_analyzer/data_loader.py`、`psd_analyzer/psd_visualizer.py`。
+
+### 事件检测（分支 `event_detection`）
+- **替换**：删除旧的 `modules/auto_detector.py`（阈值 / scipy find_peaks + 半高宽），标签页改名 Event Detection。手动选择不变。
+- **算法**：`core/event_detection.py`（纯 numpy/scipy），参考 Nanoscope (github.com/campos0170/Nanoscope) 的 `detect.py` / `detect_cusum.py` / `characterize.py` 移植。两种检测器共用基线、噪声、方向判断、合并和特征计算，只有找事件区间不同：
+  - **Threshold (Schmitt)**：偏离 > k_out·σ 的连续段中，峰值 > k_in·σ 的算事件（默认 5σ / 2σ）。
+  - **CUSUM**：g = max(0, g + z − k)，g ≥ h 判定开始，起点取 g 最后一次为 0 处；事件电平在检测延迟内估一次并冻结，再用反向 CUSUM 判定恢复（默认 k = 0.75σ、h = 28，最短 1 ms，合并间隔 0.5 ms）。浅而持续的事件和多台阶事件会保持完整；双阈值会把它们切碎或只取超过 5σ 的部分。
+  - 基线：两遍中位数（长窗口 500 ms 粗基线 → 屏蔽偏离 > 3.5σ 的样本并扩 1 ms → 短窗口 100 ms 中位数），或全局中位数 / 固定值。屏蔽为双向（Nanoscope 只屏蔽一侧），因此不需要先知道方向。
+  - 噪声：σ = 1.4826·MAD，可指定无事件区间测量。整段 σ 超过最安静 10 ms 窗口 σ（第 10 百分位）的 1.5 倍时给出警告——事件太密时整段 σ 被抬高、阈值偏高、事件反而检测不到，这时"事件占比"警告不会出现。
+  - 深度 = 事件内偏离的中位数（不用最大值）；另有 max_dev、电荷量、SNR、子电平数（二分分段 + BIC，最多 4 个；滤波后数据有自相关会多分，>1 只作提示）。
+  - 所有数值与输入数据同单位，不做 pA 换算。
+- **一致性**：在同一固定基线下，与 Nanoscope 对 50 万点合成数据的两种检测结果（起止点、深度、子电平数）完全相同。
+- **界面**：左侧参数面板占满整个高度（Detector / Baseline / Noise σ / Event filters，Reset 和 Detect Events 固定在底部）；右侧上方是图（trace 上显示基线、进入/退出阈值和事件区间，选中事件后下方显示放大图），下方是结果摘要（事件数、σ、方向、阈值、各类剔除计数和警告）和事件表格（Previous / Next / Remove / Export CSV，没有结果时按钮禁用）。切换标签页不再清空结果。分段功能沿用：每段结果通过 `get_detection_results` / `load_detection_results` 保存和恢复。
+- **I-t Trace 交互**（`modules/trace_interaction.py`）：沿用主界面的 `PlotInteractionController`，只作用于上方 trace 子图（下方事件放大图不受影响）。左键拖拽平移、右键拖拽框选放大、右键单击撤销、双击恢复全图、滚轮 X 缩放、Shift+滚轮 Y 缩放（之后 Y 为手动），Y 自动时贴合可见范围内的数据（含基线和阈值线），工具栏右侧显示光标处时间和数值。左键单击（不拖动）选中所点位置的事件。trace 用主界面的 min-max 降采样绘制。
+- **重画规则**：同一份数据重画（重新检测、删除事件、切换标签页）保留当前缩放范围和手动 Y；换数据、换分段时恢复全图。每次重画清空工具栏的视图历史（修复：Home / 后退会回到旧数据的范围）。表格重填时清除选中（修复：选中行与下方放大图不一致）。重画后重新排版（修复：上图 X 轴标签与下图标题重叠）。切换分段时先清空上一段结果（修复：没有结果的段显示上一段的事件）；修改采样率时清空结果。
+- **导出**：CSV，开头以 `#` 注释记录采样率、σ、方向、全部参数和警告；读取用 `pandas.read_csv(path, comment='#')`。
+- 测试：`tests/test_event_detection.py`。
 
 ## 最新开发进展
 

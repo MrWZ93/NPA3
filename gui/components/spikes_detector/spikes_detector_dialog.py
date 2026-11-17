@@ -27,7 +27,7 @@ from core.data_processor import FileDataProcessor
 
 # 导入自定义模块
 from .modules.spike_plot import SpikesDataPlot
-from .modules.auto_detector import AutoSpikeDetector
+from .modules.event_detector import EventDetector
 from .modules.manual_selector import ManualSpikeSelector
 from .modules.segment_manager import SegmentDataManager
 
@@ -182,7 +182,7 @@ class SpikesDetectorDialog(QDialog):
         
         # 创建自动检测页的绘图部分
         # 首先创建自动检测器
-        self.auto_detector = AutoSpikeDetector()
+        self.auto_detector = EventDetector()
         
         # 创建画布和工具栏
         self.auto_canvas = SpikesDataPlot(self, width=8, height=4, dpi=100)
@@ -225,7 +225,7 @@ class SpikesDetectorDialog(QDialog):
         
         # ================ 添加所有标签页 ================
         self.main_tabs.addTab(setup_tab, "Setup")
-        self.main_tabs.addTab(auto_tab, "Auto Detection")
+        self.main_tabs.addTab(auto_tab, "Event Detection")
         self.main_tabs.addTab(manual_tab, "Manual Selection")
         
         # ================ 状态栏 ================
@@ -326,7 +326,7 @@ class SpikesDetectorDialog(QDialog):
             self.status_bar.showMessage("Setup mode - Load data file and select channel")
                     
         elif index == 1:  # 自动检测标签页
-            self.status_bar.showMessage("Auto detection mode activated")
+            self.status_bar.showMessage("Event detection mode activated")
             
             # 确保自动检测页面的画布正确设置
             if hasattr(self, 'data') and self.data is not None and self.selected_channel is not None:
@@ -345,9 +345,8 @@ class SpikesDetectorDialog(QDialog):
                         # 否则同步完整数据到画布
                         self.sync_data_to_canvas(self.auto_canvas)
                         
-                        # 确保自动检测器知道数据已更改
-                        if hasattr(self.auto_detector, 'reset_detection'):
-                            self.auto_detector.reset_detection()
+                        # 数据未变，只重画已有的检测结果（数据变化时由通道/文件切换处重置）
+                        self.auto_detector.redraw()
                     
                 except Exception as e:
                     print(f"Error setting up auto detection tab: {e}")
@@ -532,7 +531,6 @@ class SpikesDetectorDialog(QDialog):
         
         # 自动检测器结果信号
         self.auto_detector.detection_finished.connect(self.on_detection_finished)
-        self.auto_detector.duration_calculated.connect(self.on_duration_calculated)
         
         # 手动选择器结果信号
         self.manual_selector.peak_added.connect(self.on_manual_peak_added)
@@ -917,6 +915,8 @@ class SpikesDetectorDialog(QDialog):
         # 更新图表的时间轴
         if self.data is None:
             return
+        # 事件的时长、时间都依赖采样率：旧结果作废
+        self.auto_detector.reset_detection()
         
         # 获取当前活动的画布
         current_tab = self.main_tabs.currentIndex()
@@ -934,7 +934,7 @@ class SpikesDetectorDialog(QDialog):
     def on_detection_finished(self, peaks_indices):
         """处理检测完成"""
         # 主要是显示状态信息
-        self.status_bar.showMessage(f"Detection completed: {len(peaks_indices)} peaks found")
+        self.status_bar.showMessage(f"Detection completed: {len(peaks_indices)} events found")
     
     def on_duration_calculated(self, durations_data):
         """处理持续时间计算完成"""
@@ -1060,7 +1060,8 @@ class SpikesDetectorDialog(QDialog):
             if hasattr(self.auto_detector, 'set_time_offset'):
                 self.auto_detector.set_time_offset(time_offset)
             
-            # 恢复之前的检测结果（如果有）
+            # 先清掉上一段的结果（否则没有结果的段会显示上一段的事件），再恢复本段的结果（如果有）
+            self.auto_detector.reset_detection()
             auto_results, _ = self.segment_manager.get_segment_results(segment_index)
             if auto_results and hasattr(self.auto_detector, 'load_detection_results'):
                 self.auto_detector.load_detection_results(auto_results)
@@ -1188,33 +1189,9 @@ class SpikesDetectorDialog(QDialog):
                     if hasattr(self.manual_selector, 'peak_count_label'):
                         self.manual_selector.peak_count_label.setText("No manual peaks")
             
-            # 确保自动检测器中的线程被终止
+            # 等待事件检测线程结束（检测是一次纯计算，不能中途安全中断）
             if hasattr(self, 'auto_detector'):
-                # 终止检测线程
-                if hasattr(self.auto_detector, 'detection_thread') and self.auto_detector.detection_thread:
-                    if self.auto_detector.detection_thread.isRunning():
-                        print("Terminating detection thread...")
-                        if hasattr(self.auto_detector, 'detection_worker') and self.auto_detector.detection_worker:
-                            self.auto_detector.detection_worker.abort()
-                        self.auto_detector.detection_thread.quit()
-                        self.auto_detector.detection_thread.wait(1000)  # 等待最多1秒
-                        if self.auto_detector.detection_thread.isRunning():
-                            print("Force terminating detection thread")
-                            self.auto_detector.detection_thread.terminate()
-                            self.auto_detector.detection_thread.wait()
-                
-                # 终止持续时间计算线程
-                if hasattr(self.auto_detector, 'duration_thread') and self.auto_detector.duration_thread:
-                    if self.auto_detector.duration_thread.isRunning():
-                        print("Terminating duration thread...")
-                        if hasattr(self.auto_detector, 'duration_worker') and self.auto_detector.duration_worker:
-                            self.auto_detector.duration_worker.abort()
-                        self.auto_detector.duration_thread.quit()
-                        self.auto_detector.duration_thread.wait(1000)
-                        if self.auto_detector.duration_thread.isRunning():
-                            print("Force terminating duration thread")
-                            self.auto_detector.duration_thread.terminate()
-                            self.auto_detector.duration_thread.wait()
+                self.auto_detector.wait_for_thread(3000)
             
             print("All threads terminated")
             # 继续正常关闭处理

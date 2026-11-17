@@ -14,131 +14,42 @@ import json
 from PyQt6.QtCore import QThread, pyqtSignal
 from PyQt6.QtWidgets import QMessageBox
 
+from .psd_core import compute_psd, PSDCancelled
+
 
 class PSDWorker(QThread):
-    """PSD计算工作线程，避免UI阻塞"""
-    finished = pyqtSignal(object)
+    """PSD 计算工作线程，避免 UI 阻塞。计算本身在 psd_core.compute_psd 中。"""
+    finished_ok = pyqtSignal(object)   # (frequencies, psd, n_segments, job)
     progress = pyqtSignal(int)
     error = pyqtSignal(str)
     
-    def __init__(self, data, fs, window, nperseg, noverlap, nfft, detrend, scaling):
+    def __init__(self, data, fs, nperseg, window, overlap, detrend, job=None):
         super().__init__()
         self.data = data
         self.fs = fs
-        self.window = window
         self.nperseg = nperseg
-        self.noverlap = noverlap
-        self.nfft = nfft
+        self.window = window
+        self.overlap = overlap
         self.detrend = detrend
-        self.scaling = scaling
-        
+        self.job = job          # 调用方附带的信息，原样随结果返回
+        self._cancel = False
+    
+    def cancel(self):
+        self._cancel = True
+    
     def run(self):
         try:
-            # 对于超大数据集，使用优化的分块处理
-            if len(self.data) > 10_000_000:  # 1千万个样本点以上
-                # 增加块大小以确保低频分析的准确性
-                chunk_size = 10_000_000  # 增加块大小到1千万点
-                
-                # 使用重叠分块而不是简单分割
-                overlap_ratio = 0.5  # 块间重叠50%
-                effective_chunk_size = int(chunk_size * (1 - overlap_ratio))
-                
-                # 计算需要的块数
-                total_length = len(self.data)
-                chunks = (total_length - chunk_size) // effective_chunk_size + 2
-                
-                # 确保noverlap < nperseg
-                noverlap = self.noverlap
-                if noverlap >= self.nperseg:
-                    noverlap = self.nperseg - 1
-                
-                # 为多分辨率分析准备两个频率范围
-                low_freq_data = None
-                frequencies = None
-                psd_sum = None
-                weight_sum = None
-                
-                # 使用Welch的方法的内置分段特性，为每个块赋予权重
-                for i in range(chunks):
-                    # 计算块的起始和结束位置，确保重叠
-                    start_idx = i * effective_chunk_size
-                    end_idx = min(start_idx + chunk_size, total_length)
-                    if end_idx - start_idx < self.nperseg * 2:  # 确保块至少包含两个段
-                        continue
-                        
-                    chunk_data = self.data[start_idx:end_idx]
-                    
-                    # 使用汉宁窗函数对块数据进行加权
-                    # 这减少了块边界的不连续性影响
-                    chunk_weight = np.hanning(len(chunk_data))
-                    weighted_chunk = chunk_data * chunk_weight
-                    
-                    # 计算该块的PSD
-                    f, p = signal.welch(
-                        weighted_chunk, 
-                        fs=self.fs,
-                        window=self.window,
-                        nperseg=self.nperseg,
-                        noverlap=noverlap,
-                        nfft=self.nfft,
-                        detrend=self.detrend,
-                        scaling=self.scaling,
-                        return_onesided=True
-                    )
-                    
-                    # 计算权重因子 - 边缘块的权重较低
-                    chunk_importance = 1.0
-                    if i == 0 or i == chunks - 1:  # 第一个和最后一个块权重较低
-                        chunk_importance = 0.7
-                    
-                    # 汇总结果 - 权重平均而不是简单平均
-                    if frequencies is None:
-                        frequencies = f
-                        psd_sum = p * chunk_importance
-                        weight_sum = np.ones_like(p) * chunk_importance
-                    else:
-                        psd_sum += p * chunk_importance
-                        weight_sum += chunk_importance
-                    
-                    # 单独保存第一个块用于低频分析
-                    if i == 0 and low_freq_data is None:
-                        low_freq_data = chunk_data
-                    
-                    # 更新进度
-                    self.progress.emit(int(100 * (i + 1) / chunks))
-                
-                # 使用权重平均计算最终PSD
-                psd = psd_sum / weight_sum
-                
-                # 【可选】特别处理低频部分
-                # 如果需要特别关注低频，可以单独对第一个块计算低频PSD并替换
-                # 这里简化实现，实际可根据需要使用更复杂的频率合并逻辑
-            else:
-                # 确保noverlap < nperseg
-                noverlap = self.noverlap
-                if noverlap >= self.nperseg:
-                    noverlap = self.nperseg - 1
-                    
-                # 正常计算单个PSD
-                frequencies, psd = signal.welch(
-                    self.data, 
-                    fs=self.fs,
-                    window=self.window,
-                    nperseg=self.nperseg,
-                    noverlap=noverlap,
-                    nfft=self.nfft,
-                    detrend=self.detrend,
-                    scaling=self.scaling,
-                    return_onesided=True
-                )
-                self.progress.emit(100)
-                
-            # 返回结果
-            self.finished.emit((frequencies, psd))
-            
+            frequencies, psd, n_segments = compute_psd(
+                self.data, self.fs, self.nperseg, window=self.window,
+                overlap=self.overlap, detrend=self.detrend,
+                progress=self.progress.emit, cancelled=lambda: self._cancel)
+            if not self._cancel:
+                self.finished_ok.emit((frequencies, psd, n_segments, self.job))
+        except PSDCancelled:
+            pass
         except Exception as e:
-            self.error.emit(str(e))
             traceback.print_exc()
+            self.error.emit(str(e))
 
 
 def export_psd_to_csv(file_path, frequencies, psd, is_db_scale, normalized, plot_params, parent=None):
@@ -152,13 +63,13 @@ def export_psd_to_csv(file_path, frequencies, psd, is_db_scale, normalized, plot
             metadata = [f"# PSD Analysis - Exported on {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"]
             if 'window_type' in plot_params and plot_params['window_type']:
                 metadata.append(f"# Window: {plot_params['window_type']}")
-            if 'nfft' in plot_params and plot_params['nfft']:
-                metadata.append(f"# NFFT: {plot_params['nfft']}")
+            if 'nperseg' in plot_params and plot_params['nperseg']:
+                metadata.append(f"# Segment length (= FFT length): {plot_params['nperseg']}")
             if 'sampling_rate' in plot_params and plot_params['sampling_rate']:
                 metadata.append(f"# Sampling Rate: {plot_params['sampling_rate']} Hz")
             
             # 写入其他计算参数
-            params_to_include = ['low_cutoff', 'high_cutoff', 'exclude_bins']
+            params_to_include = ['overlap', 'detrend', 'n_segments', 'frequency_resolution', 'time_range', 'channel', 'source']
             for param in params_to_include:
                 if param in plot_params and plot_params[param]:
                     metadata.append(f"# {param}: {plot_params[param]}")
@@ -168,7 +79,8 @@ def export_psd_to_csv(file_path, frequencies, psd, is_db_scale, normalized, plot
                 writer.writerow([meta])
             
             # 写入头部
-            header = ["Frequency (Hz)", "Power (V²/Hz)"]
+            unit = plot_params.get("unit") or "unit"
+            header = ["Frequency (Hz)", f"PSD ({unit}²/Hz)"]
             
             # 根据显示模式添加适当的列
             if is_db_scale:
@@ -289,7 +201,7 @@ def export_psd_to_npy(file_path, frequencies, psd, plot_params, parent=None):
                 "structure": {
                     "fields": ["frequency", "psd"],
                     "types": ["float64", "float64"],
-                    "units": ["Hz", "V²/Hz"]
+                    "units": ["Hz", f"{plot_params.get('unit') or 'unit'}²/Hz"]
                 }
             }, f, indent=2)
         

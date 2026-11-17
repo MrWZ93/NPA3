@@ -4,7 +4,7 @@
 
 **项目名称：** NPA3 - Neural Physics Data Visualization and Analysis Tool  
 **开发者：** mr.curlyw (zwang094@fiu.edu)  
-**当前版本：** 3.5 (分支 `v3.5_ui_unify`，基于 `v3.4_conductance_dialogs` ← `ui_polish` ← `plot_decimation`，均未合并到 main)  
+**当前版本：** 3.6 (分支 `v3.6_psd`，基于 `v3.5_ui_unify` ← `v3.4_conductance_dialogs` ← `ui_polish` ← `plot_decimation`，均未合并到 main)  
 **项目性质：** 个人持续优化项目  
 **最后更新：** 2025-09-03  
 **开发语言：** Python 3.13  
@@ -107,7 +107,8 @@ NPA3/
 | v3.3 | 分支 `ui_polish`（基于 `plot_decimation`），待在 macOS 上实际查看后合并 | 主界面样式与布局精简 |
 | v3.4 | 分支 `v3.4_conductance_dialogs`（基于 `ui_polish`），待实际使用验证后合并 | Trim 显示 bug 修复、曲线颜色、Conductance 换算、Histogram 外观、Curve Fit 重做 |
 | v3.5 | 分支 `v3.5_ui_unify`（基于 `v3.4_conductance_dialogs`），待实际查看后合并 | 全应用统一外观：PSD Analyzer、Spikes Detector、State Label、滤波对比、消息框、菜单等 |
-| v3.6 | 计划中，视 v3.2 实测效果决定是否需要 | 后台线程载入文件 + 最近文件缓存 + 预读下一个文件 |
+| v3.6 | 分支 `v3.6_psd`（基于 `v3.5_ui_unify`），待实际使用验证后合并 | PSD Analyzer 计算修正并重做为单窗口；TDMS 自动读取采样率 |
+| v3.7 | 计划中，视 v3.2 实测效果决定是否需要 | 后台线程载入文件 + 最近文件缓存 + 预读下一个文件 |
 
 ### v3.2 说明：min-max 降采样绘图
 - 只影响主界面曲线的显示。`DataVisualizer.data` / `FileDataProcessor.current_data` 始终是完整数据，处理、分析、保存均不受影响。
@@ -141,6 +142,15 @@ NPA3/
 - 旧代码通过 `COLORS` / `PLOT_STYLE` / `PLOT_COLORS` 取的颜色统一映射到新配色；`main.py` 启动时即应用图表样式，所有窗口里的 matplotlib 图外观一致（白底、浅色实线网格、默认线宽 1.0、曲线色 `#2181a8`）。
 - PSD Analyzer、Spikes Detector、State Label、Filter Comparison 中写死的彩色按钮改为三种类型：主操作（蓝色实心）、普通（白底描边）、删除类（红字）。需要单独设样式的按钮用 `gui.styles.button_css(kind)`。
 - 图中有含义的颜色（峰值标记、起止时间/幅值游标、状态颜色）没有改。
+
+### v3.6 说明：PSD Analyzer
+- **计算错误（已修）**：旧实现在数据超过 1000 万点时，把每个 1000 万点的数据块先整体乘了一个 Hanning 窗再做 Welch，结果整体偏低到 0.375 倍（-4.26 dB），总功率和谱线功率同样偏低；1000 万点以下的结果是对的。新实现在 `psd_analyzer/psd_core.py`，对任意长度都与 `scipy.signal.welch` 对整段数据的结果一致（长数据只是分批计算再按分段数加权平均）。
+- **容易误读的地方（已改）**：旧版默认勾选 Normalize，纵轴是相对各自峰值的值，绝对水平看不到，Compare 里每条曲线也各自归一化，无法比较大小；单位写死为 V²/Hz。新版默认显示绝对值，单位取自通道名（如 nA²/Hz），对比曲线画在同一坐标上。
+- **单窗口**：打开即计算，改任何设置自动重算。上方时域预览可拖动选择分析的时间段；在谱图上拖动选择频带，显示该频带的 RMS。设置自动保存（配置项 `psd_settings`）。
+- **参数精简**：只保留 Resolution（= 采样率 ÷ 分段长度，同时显示平均的分段数）、Window、Overlap、Detrend。去掉了 NFFT 与 Segment Length 的重复设置、Scaling、Cutoff、Preset、Compute 按钮和单独的 Compare 标签页。
+- **采样率**：频率轴完全取决于采样率。TDMS 文件带有 `wf_increment` 时，载入时自动得到采样率并填入主界面（`_load_tdms`）；没有该属性的文件行为不变。
+- 测试：`tests/test_psd.py`（白噪声底、正弦功率、Parseval、与 scipy 一致、1200 万点无偏差）。
+- 删除了不再使用的 `psd_analyzer/data_loader.py`、`psd_analyzer/psd_visualizer.py`。
 
 ## 最新开发进展
 

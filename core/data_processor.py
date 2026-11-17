@@ -1216,10 +1216,27 @@ class FileDataProcessor:
         
         # 加载数据
         self.current_data = {}
+        increments = []
         for group in tdms_file.groups():
             for channel in group.channels():
                 channel_name = f"{group.name}/{channel.name}"
                 self.current_data[channel_name] = channel[:]
+                # 波形通道通常带有采样间隔 wf_increment（秒）
+                try:
+                    increment = float(channel.properties.get("wf_increment", 0) or 0)
+                    if increment > 0 and np.isfinite(increment):
+                        increments.append(increment)
+                except (TypeError, ValueError):
+                    pass
+        
+        # 文件里记录了采样间隔、且各通道一致时，自动得到采样率
+        if increments and max(increments) - min(increments) <= 1e-9 * max(increments):
+            rate = 1.0 / increments[0]
+            if abs(rate - round(rate)) < 1e-6 * rate:   # 1/1e-5 这类浮点误差
+                rate = float(round(rate))
+            self.sampling_rate = rate
+            self._update_processors_sampling_rate()
+            self.file_info["Sampling Rate"] = f"{self.sampling_rate:.10g} Hz"
     
     def _load_h5(self, file_path):
         """加载H5文件"""

@@ -1034,55 +1034,19 @@ class FileExplorerApp(QMainWindow):
             
     def open_psd_analyzer(self):
         """打开PSD分析器"""
-        # 创建对话框
-        dialog = None
+        sampling_rate = self.viz_controls_tab.sampling_rate_input.value()
         
-        # 检查是否有当前可视化数据
-        current_data = None
-        sampling_rate = None
-        data_title = None
-        
-        # 获取当前控制面板中的采样率
-        if hasattr(self, 'viz_controls_tab') and hasattr(self.viz_controls_tab, 'sampling_rate_input'):
-            sampling_rate = self.viz_controls_tab.sampling_rate_input.value()
-        
-        # 检查可视化器中的数据
-        if hasattr(self, 'visualizer') and hasattr(self.visualizer, 'data') and self.visualizer.data is not None:
-            current_data = self._analysis_data()
-            
-            # 尝试获取数据标题
-            if hasattr(self.visualizer, 'fig') and hasattr(self.visualizer.fig, '_suptitle') and self.visualizer.fig._suptitle:
-                data_title = self.visualizer.fig._suptitle.get_text()
-            else:
-                # 使用当前文件名
-                if self.current_file_path:
-                    data_title = os.path.basename(self.current_file_path)
-                else:
-                    data_title = "Current Data"
-            
-            dialog = PSDAnalyzerDialog(self, data=current_data, sampling_rate=sampling_rate, title=f"PSD Analyzer - {data_title}")
-            
-            # 执行直接数据初始化
-            if dialog.initialize_with_direct_data():
-                # 显示对话框
-                dialog.exec()
+        if self.visualizer.data is not None:
+            # 使用主界面当前的数据（已包含处理结果）
+            name = os.path.basename(self.current_file_path) if self.current_file_path else "Current data"
+            dialog = PSDAnalyzerDialog(self, title=f"PSD Analyzer - {name}")
+            if not dialog.set_data(self._analysis_data(), sampling_rate, name):
+                QMessageBox.warning(self, "Error", "The current data has no channel that can be analyzed")
                 return
-        
-        # 如果无法初始化直接数据，则回滨到标准模式
-        if dialog is None:
-            dialog = PSDAnalyzerDialog(self)
-            dialog.setWindowTitle("PSD Analyzer")
-        
-        # 如果当前有打开的H5文件，尝试加载
-        if self.current_file_path and self.current_file_path.lower().endswith((".h5", ".hdf5")):
-            dialog.load_file(self.current_file_path)
         else:
-            # 如果没有H5文件但有当前数据，显示提示
-            if current_data is not None:
-                QMessageBox.information(self, "Information", 
-                                      "Failed to initialize with current data. Please load an H5 file.")
+            # 还没有载入数据：打开空窗口，由用户在窗口内选择文件
+            dialog = PSDAnalyzerDialog(self)
         
-        # 显示对话框
         dialog.exec()
 
     def on_auto_y_toggled(self, enabled):

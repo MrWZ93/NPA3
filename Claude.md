@@ -134,6 +134,7 @@ NPA3/
 - **Conductance**：Process 标签页新增操作 `Conductance`（G = I / V，`ConductanceProcessor`）。电压可选恒定值 / 通道均值 / 通道逐点；结果作为新通道加入，可用 Save Results 保存。测试：`tests/test_conductance.py`。
 - **电压倍数因子 (Voltage Gain)**：实际电压 = 记录值 ÷ 因子（Axopatch 200B 的 10 Vm 输出填 10）。Conductance 的电压通道模式和 Curve Fit 共用同一个设置（配置项 `voltage_gain`，`utils/config_manager.py`），默认 1；Conductance 的恒定值模式直接填实际电压，不使用该因子。
 - **自动 Y 轴范围 (Auto Y)**：主界面每个子图的 Y 范围在每次重绘前贴合当前 X 可见区间内的数据（`DataVisualizer._apply_auto_y`）。Shift+滚轮或右键框选会把该子图的 Y 设为手动（`controller.manual_y_axes`），双击恢复自动；右键撤销会一并恢复当时的手动/自动状态。View 标签页的 `Auto-fit Y axis to visible data` 可整体关闭（配置项 `auto_y`）。自动状态下左键拖拽只平移 X。
+- **Conductance 通道选择**：打开另一个文件（或处理后通道变化）时，电流/电压下拉框随数据重建（`ProcessingTab.refresh_channel_dependent_params`，由 `main_window.update_channel_selector` 调用）。默认通道依次按：上次用的通道名 → 通道名关键字（新格式）→ 上次所选通道的位置（旧格式没有可识别的名字）→ 固定位置。下拉框中每个通道附带均值和标准差，便于分辨未命名的通道。测试：`tests/test_conductance_channels.py`。
 - **Histogram 对话框**：改用与主界面一致的样式（`gui.styles.dialog_style()`），布局和功能不变。
 - **Curve Fit 对话框**：重做为单窗口。载入后自动拟合全范围，在原始数据图上拖动即按所选区间重新拟合；I-V 图和结果在同一窗口；通道/单位/κ/θ 修改后自动保存；对比曲线在右下列表。拟合公式和结果数值与旧版一致。导出 CSV 的数值现在与表头单位一致（旧版在选 mV/pA 时表头与数值不符）。
 

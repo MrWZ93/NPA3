@@ -1098,7 +1098,11 @@ class FileExplorerApp(QMainWindow):
         # 添加所有通道到下拉菜单
         for channel in channels:
             self.processing_tab.channel_combo.addItem(channel)
-            
+        
+        # 通道变了：Conductance 的电流/电压下拉框需要按新数据重建
+        self.processing_tab.set_channel_data(data)
+        self.processing_tab.refresh_channel_dependent_params()
+    
     def apply_channel_selection(self):
         """应用通道选择更改"""
         if hasattr(self, 'visualizer'):

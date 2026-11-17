@@ -988,6 +988,19 @@ class ProcessingTab(QWidget):
         self.params_layout.addRow("Voltage Unit:", voltage_unit)
         self.param_widgets["voltage_scale"] = voltage_unit
         
+        # 电压倍数因子：实际电压 = 记录值 ÷ 因子（与 Curve Fit 共用同一个设置）
+        from utils.config_manager import get_voltage_gain
+        voltage_gain = QDoubleSpinBox()
+        voltage_gain.setRange(0.0001, 100000.0)
+        voltage_gain.setDecimals(4)
+        voltage_gain.setValue(get_voltage_gain())
+        voltage_gain.setToolTip("Actual voltage = recorded value ÷ this factor.\n"
+                                "Example: Axopatch 200B 10 Vm output → 10.\n"
+                                "Shared with the Curve Fit window.")
+        voltage_gain_label = QLabel("Voltage Gain (V = recorded ÷ gain):")
+        self.params_layout.addRow(voltage_gain_label, voltage_gain)
+        self.param_widgets["voltage_gain"] = voltage_gain
+        
         # --- 输出 ---
         output_units = {"pS": 1e12, "nS": 1e9, "μS": 1e6, "mS": 1e3, "S": 1.0}
         output_unit = QComboBox()
@@ -1024,6 +1037,9 @@ class ProcessingTab(QWidget):
             voltage_value.setVisible(constant)
             voltage_channel_label.setVisible(not constant)
             voltage_combo.setVisible(not constant)
+            # 倍数因子只修正电压通道的记录值；恒定值直接填实际电压
+            voltage_gain_label.setVisible(not constant)
+            voltage_gain.setVisible(not constant)
             if constant:
                 voltage_unit.setCurrentText(unit_choice["constant"])
             else:
@@ -1045,6 +1061,9 @@ class ProcessingTab(QWidget):
         """补充 Conductance 需要的单位名称，并记住本次设置供下次使用"""
         w = self.param_widgets
         params["output_unit"] = w["output_scale"].currentText()
+        if params.get("voltage_source") != "constant":
+            from utils.config_manager import set_voltage_gain
+            set_voltage_gain(w["voltage_gain"].value())
         self._conductance_settings = {
             "current_channel": w["current_channel"].currentText(),
             "current_unit": w["current_scale"].currentText(),

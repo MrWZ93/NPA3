@@ -98,3 +98,19 @@ def test_saved_file_contains_conductance(tmp_path):
     assert fp.save_processed_data(out, path)[0]
     ok, loaded, _ = FileDataProcessor().load_file(path)
     assert ok and np.allclose(loaded["Dev1/Conductance (nS)"], out["Dev1/Conductance (nS)"])
+
+
+def test_voltage_gain_applies_to_voltage_channels_only():
+    # 记录的电压是实际电压的 10 倍 (Axopatch 200B 10 Vm)：实际 0.5 V 记录为 5 V
+    data = make_data()
+    data["Dev1/Voltage (V)"] = data["Dev1/Voltage (V)"] * 10.0
+    i, v_rec = data["Dev1/Current (nA)"], data["Dev1/Voltage (V)"]
+    common = dict(BASE, voltage_channel="Dev1/Voltage (V)", voltage_scale=1.0, voltage_gain=10.0)
+    mean = ConductanceProcessor().process(data, dict(common, voltage_source="channel_mean"))
+    assert np.allclose(mean["Dev1/Conductance (nS)"], i / (v_rec.mean() / 10.0))
+    point = ConductanceProcessor().process(data, dict(common, voltage_source="channel"))
+    assert np.allclose(point["Dev1/Conductance (nS)"], i / (v_rec / 10.0))
+    # 恒定值填的就是实际电压，不受倍数因子影响
+    const = ConductanceProcessor().process(data, dict(
+        BASE, voltage_source="constant", voltage_value=500.0, voltage_scale=1e-3, voltage_gain=10.0))
+    assert np.allclose(const["Dev1/Conductance (nS)"], i / 0.5)

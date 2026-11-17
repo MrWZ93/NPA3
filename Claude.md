@@ -130,6 +130,7 @@ NPA3/
 - **Trim 作用范围**：改变数据长度的裁切（Positive Trim、Delete & Shift）始终作用于所有通道，避免通道长度不一致。
 - **曲线颜色**：主界面和 Histogram 的曲线改为 `MAIN_PLOT_COLOR = #2181a8`（`gui/styles.py`，配套色板 `MAIN_PLOT_PALETTE`）。
 - **Conductance**：Process 标签页新增操作 `Conductance`（G = I / V，`ConductanceProcessor`）。电压可选恒定值 / 通道均值 / 通道逐点；结果作为新通道加入，可用 Save Results 保存。测试：`tests/test_conductance.py`。
+- **电压倍数因子 (Voltage Gain)**：实际电压 = 记录值 ÷ 因子（Axopatch 200B 的 10 Vm 输出填 10）。Conductance 的电压通道模式和 Curve Fit 共用同一个设置（配置项 `voltage_gain`，`utils/config_manager.py`），默认 1；Conductance 的恒定值模式直接填实际电压，不使用该因子。
 - **Histogram 对话框**：改用与主界面一致的样式（`gui.styles.dialog_style()`），布局和功能不变。
 - **Curve Fit 对话框**：重做为单窗口。载入后自动拟合全范围，在原始数据图上拖动即按所选区间重新拟合；I-V 图和结果在同一窗口；通道/单位/κ/θ 修改后自动保存；对比曲线在右下列表。拟合公式和结果数值与旧版一致。导出 CSV 的数值现在与表头单位一致（旧版在选 mV/pA 时表头与数值不符）。
 

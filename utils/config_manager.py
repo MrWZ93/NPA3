@@ -89,3 +89,28 @@ class ConfigManager:
     def get_recent_folders(self):
         """获取最近使用的文件夹列表"""
         return self.config.get('recent_folders', [])
+
+
+# ---------------------------------------------------------------------------
+# 电压倍数因子（全局共用）
+# 放大器输出的电压通道可能是实际电压的若干倍（例如 Axopatch 200B 的 10 Vm 输出为 10 倍）。
+# 实际电压 = 记录值 ÷ 倍数因子。Conductance 换算和 Curve Fit 共用同一个设置。
+# ---------------------------------------------------------------------------
+VOLTAGE_GAIN_KEY = "voltage_gain"
+
+
+def get_voltage_gain(default=1.0):
+    try:
+        gain = float(ConfigManager().config.get(VOLTAGE_GAIN_KEY, default))
+        return gain if gain > 0 else default
+    except Exception:
+        return default
+
+
+def set_voltage_gain(gain):
+    try:
+        gain = float(gain)
+        if gain > 0:
+            ConfigManager().update_config(VOLTAGE_GAIN_KEY, gain)
+    except Exception:
+        pass

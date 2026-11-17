@@ -28,7 +28,7 @@ from matplotlib.figure import Figure
 from matplotlib.widgets import SpanSelector
 
 from core.data_processor import FileDataProcessor
-from utils.config_manager import ConfigManager
+from utils.config_manager import ConfigManager, get_voltage_gain, set_voltage_gain
 from gui.styles import UI, MAIN_PLOT_PALETTE, MAIN_PLOT_GRID_COLOR, dialog_style
 
 # 图上显示用的颜色
@@ -396,6 +396,19 @@ class SimpleFitterDialog(QDialog):
         self._v_unit = QComboBox()
         self._v_unit.addItems(list(self.V_UNITS.keys()))
         row.addWidget(self._v_unit)
+        # 电压倍数因子：实际电压 = 记录值 ÷ 因子（与 Conductance 换算共用同一个设置）
+        gain_lbl = QLabel("Gain ÷")
+        gain_lbl.setToolTip("Voltage gain")
+        row.addWidget(gain_lbl)
+        self._v_gain = QDoubleSpinBox()
+        self._v_gain.setRange(0.0001, 100000.0)
+        self._v_gain.setDecimals(4)
+        self._v_gain.setValue(1.0)
+        self._v_gain.setMinimumWidth(96)
+        self._v_gain.setToolTip("Voltage gain: actual voltage = recorded value ÷ this factor.\n"
+                                "Example: Axopatch 200B 10 Vm output → 10.\n"
+                                "Shared with the Conductance operation.")
+        row.addWidget(self._v_gain)
         row.addSpacing(10)
         row.addWidget(QLabel("Current"))
         self._i_combo = QComboBox(); self._i_combo.setMinimumWidth(130)
@@ -412,6 +425,7 @@ class SimpleFitterDialog(QDialog):
 
         for combo in (self._v_combo, self._i_combo, self._v_unit, self._i_unit):
             combo.currentIndexChanged.connect(lambda _: self._on_setup_changed())
+        self._v_gain.valueChanged.connect(lambda _: self._on_setup_changed())
         self._inv_v.toggled.connect(lambda _: self._on_setup_changed())
         self._inv_i.toggled.connect(lambda _: self._on_setup_changed())
 
@@ -657,7 +671,7 @@ class SimpleFitterDialog(QDialog):
         # Apply unit scaling → always store V and nA internally
         v_scale = self.V_UNITS.get(self._v_unit.currentText(), 1.0)
         i_scale = self.I_UNITS.get(self._i_unit.currentText(), 1.0)
-        v = v * v_scale  # convert to V
+        v = v * v_scale / self._v_gain.value()  # convert to V, 并除以倍数因子得到实际电压
         i = i * i_scale  # convert to nA
 
         self._voltage_data = v
@@ -754,7 +768,7 @@ class SimpleFitterDialog(QDialog):
             "i_scale": self.I_UNITS.get(self._i_unit.currentText(), 1.0),
             # 以下用于参数改变时重新生成报告，不参与绘图/导出
             "G_err": G_err, "b_err": b_err, "r2": r2, "rmse": rmse,
-            "region": region_str,
+            "region": region_str, "v_gain": self._v_gain.value(),
         }
         self._update_results()
         self._copy_btn.setEnabled(True)
@@ -785,6 +799,8 @@ class SimpleFitterDialog(QDialog):
 
         det  = f"Linear Fit   I = G·V + b\n{'─'*42}\n"
         det += f"  Region    : {d['region']}\n"
+        if d.get("v_gain", 1.0) != 1.0:
+            det += f"  V gain    : recorded ÷ {d['v_gain']:g}\n"
         det += f"  G         : {G_nS:.5g} ± {d['G_err']:.2g} nS  ({i_unit}/V)\n"
         det += f"  b         : {offset_nA/i_scale:.5g} ± {d['b_err']/i_scale:.2g} {i_unit}\n"
         det += f"  R²        : {d['r2']:.6f}\n"
@@ -833,8 +849,10 @@ class SimpleFitterDialog(QDialog):
             if not settings[key] and previous.get(key):
                 settings[key] = previous[key]
         self._config.update_config(self._SETTINGS_KEY, settings)
+        set_voltage_gain(self._v_gain.value())
 
     def _load_settings(self):
+        self._v_gain.setValue(get_voltage_gain())
         s = self._config.config.get(self._SETTINGS_KEY)
         if not s:
             return

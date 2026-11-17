@@ -1066,6 +1066,8 @@ class ConductanceProcessor(DataProcessorBase):
         voltage_value     恒定电压数值 (voltage_source == "constant")
         voltage_channel   电压通道名 (voltage_source 为 channel_mean / channel)
         voltage_scale     电压单位换算到伏特的系数 (mV -> 1e-3)
+        voltage_gain      电压通道的倍数因子：实际电压 = 记录值 ÷ voltage_gain
+                          （只用于电压通道；恒定值直接填实际电压）
         output_scale      西门子换算到输出单位的系数 (nS -> 1e9)
         output_unit       输出单位名称，用于通道命名
         keep_current      是否保留原电流通道
@@ -1100,7 +1102,11 @@ class ConductanceProcessor(DataProcessorBase):
                 raise ValueError(f"Voltage channel not found: {voltage_channel}")
             if voltage_channel == current_channel:
                 raise ValueError("Voltage and current must be different channels")
-            voltage_V = np.asarray(data[voltage_channel], dtype=float) * v_scale
+            gain = float(params.get("voltage_gain", 1.0))
+            if gain <= 0 or not np.isfinite(gain):
+                raise ValueError("Voltage gain must be a positive number")
+            voltage_V = np.asarray(data[voltage_channel], dtype=float) * v_scale / gain
+            gain_note = f" (recorded ÷ {gain:g})" if gain != 1.0 else ""
             if len(voltage_V) != len(current_A):
                 raise ValueError("Voltage and current channels have different lengths")
             
@@ -1109,7 +1115,7 @@ class ConductanceProcessor(DataProcessorBase):
                 if mean_V == 0 or not np.isfinite(mean_V):
                     raise ValueError("Mean of the voltage channel is zero")
                 conductance_S = current_A / mean_V
-                voltage_note = f"V = mean of {voltage_channel} = {mean_V:.6g} V"
+                voltage_note = f"V = mean of {voltage_channel}{gain_note} = {mean_V:.6g} V"
             else:  # 逐点相除
                 v_max = float(np.nanmax(np.abs(voltage_V))) if len(voltage_V) else 0.0
                 if v_max == 0:
@@ -1117,7 +1123,7 @@ class ConductanceProcessor(DataProcessorBase):
                 valid = np.abs(voltage_V) >= v_max * self.MIN_VOLTAGE_FRACTION
                 conductance_S = np.full(len(current_A), np.nan)
                 conductance_S[valid] = current_A[valid] / voltage_V[valid]
-                voltage_note = f"V = {voltage_channel} (point by point)"
+                voltage_note = f"V = {voltage_channel}{gain_note}, point by point"
         
         output_unit = params.get("output_unit", "nS")
         conductance = conductance_S * float(params.get("output_scale", 1e9))

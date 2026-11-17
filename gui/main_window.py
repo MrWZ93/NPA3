@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                             QMenu, QSizePolicy, QFrame, QFileIconProvider, QStyle, QScrollArea)
 from PyQt6.QtGui import QFont, QIcon, QAction  # 从QtGui导入QAction
 # 导入样式
-from gui.styles import GLOBAL_STYLE, main_window_style, STATUS_BAR_STYLE, StyleHelper, COLORS
+from gui.styles import app_style, main_window_style, STATUS_BAR_STYLE, StyleHelper, COLORS
 from gui import APP_NAME, APP_VERSION
 from PyQt6.QtCore import Qt, QDir, QSize, QFileInfo, QTimer
 from PyQt6.QtGui import QFont, QIcon
@@ -111,7 +111,7 @@ class FileExplorerApp(QMainWindow):
         self.resize(1200, 800)  # 减小初始窗口大小以适应小屏幕
         
         # 应用全局样式（对话框沿用）；主界面自己的样式加在中央区域上
-        self.setStyleSheet(GLOBAL_STYLE)
+        self.setStyleSheet(app_style())
         
         # 创建主部件和布局
         self.central_widget = QWidget()

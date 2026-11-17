@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QApplication, QSplashScreen, QMessageBox
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QPixmap, QIcon
 from gui.main_window import FileExplorerApp
-from gui.styles import GLOBAL_STYLE, StyleHelper
+from gui.styles import app_style, StyleHelper
 # 删除主题切换功能
 # from gui.themes import apply_theme
 from utils.config_manager import ConfigManager
@@ -62,7 +62,9 @@ if __name__ == "__main__":
     app.setApplicationName("NPA Data Visualizer")
     
     # 应用全局样式表
-    app.setStyleSheet(GLOBAL_STYLE)
+    app.setStyleSheet(app_style())
+    # 所有窗口的 matplotlib 图使用同一套图表样式（即使还没载入任何文件）
+    StyleHelper.apply_plot_style()
     
     # 删除主题切换功能
     config_manager = ConfigManager()

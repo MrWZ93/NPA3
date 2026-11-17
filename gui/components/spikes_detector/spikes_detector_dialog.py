@@ -81,7 +81,7 @@ class SpikesDetectorDialog(QDialog):
         setup_layout = QVBoxLayout(setup_tab)
         
         # 文件和通道部分
-        file_group = QGroupBox("File & Channel")
+        file_group = QGroupBox("Data")
         file_layout = QVBoxLayout(file_group)
         
         # 文件选择
@@ -116,7 +116,7 @@ class SpikesDetectorDialog(QDialog):
         
         # 数据分段部分
         segment_group = QGroupBox("Data Segmentation")
-        segment_group.setFixedHeight(110)  # 进一步降低固定高度
+        segment_group.setFixedHeight(150)  # 固定高度（新样式下控件略高，留足三行）
         segment_layout = QVBoxLayout(segment_group)
         
         # 分段数量设置
@@ -242,7 +242,7 @@ class SpikesDetectorDialog(QDialog):
     def _create_segment_control_bar(self):
         """创建分段控制条（用于 Auto 和 Manual 标签页）"""
         segment_bar = QGroupBox("Data Segmentation")
-        segment_bar.setFixedHeight(65)  # 固定高度，防止窗口扩大时变高
+        segment_bar.setFixedHeight(72)  # 固定高度，防止窗口扩大时变高
         segment_bar_layout = QHBoxLayout(segment_bar)
         segment_bar_layout.setContentsMargins(5, 5, 5, 5)
         

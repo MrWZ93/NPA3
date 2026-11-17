@@ -134,14 +134,14 @@ class StateLabelPlot(FigureCanvas):
             )
             
             # 1. 绘制波形图（原始数据）
-            self.ax1.plot(h_time, h_data, linewidth=0.8, color='#2ca02c', alpha=0.9, label='Raw Signal', zorder=2)
+            self.ax1.plot(h_time, h_data, linewidth=0.8, color='#2181a8', alpha=0.9, label='Raw Signal', zorder=2)
             self.ax1.grid(True, linestyle='--', alpha=0.5)
             
             # 2. 绘制对应的高亮区域直方图
             if len(h_data) > 0:
                 counts, bin_edges, patches = self.ax2.hist(
                     h_data, bins=bins, orientation='horizontal',
-                    color='#3498db', alpha=0.6, edgecolor='black', linewidth=0.5
+                    color='#2181a8', alpha=0.6, edgecolor='none', linewidth=0
                 )
                 self.ax2.grid(True, linestyle='--', alpha=0.5)
                 

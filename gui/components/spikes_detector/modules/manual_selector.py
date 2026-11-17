@@ -6,6 +6,7 @@ from matplotlib.widgets import SpanSelector, Slider
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
+from gui.styles import button_css, UI
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                             QSpinBox, QDoubleSpinBox, QComboBox, QCheckBox,
                             QGroupBox, QSplitter, QRadioButton, QListWidget, QListWidgetItem,
@@ -115,7 +116,7 @@ class ManualSpikeSelector(QWidget):
         # 1.4 添加峰值按钮
         self.add_spike_button = QPushButton("Add Selected as Peak")
         self.add_spike_button.setEnabled(False)
-        self.add_spike_button.setStyleSheet("background-color: #4CAF50; color: white; font-weight: bold; padding: 5px;")
+        self.add_spike_button.setStyleSheet(button_css("primary"))
         
         # 1.5 添加到选择控件分组布局
         selection_layout.addLayout(mode_layout)
@@ -130,9 +131,9 @@ class ManualSpikeSelector(QWidget):
         # 2.1 峰值操作按钮
         peaks_btn_layout = QHBoxLayout()
         self.clear_peaks_btn = QPushButton("Clear All")
-        self.clear_peaks_btn.setStyleSheet("color: red;")
+        self.clear_peaks_btn.setStyleSheet(button_css("danger"))
         self.export_peaks_btn = QPushButton("Export Peaks")
-        self.export_peaks_btn.setStyleSheet("background-color: #2196F3; color: white; font-weight: bold;")
+        self.export_peaks_btn.setStyleSheet(button_css("normal"))
         peaks_btn_layout.addWidget(self.clear_peaks_btn)
         peaks_btn_layout.addWidget(self.export_peaks_btn)
         
@@ -195,12 +196,12 @@ class ManualSpikeSelector(QWidget):
         popout_btn_layout = QHBoxLayout()
         popout_btn_layout.addStretch()
         self.popout_list_btn = QPushButton("List")
-        self.popout_list_btn.setStyleSheet("background-color: #9C27B0; color: white; font-weight: bold;")
+        self.popout_list_btn.setStyleSheet(button_css("normal"))
         self.popout_list_btn.clicked.connect(self.open_spikes_list_window)
         
         # 5.1 Manage Groups 按钮
         self.manage_groups_btn = QPushButton("Groups")
-        self.manage_groups_btn.setStyleSheet("background-color: #FF9800; color: white; font-weight: bold;")
+        self.manage_groups_btn.setStyleSheet(button_css("normal"))
         self.manage_groups_btn.clicked.connect(self.manage_groups)
         
         popout_btn_layout.addWidget(self.manage_groups_btn)
@@ -1453,19 +1454,7 @@ class ManualSpikeSelector(QWidget):
             else:
                 # 有多个 groups，显示选择菜单
                 menu = QMenu(self)
-                menu.setStyleSheet("""
-                    QMenu {
-                        background-color: white;
-                        border: 1px solid #cccccc;
-                    }
-                    QMenu::item {
-                        padding: 5px 25px 5px 10px;
-                    }
-                    QMenu::item:selected {
-                        background-color: #0078d7;
-                        color: white;
-                    }
-                """)
+                menu.setStyleSheet("")
                 
                 # 为每个 group 添加菜单项
                 for group_name in self.spike_groups:
@@ -2112,19 +2101,19 @@ class ManualSpikeSelector(QWidget):
                 # 编辑按钮 - 增加宽度确保文本完整显示
                 edit_btn = QPushButton("Edit")
                 edit_btn.setFixedSize(70, 24)  # 进一步增加宽度和高度
-                edit_btn.setStyleSheet("background-color: #2196F3; color: white; font-size: 10px;")
+                edit_btn.setStyleSheet(button_css("normal") + "QPushButton { padding: 2px 6px; font-size: 11px; }")
                 edit_btn.clicked.connect(lambda checked, r=row: self.edit_spike(r))
                 
                 # 删除按钮 - 增加宽度确保文本完整显示
                 delete_btn = QPushButton("Del")
                 delete_btn.setFixedSize(55, 24)  # 增加宽度和高度
-                delete_btn.setStyleSheet("background-color: #F44336; color: white;")
+                delete_btn.setStyleSheet(button_css("danger") + "QPushButton { padding: 2px 6px; font-size: 11px; }")
                 delete_btn.clicked.connect(lambda checked, r=row: self.delete_spike(r))
                 
                 # 跳转按钮
                 goto_btn = QPushButton("→")
                 goto_btn.setFixedSize(32, 24)  # 调整高度与其他按钮一致
-                goto_btn.setStyleSheet("background-color: #4CAF50; color: white;")
+                goto_btn.setStyleSheet(button_css("normal") + "QPushButton { padding: 2px 6px; font-size: 11px; }")
                 goto_btn.clicked.connect(lambda checked, r=row: self.goto_spike(r))
                 
                 action_layout.addWidget(edit_btn)
@@ -2544,12 +2533,12 @@ class SpikesListWindow(QDialog):
         header_layout.addStretch()
         # Manual峰值数量显示标签
         self.peak_count_label = QLabel("Manual peaks: 0")
-        self.peak_count_label.setStyleSheet("font-size: 11px; color: #555;")
+        self.peak_count_label.setStyleSheet(f"color: {UI['muted']};")
         header_layout.addWidget(self.peak_count_label)
         
         # Statistics 按钮
         self.statistics_btn = QPushButton("Statistics")
-        self.statistics_btn.setStyleSheet("background-color: #009688; color: white; font-weight: bold;")
+        self.statistics_btn.setStyleSheet(button_css("normal"))
         self.statistics_btn.clicked.connect(self.open_statistics)
         header_layout.addWidget(self.statistics_btn)
         
@@ -2600,7 +2589,7 @@ class SpikesListWindow(QDialog):
         
         # 删除功能按钮
         self.delete_all_btn = QPushButton("Delete All Spikes")
-        self.delete_all_btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold;")
+        self.delete_all_btn.setStyleSheet(button_css("danger"))
         self.delete_all_btn.clicked.connect(self.delete_all_spikes)
         buttons_layout.addWidget(self.delete_all_btn)
         
@@ -2612,7 +2601,7 @@ class SpikesListWindow(QDialog):
         delete_group_layout.addWidget(self.delete_group_combo)
         
         self.delete_group_btn = QPushButton("Delete")
-        self.delete_group_btn.setStyleSheet("background-color: #ff9800; color: white; font-weight: bold;")
+        self.delete_group_btn.setStyleSheet(button_css("danger"))
         self.delete_group_btn.clicked.connect(self.delete_spikes_by_group)
         delete_group_layout.addWidget(self.delete_group_btn)
         
@@ -2724,19 +2713,19 @@ class SpikesListWindow(QDialog):
                 # 编辑按钮
                 edit_btn = QPushButton("Edit")
                 edit_btn.setFixedSize(70, 24)  # 与主窗口按钮保持一致
-                edit_btn.setStyleSheet("background-color: #2196F3; color: white; font-size: 10px;")
+                edit_btn.setStyleSheet(button_css("normal") + "QPushButton { padding: 2px 6px; font-size: 11px; }")
                 edit_btn.clicked.connect(lambda checked, r=row: self.edit_spike(r))
                 
                 # 删除按钮
                 delete_btn = QPushButton("Del")
                 delete_btn.setFixedSize(55, 24)  # 与主窗口按钮保持一致
-                delete_btn.setStyleSheet("background-color: #F44336; color: white;")
+                delete_btn.setStyleSheet(button_css("danger") + "QPushButton { padding: 2px 6px; font-size: 11px; }")
                 delete_btn.clicked.connect(lambda checked, r=row: self.delete_spike(r))
                 
                 # 跳转按钮
                 goto_btn = QPushButton("→")
                 goto_btn.setFixedSize(32, 24)  # 与主窗口按钮保持一致
-                goto_btn.setStyleSheet("background-color: #4CAF50; color: white;")
+                goto_btn.setStyleSheet(button_css("normal") + "QPushButton { padding: 2px 6px; font-size: 11px; }")
                 goto_btn.clicked.connect(lambda checked, r=row: self.goto_spike(r))
                 
                 action_layout.addWidget(edit_btn)
@@ -3067,16 +3056,7 @@ class GroupStatisticsWindow(QDialog):
         
         # 添加拟合信息显示区域
         self.fit_info_label = QLabel()
-        self.fit_info_label.setStyleSheet("""
-            QLabel {
-                background-color: #f0f0f0;
-                border: 1px solid #ccc;
-                border-radius: 4px;
-                padding: 8px;
-                font-family: monospace;
-                font-size: 10pt;
-            }
-        """)
+        self.fit_info_label.setStyleSheet(f"QLabel {{ background-color: {UI['surface']}; border: 1px solid {UI['border']}; border-radius: 8px; padding: 8px; font-family: monospace; font-size: 10pt; }}")
         self.fit_info_label.setWordWrap(True)
         self.fit_info_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.fit_info_label.setMinimumHeight(35)

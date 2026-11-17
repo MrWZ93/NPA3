@@ -232,7 +232,8 @@ class PSDVisualizer(FigureCanvas):
         self.axes.set_xlabel("Frequency (Hz)")
         self.axes.set_ylabel(y_label)
         self.axes.set_title(full_title)
-        self.axes.grid(True, which="both", ls="-", alpha=0.6)
+        self.axes.grid(True, which="major", ls="-")
+        self.axes.grid(True, which="minor", ls="-", alpha=0.45)
         
         # 如果存在选中区域，重新绘制
         if self.selected_region is not None:

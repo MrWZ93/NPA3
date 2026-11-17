@@ -4,7 +4,7 @@
 
 **项目名称：** NPA3 - Neural Physics Data Visualization and Analysis Tool  
 **开发者：** mr.curlyw (zwang094@fiu.edu)  
-**当前版本：** 3.4 (分支 `v3.4_conductance_dialogs`，基于 `ui_polish` ← `plot_decimation`，均未合并到 main)  
+**当前版本：** 3.5 (分支 `v3.5_ui_unify`，基于 `v3.4_conductance_dialogs` ← `ui_polish` ← `plot_decimation`，均未合并到 main)  
 **项目性质：** 个人持续优化项目  
 **最后更新：** 2025-09-03  
 **开发语言：** Python 3.13  
@@ -106,7 +106,8 @@ NPA3/
 | v3.2 | 分支 `plot_decimation`，待真实 TDMS 数据验证后合并 | 主界面 min-max 降采样绘图 (`core/plot_decimation.py`) |
 | v3.3 | 分支 `ui_polish`（基于 `plot_decimation`），待在 macOS 上实际查看后合并 | 主界面样式与布局精简 |
 | v3.4 | 分支 `v3.4_conductance_dialogs`（基于 `ui_polish`），待实际使用验证后合并 | Trim 显示 bug 修复、曲线颜色、Conductance 换算、Histogram 外观、Curve Fit 重做 |
-| v3.5 | 计划中，视 v3.2 实测效果决定是否需要 | 后台线程载入文件 + 最近文件缓存 + 预读下一个文件 |
+| v3.5 | 分支 `v3.5_ui_unify`（基于 `v3.4_conductance_dialogs`），待实际查看后合并 | 全应用统一外观：PSD Analyzer、Spikes Detector、State Label、滤波对比、消息框、菜单等 |
+| v3.6 | 计划中，视 v3.2 实测效果决定是否需要 | 后台线程载入文件 + 最近文件缓存 + 预读下一个文件 |
 
 ### v3.2 说明：min-max 降采样绘图
 - 只影响主界面曲线的显示。`DataVisualizer.data` / `FileDataProcessor.current_data` 始终是完整数据，处理、分析、保存均不受影响。
@@ -134,6 +135,12 @@ NPA3/
 - **自动 Y 轴范围 (Auto Y)**：主界面每个子图的 Y 范围在每次重绘前贴合当前 X 可见区间内的数据（`DataVisualizer._apply_auto_y`）。Shift+滚轮或右键框选会把该子图的 Y 设为手动（`controller.manual_y_axes`），双击恢复自动；右键撤销会一并恢复当时的手动/自动状态。View 标签页的 `Auto-fit Y axis to visible data` 可整体关闭（配置项 `auto_y`）。自动状态下左键拖拽只平移 X。
 - **Histogram 对话框**：改用与主界面一致的样式（`gui.styles.dialog_style()`），布局和功能不变。
 - **Curve Fit 对话框**：重做为单窗口。载入后自动拟合全范围，在原始数据图上拖动即按所选区间重新拟合；I-V 图和结果在同一窗口；通道/单位/κ/θ 修改后自动保存；对比曲线在右下列表。拟合公式和结果数值与旧版一致。导出 CSV 的数值现在与表头单位一致（旧版在选 mV/pA 时表头与数值不符）。
+
+### v3.5 说明：全应用统一外观
+- 应用级样式改为 `gui.styles.app_style()`（`main.py` 和主窗口都用它），所有对话框、消息框、输入框、右键菜单自动继承同一套外观；旧的 `GLOBAL_STYLE` 不再使用。
+- 旧代码通过 `COLORS` / `PLOT_STYLE` / `PLOT_COLORS` 取的颜色统一映射到新配色；`main.py` 启动时即应用图表样式，所有窗口里的 matplotlib 图外观一致（白底、浅色实线网格、默认线宽 1.0、曲线色 `#2181a8`）。
+- PSD Analyzer、Spikes Detector、State Label、Filter Comparison 中写死的彩色按钮改为三种类型：主操作（蓝色实心）、普通（白底描边）、删除类（红字）。需要单独设样式的按钮用 `gui.styles.button_css(kind)`。
+- 图中有含义的颜色（峰值标记、起止时间/幅值游标、状态颜色）没有改。
 
 ## 最新开发进展
 

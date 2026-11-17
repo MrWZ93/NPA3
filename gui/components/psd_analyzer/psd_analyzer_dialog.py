@@ -584,23 +584,18 @@ class PSDAnalyzerDialog(QDialog):
             self.setStyleSheet(self.parent().styleSheet())
             
         # 设置各组件的字体和颜色
-        title_font = QFont("Arial", 11, QFont.Weight.Bold)
-        self.info_group.setFont(title_font)
-        self.channel_group.setFont(title_font)
-        self.sampling_group.setFont(title_font)
-        self.psd_group.setFont(title_font)
-        
-        # 应用按钮样式
-        for button in [self.open_button, self.compute_psd_button, self.export_psd_button, 
-                       self.save_preset_button, self.load_preset_button, self.close_button]:
-            button.setMinimumHeight(30)
+        # 分组标题、按钮外观由全应用样式表统一控制；只标出主操作按钮
+        from gui.styles import button_css
+        self.compute_psd_button.setStyleSheet(button_css("primary"))
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)   # 避免对话框把第一个按钮当作默认按钮高亮
             
         # 设置文本框和下拉框样式
-        self.info_text.setStyleSheet("background-color: #f8f8f8; border: 1px solid #ddd; padding: 5px;")
+        self.info_text.setStyleSheet("")
         
         # 设置图表元素集合
-        for canvas in [self.visualizer, self.psd_visualizer]:
-            canvas.figure.patch.set_facecolor('#f8f8f8')
+        for canvas in [self.visualizer, self.psd_visualizer, self.compare_canvas]:
+            canvas.figure.patch.set_facecolor('#ffffff')
             canvas.figure.set_dpi(100)
     
     def toggle_band_selector(self, state):

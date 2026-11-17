@@ -6,18 +6,19 @@
 
 # 主色调定义
 COLORS = {
-    "primary": "#2c3e50",         # 主要颜色（深蓝灰）
-    "primary_light": "#34495e",    # 主要颜色亮版
-    "secondary": "#3498db",       # 次要颜色（蓝色）
-    "accent": "#1abc9c",          # 强调色（青绿色）
-    "background": "#f5f7fa",      # 背景色（浅灰）
-    "card": "#ffffff",            # 卡片背景色（白色）
-    "text": "#333333",            # 文本颜色（深灰）
-    "text_light": "#7f8c8d",      # 浅色文本（浅灰）
-    "success": "#2ecc71",         # 成功颜色（绿色）
-    "warning": "#f39c12",         # 警告颜色（橙色）
-    "error": "#e74c3c",           # 错误颜色（红色）
-    "border": "#d0d7de"           # 边框颜色（中灰）
+    # v3.5: 旧代码仍通过这些名字取色，这里统一映射到新的界面配色 (见下方 UI)
+    "primary": "#1f2933",         # 标题 / 主要文字
+    "primary_light": "#3b4754",
+    "secondary": "#2f6fde",       # 主操作色
+    "accent": "#2f6fde",
+    "background": "#f5f6f8",      # 窗口背景
+    "card": "#ffffff",            # 面板 / 图表背景
+    "text": "#1f2933",
+    "text_light": "#6b7480",
+    "success": "#1c7d57",
+    "warning": "#a8861c",
+    "error": "#b3372f",
+    "border": "#e1e4e9"
 }
 
 # 定义深色主题
@@ -283,20 +284,32 @@ QToolTip {{
 }}
 """
 
-# 定义图表样式
+# 定义图表样式（所有窗口里的 matplotlib 图共用）
 PLOT_STYLE = {
     "figure.facecolor": COLORS["card"],
     "axes.facecolor": COLORS["card"],
-    "axes.edgecolor": COLORS["border"],
-    "axes.labelcolor": COLORS["text"],
+    "savefig.facecolor": COLORS["card"],
+    "axes.edgecolor": "#cfd4dc",
+    "axes.labelcolor": COLORS["text_light"],
+    "axes.titlecolor": COLORS["text"],
+    "axes.titlesize": 11,
+    "axes.labelsize": 10,
     "axes.grid": True,
-    "grid.color": "#e0e0e0",
-    "grid.linestyle": "--",
-    "grid.alpha": 0.7,
-    "xtick.color": COLORS["text"],
-    "ytick.color": COLORS["text"],
+    "axes.axisbelow": True,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "grid.color": "#e9ebef",
+    "grid.linestyle": "-",
+    "grid.linewidth": 0.6,
+    "grid.alpha": 1.0,
+    "xtick.color": COLORS["text_light"],
+    "ytick.color": COLORS["text_light"],
+    "xtick.labelsize": 9,
+    "ytick.labelsize": 9,
     "text.color": COLORS["text"],
-    "lines.linewidth": 2,
+    "legend.frameon": False,
+    "legend.fontsize": 9,
+    "lines.linewidth": 1.0,
     "lines.markersize": 6,
     "path.simplify": True,
     "path.simplify_threshold": 1.0,
@@ -305,17 +318,8 @@ PLOT_STYLE = {
     "font.sans-serif": ["SF Pro Display", "Helvetica Neue", "Arial", "DejaVu Sans"],
 }
 
-# 定义图表颜色循环
-PLOT_COLORS = [
-    "#3498db",  # 蓝色
-    "#2ecc71",  # 绿色
-    "#e74c3c",  # 红色
-    "#f39c12",  # 橙色
-    "#9b59b6",  # 紫色
-    "#1abc9c",  # 青绿色
-    "#34495e",  # 深蓝灰色
-    "#fd7e14",  # 深橙色
-]
+# 定义图表颜色循环（与主界面曲线颜色一致，见下方 MAIN_PLOT_PALETTE）
+PLOT_COLORS = ["#2181a8", "#d0794a", "#5a68b5", "#a8861c", "#1c7d57", "#c56d9a", "#a9423f"]
 
 # 工具类：用于创建统一的组件样式
 class StyleHelper:
@@ -934,3 +938,144 @@ def button_css(kind="normal"):
         QPushButton:hover { background-color: #fbeceb; }
         """
     return base
+
+
+# ============================================================================
+# 全应用样式 (v3.5)：所有窗口、对话框、消息框、菜单都使用同一套外观
+# ============================================================================
+APP_EXTRA_STYLE = f"""
+QMainWindow, QDialog, QMessageBox, QInputDialog, QProgressDialog {{
+    background-color: {UI["bg"]};
+}}
+
+QWidget {{
+    font-family: Helvetica Neue, Arial;
+}}
+
+QMenuBar {{
+    background-color: {UI["surface"]};
+    border-bottom: 1px solid {UI["border"]};
+}}
+
+QMenuBar::item {{
+    background: transparent;
+    padding: 4px 10px;
+    border-radius: 5px;
+}}
+
+QMenuBar::item:selected {{
+    background-color: {UI["hover"]};
+}}
+
+QMenu {{
+    background-color: {UI["surface"]};
+    border: 1px solid {UI["border_strong"]};
+    border-radius: 8px;
+    padding: 4px;
+}}
+
+QMenu::item {{
+    padding: 5px 18px 5px 12px;
+    border-radius: 5px;
+    background: transparent;
+}}
+
+QMenu::item:selected {{
+    background-color: {UI["accent_soft"]};
+    color: {UI["accent_text"]};
+}}
+
+QMenu::item:disabled {{
+    color: #a3aab4;
+}}
+
+QMenu::separator {{
+    height: 1px;
+    background: {UI["border"]};
+    margin: 4px 6px;
+}}
+
+QMessageBox QLabel {{
+    font-size: 13px;
+}}
+
+QDialogButtonBox QPushButton, QMessageBox QPushButton {{
+    min-width: 64px;
+}}
+
+QMessageBox QPushButton:default, QDialogButtonBox QPushButton:default {{
+    background-color: {UI["accent"]};
+    color: white;
+    border: 1px solid {UI["accent"]};
+    font-weight: 600;
+}}
+
+QMessageBox QPushButton:default:hover, QDialogButtonBox QPushButton:default:hover {{
+    background-color: {UI["accent_hover"]};
+}}
+
+QProgressBar {{
+    border: 1px solid {UI["border_strong"]};
+    border-radius: 5px;
+    background-color: {UI["surface"]};
+    text-align: center;
+    min-height: 14px;
+}}
+
+QProgressBar::chunk {{
+    background-color: {UI["accent"]};
+    border-radius: 4px;
+}}
+
+QTableWidget, QTableView, QTreeWidget, QTreeView {{
+    border: 1px solid {UI["border"]};
+    border-radius: 8px;
+    background-color: {UI["surface"]};
+    alternate-background-color: #fafbfc;
+    gridline-color: {UI["border"]};
+    selection-background-color: {UI["accent_soft"]};
+    selection-color: {UI["accent_text"]};
+}}
+
+QHeaderView::section {{
+    background-color: {UI["bg"]};
+    color: {UI["muted"]};
+    border: none;
+    border-bottom: 1px solid {UI["border"]};
+    padding: 5px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}}
+
+QRadioButton {{
+    spacing: 6px;
+}}
+
+QScrollBar:horizontal {{
+    border: none;
+    background: transparent;
+    height: 8px;
+}}
+
+QScrollBar::handle:horizontal {{
+    background-color: #c9ced6;
+    min-width: 30px;
+    border-radius: 4px;
+}}
+
+QScrollBar::add-line, QScrollBar::sub-line {{
+    background: none;
+    border: none;
+    width: 0px;
+    height: 0px;
+}}
+
+QScrollBar::add-page, QScrollBar::sub-page {{
+    background: none;
+}}
+"""
+
+
+def app_style():
+    """整个应用使用的样式表（main.py 和主窗口都用它）。"""
+    return dialog_style() + APP_EXTRA_STYLE

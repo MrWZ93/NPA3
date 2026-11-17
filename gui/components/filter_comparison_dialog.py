@@ -9,6 +9,7 @@ displaying real-time noise reduction metrics (sigma drop, dB reduction).
 
 import numpy as np
 import scipy.signal as signal
+from gui.styles import button_css, UI
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
     QPushButton, QGroupBox, QRadioButton, QButtonGroup,
@@ -187,36 +188,17 @@ class FilterComparisonDialog(QDialog):
         # 4. Bottom Action Bar
         bottom_bar = QHBoxLayout()
         hint_label = QLabel("Hint: Use the toolbar above to zoom and pan. Both subplots are synchronized.")
-        hint_label.setStyleSheet("color: #7f8c8d; font-size: 10pt; font-style: italic;")
+        hint_label.setStyleSheet(f"color: {UI['muted']}; font-size: 11px;")
         bottom_bar.addWidget(hint_label)
         bottom_bar.addStretch()
         
         self.cancel_button = QPushButton("Close")
-        self.cancel_button.setStyleSheet("""
-            QPushButton {
-                background-color: #95a5a6;
-                color: white;
-                border-radius: 4px;
-                padding: 8px 18px;
-                font-weight: bold;
-            }
-            QPushButton:hover { background-color: #7f8c8d; }
-        """)
+        self.cancel_button.setStyleSheet(button_css("normal"))
         self.cancel_button.clicked.connect(self.reject)
         bottom_bar.addWidget(self.cancel_button)
         
         self.apply_button = QPushButton("Apply to Data")
-        self.apply_button.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {COLORS['success']};
-                color: white;
-                border-radius: 4px;
-                padding: 8px 24px;
-                font-size: 11pt;
-                font-weight: bold;
-            }}
-            QPushButton:hover {{ background-color: #27ae60; }}
-        """)
+        self.apply_button.setStyleSheet(button_css("primary"))
         self.apply_button.clicked.connect(self._on_apply_clicked)
         bottom_bar.addWidget(self.apply_button)
         
@@ -224,20 +206,13 @@ class FilterComparisonDialog(QDialog):
         
     def _create_metric_card(self, title, init_value):
         frame = QFrame()
-        frame.setStyleSheet(f"""
-            QFrame {{
-                background-color: {COLORS['background']};
-                border: 1px solid {COLORS['border']};
-                border-radius: 6px;
-                padding: 4px 8px;
-            }}
-        """)
+        frame.setStyleSheet(f"QFrame {{ background-color: {UI['surface']}; border: 1px solid {UI['border']}; border-radius: 8px; }} QLabel {{ border: none; background: transparent; }}")
         vbox = QVBoxLayout(frame)
         vbox.setContentsMargins(4, 4, 4, 4)
         vbox.setSpacing(2)
         
         t_label = QLabel(title)
-        t_label.setStyleSheet("color: #555555; font-size: 9pt;")
+        t_label.setStyleSheet(f"color: {UI['muted']}; font-size: 11px;")
         v_label = QLabel(init_value)
         v_label.setObjectName("value_label")
         v_label.setStyleSheet(f"color: {COLORS['primary']}; font-size: 11pt; font-weight: bold;")
@@ -365,14 +340,14 @@ class FilterComparisonDialog(QDialog):
         ax_main.grid(True, linestyle="--", alpha=0.6)
         
         if self.overlay_radio.isChecked():
-            ax_main.plot(t, y_orig, color="#7f8c8d", alpha=0.6, linewidth=1.0, label="Original")
-            ax_main.plot(t, y_filt, color="#2980b9", linewidth=1.2, label="Filtered")
+            ax_main.plot(t, y_orig, color="#9aa3ad", alpha=0.6, linewidth=1.0, label="Original")
+            ax_main.plot(t, y_filt, color="#2181a8", linewidth=1.2, label="Filtered")
             ax_main.legend(loc="upper right", framealpha=0.85)
         elif self.orig_only_radio.isChecked():
-            ax_main.plot(t, y_orig, color="#7f8c8d", linewidth=1.1, label="Original")
+            ax_main.plot(t, y_orig, color="#9aa3ad", linewidth=1.1, label="Original")
             ax_main.legend(loc="upper right", framealpha=0.85)
         elif self.filt_only_radio.isChecked():
-            ax_main.plot(t, y_filt, color="#2980b9", linewidth=1.2, label="Filtered")
+            ax_main.plot(t, y_filt, color="#2181a8", linewidth=1.2, label="Filtered")
             ax_main.legend(loc="upper right", framealpha=0.85)
             
         channel_name = self.current_channel or "Signal"
@@ -384,7 +359,7 @@ class FilterComparisonDialog(QDialog):
             diff = y_orig - y_filt
             ax_diff.set_facecolor(COLORS["card"])
             ax_diff.grid(True, linestyle="--", alpha=0.6)
-            ax_diff.plot(t, diff, color="#8e44ad", linewidth=0.9, label="Difference (Residual: Noise Removed)")
+            ax_diff.plot(t, diff, color="#5a68b5", linewidth=0.9, label="Difference (Residual: Noise Removed)")
             ax_diff.legend(loc="upper right", framealpha=0.85)
             ax_diff.set_ylabel("Residual", fontweight="bold", fontsize=10)
             ax_diff.set_xlabel("Time (s)", fontweight="bold", fontsize=10)
@@ -414,8 +389,8 @@ class FilterComparisonDialog(QDialog):
         ax.set_facecolor(COLORS["card"])
         ax.grid(True, which="both", linestyle="--", alpha=0.6)
         
-        ax.semilogy(f_orig, psd_orig, color="#7f8c8d", alpha=0.7, linewidth=1.1, label="Original PSD")
-        ax.semilogy(f_filt, psd_filt, color="#e74c3c", linewidth=1.3, label="Filtered PSD")
+        ax.semilogy(f_orig, psd_orig, color="#9aa3ad", alpha=0.7, linewidth=1.1, label="Original PSD")
+        ax.semilogy(f_filt, psd_filt, color="#d0794a", linewidth=1.3, label="Filtered PSD")
         
         # Mark 60 Hz harmonics up to Nyquist
         nyquist = self.sampling_rate / 2.0

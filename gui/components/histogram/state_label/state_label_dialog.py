@@ -8,6 +8,7 @@ State Label Dialog - 直方图 HMM 状态标记与分析窗口
 import os
 import time
 import numpy as np
+from gui.styles import button_css, UI
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                             QGroupBox, QWidget, QFrame, QSplitter, QSpinBox, QDoubleSpinBox,
                             QTableWidget, QTableWidgetItem, QHeaderView, QTextEdit, QMessageBox, QFormLayout, QCheckBox, QFileDialog, QLineEdit)
@@ -165,7 +166,7 @@ class StateLabelDialog(QDialog):
         settings_layout.setSpacing(6)
         
         states_count_layout = QHBoxLayout()
-        states_count_layout.addWidget(QLabel("Number of States (K):"))
+        states_count_layout.addWidget(QLabel("States (K):"))
         
         self.num_states_spin = QSpinBox()
         self.num_states_spin.setRange(2, 50)
@@ -179,13 +180,13 @@ class StateLabelDialog(QDialog):
         # 按钮组：高斯拟合提取 vs 按数据估计
         btns_row = QHBoxLayout()
         
-        self.import_fit_btn = QPushButton("Import from Gaussian Fits")
+        self.import_fit_btn = QPushButton("From Fits")
         self.import_fit_btn.setToolTip("Automatically import state Mean (μ) and Std (σ) from Histogram Gaussian Fit Results")
-        self.import_fit_btn.setStyleSheet(f"background-color: #27ae60; color: white; font-weight: bold;")
+        self.import_fit_btn.setStyleSheet(button_css("normal"))
         self.import_fit_btn.clicked.connect(self.import_from_gaussian_fits)
         btns_row.addWidget(self.import_fit_btn)
         
-        self.auto_guess_btn = QPushButton("Auto-Guess (μ, σ)")
+        self.auto_guess_btn = QPushButton("Auto-Guess")
         self.auto_guess_btn.setToolTip("Estimate mean and std based on percentiles")
         self.auto_guess_btn.clicked.connect(self.auto_guess_parameters)
         btns_row.addWidget(self.auto_guess_btn)
@@ -215,18 +216,7 @@ class StateLabelDialog(QDialog):
         # E. 执行 HMM 分析按钮
         self.run_hmm_btn = QPushButton("Run HMM State Analysis")
         self.run_hmm_btn.setMinimumHeight(42)
-        self.run_hmm_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {COLORS['secondary']};
-                color: white;
-                font-weight: bold;
-                font-size: 10.5pt;
-                border-radius: 4px;
-            }}
-            QPushButton:hover {{
-                background-color: #2980b9;
-            }}
-        """)
+        self.run_hmm_btn.setStyleSheet(button_css("primary"))
         self.run_hmm_btn.clicked.connect(self.run_hmm_analysis)
         layout.addWidget(self.run_hmm_btn)
         layout.addStretch()
@@ -247,7 +237,7 @@ class StateLabelDialog(QDialog):
         
         self.info_label = QLabel("Data Source: Not synchronized")
         self.info_label.setFont(QFont("Arial", 10, QFont.Weight.Bold))
-        self.info_label.setStyleSheet(f"color: {COLORS['primary']};")
+        self.info_label.setStyleSheet(f"color: {UI['text']};")
         
         header_layout.addWidget(self.info_label)
         header_layout.addStretch(1)
@@ -270,10 +260,10 @@ class StateLabelDialog(QDialog):
         sync_btn.clicked.connect(self.sync_from_parent)
         btn_layout.addWidget(sync_btn)
         
-        export_btn = QPushButton("Export Results & Plot")
+        export_btn = QPushButton("Export Results && Plot")
         export_btn.setIcon(QIcon.fromTheme("document-save"))
         export_btn.setToolTip("Export raw data, HMM state level trace, statistics CSV/summary, and high-res plot image into a designated folder")
-        export_btn.setStyleSheet(f"background-color: #27ae60; color: white; font-weight: bold; padding: 5px 14px;")
+        export_btn.setStyleSheet(button_css("normal"))
         export_btn.clicked.connect(self.export_analysis_results)
         btn_layout.addWidget(export_btn)
         
@@ -297,7 +287,7 @@ class StateLabelDialog(QDialog):
         layout.setSpacing(8)
         
         # 1. 状态参数表格 (Mean μ & Std Dev σ)
-        params_group = QGroupBox("State Parameters (Mean μ & Std Dev σ)")
+        params_group = QGroupBox("State Parameters (Mean μ, Std Dev σ)")
         params_layout = QVBoxLayout(params_group)
         params_layout.setContentsMargins(6, 6, 6, 6)
         
@@ -314,22 +304,14 @@ class StateLabelDialog(QDialog):
         layout.addWidget(params_group)
         
         # 2. 统计分析结果与转换速率矩阵面板
-        stats_group = QGroupBox("Analysis Results & Statistics")
+        stats_group = QGroupBox("Analysis Results")
         stats_layout = QVBoxLayout(stats_group)
         stats_layout.setContentsMargins(6, 6, 6, 6)
         
         self.stats_display = QTextEdit()
         self.stats_display.setReadOnly(True)
         self.stats_display.setPlaceholderText("HMM analysis results and transition rates matrix will appear here after execution...")
-        self.stats_display.setStyleSheet("""
-            QTextEdit {
-                background-color: white;
-                border: 1px solid #cccccc;
-                border-radius: 4px;
-                font-family: Arial;
-                font-size: 9.5pt;
-            }
-        """)
+        self.stats_display.setStyleSheet("")
         stats_layout.addWidget(self.stats_display)
         layout.addWidget(stats_group, 1)
         
@@ -818,7 +800,7 @@ class StateLabelExportDialog(QDialog):
         
         ok_btn = QPushButton("Export")
         ok_btn.setMinimumWidth(100)
-        ok_btn.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; padding: 6px 16px;")
+        ok_btn.setStyleSheet(button_css("primary"))
         ok_btn.clicked.connect(self.accept)
         btn_layout.addWidget(ok_btn)
         

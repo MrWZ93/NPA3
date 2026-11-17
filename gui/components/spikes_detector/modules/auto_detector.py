@@ -10,6 +10,7 @@ import numpy as np
 from scipy import signal
 import pandas as pd
 
+from gui.styles import button_css, UI
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                             QSpinBox, QDoubleSpinBox, QComboBox, QCheckBox,
                             QTableWidget, QTableWidgetItem, QHeaderView,
@@ -348,7 +349,7 @@ class AutoSpikeDetector(QWidget):
         
         # 1.4 添加提示文字
         threshold_tip = QLabel("Threshold value will be applied based on selected amplitude mode")
-        threshold_tip.setStyleSheet("color: gray; font-size: 9px;")
+        threshold_tip.setStyleSheet(f"color: {UI['muted']}; font-size: 10px;")
         threshold_tip.setWordWrap(True)
         
         threshold_layout.addLayout(threshold_header)
@@ -374,7 +375,7 @@ class AutoSpikeDetector(QWidget):
         
         # 1.6 检测按钮
         self.detect_btn = QPushButton("Detect Peaks")
-        self.detect_btn.setStyleSheet("background-color: #4CAF50; color: white; font-weight: bold; padding: 5px;")
+        self.detect_btn.setStyleSheet(button_css("primary"))
         
         #1.7 添加到检测设置布局
         detection_layout.addLayout(method_layout)
@@ -425,7 +426,7 @@ class AutoSpikeDetector(QWidget):
         
         # 3.2 保存按钮
         self.save_btn = QPushButton("Save Peaks Data")
-        self.save_btn.setStyleSheet("background-color: #2196F3; color: white; font-weight: bold; padding: 5px;")
+        self.save_btn.setStyleSheet(button_css("normal"))
         
         # 3.3 添加到保存部分布局
         save_layout.addWidget(self.save_time_check)
@@ -448,7 +449,7 @@ class AutoSpikeDetector(QWidget):
         plot_layout.setContentsMargins(0, 0, 0, 0)  # 减少边距
         
         # 给绘图区域设置一个明显的背景颜色，以便调试时观察（可以在发布时移除）
-        # self.plot_widget.setStyleSheet("background-color: #E0F7FA;")
+        # self.plot_widget.setStyleSheet("")
         
         # 设置左右区域比例 (左侧控制面板占比例小，右侧绘图区域占比例大)
         top_layout.addWidget(control_panel)  # 控制面板自动设置了最大宽度
@@ -479,7 +480,7 @@ class AutoSpikeDetector(QWidget):
         self.prev_peak_btn = QPushButton("◀ Previous")
         self.next_peak_btn = QPushButton("Next ▶")
         self.remove_peak_btn = QPushButton("Remove Selected")
-        self.remove_peak_btn.setStyleSheet("color: red;")
+        self.remove_peak_btn.setStyleSheet(button_css("danger"))
         
         # 1.4 添加到表格标题布局
         table_header_layout.addWidget(table_title)

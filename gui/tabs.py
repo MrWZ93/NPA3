@@ -305,7 +305,7 @@ class VisualizationControlsTab(QWidget):
         self.subplot_group.setLayout(subplot_wrapper)
         
         # X轴同步设置
-        sync_header = StyleHelper.header_label("X-Axis Synchronization")
+        sync_header = StyleHelper.header_label("Axes")
         self.sync_group = QGroupBox()
         self.sync_layout = QHBoxLayout()
 
@@ -313,11 +313,20 @@ class VisualizationControlsTab(QWidget):
         self.sync_check = QCheckBox("Sync X-Axis between channels")
         self.sync_check.setChecked(True)  # 默认同步
         self.sync_layout.addWidget(self.sync_check)
+        
+        # 自动 Y 轴范围
+        self.auto_y_check = QCheckBox("Auto-fit Y axis to visible data")
+        self.auto_y_check.setChecked(True)
+        self.auto_y_check.setToolTip(
+            "When the time range changes, each plot's Y range follows the data in view.\n"
+            "Shift+scroll or right-drag box zoom sets Y by hand for that plot;\n"
+            "double-click the plot to return to automatic.")
 
         # 添加标题和设置到布局
         sync_wrapper = QVBoxLayout()
         sync_wrapper.addWidget(sync_header)
         sync_wrapper.addLayout(self.sync_layout)
+        sync_wrapper.addWidget(self.auto_y_check)
         self.sync_group.setLayout(sync_wrapper)
 
         # 快速时间窗口 View Window 设置

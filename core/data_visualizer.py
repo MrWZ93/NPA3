@@ -47,6 +47,10 @@ class DataVisualizer(FigureCanvas):
         # 大数据量时使用 min-max 降采样绘图（只影响显示，self.data 始终是完整数据）。
         # 设为 False 可恢复为全量绘制。
         self.decimation_enabled = True
+        # 自动 Y 轴：X 范围变化（缩放、平移、其它子图框选）后，每个子图的 Y 范围
+        # 自动贴合当前可见区间内的数据。用户手动设定过 Y 的子图除外（见交互控制器）。
+        self.auto_y_enabled = True
+        self.auto_y_margin = 0.06   # 上下各留出的空白，占可见数据范围的比例
         
         # 初始化交互控制器
         self.controller = PlotInteractionController(self)
@@ -59,6 +63,72 @@ class DataVisualizer(FigureCanvas):
         for side in ('left', 'bottom'):
             ax.spines[side].set_color(UI["border_strong"])
             ax.spines[side].set_linewidth(0.8)
+    
+    # ------------------------------------------------------------------
+    # 自动 Y 轴范围
+    # ------------------------------------------------------------------
+    def is_auto_y(self, ax):
+        """该子图的 Y 轴当前是否由程序自动调节"""
+        controller = getattr(self, 'controller', None)
+        manual = controller.manual_y_axes if controller is not None else ()
+        return self.auto_y_enabled and ax not in manual
+    
+    def set_auto_y(self, enabled):
+        """开启/关闭自动 Y 轴范围"""
+        self.auto_y_enabled = bool(enabled)
+        if self.auto_y_enabled and hasattr(self, 'controller'):
+            self.controller.manual_y_axes.clear()
+        self.draw_idle()
+    
+    def _visible_y_range(self, ax):
+        """当前 X 可见范围内数据的 (ymin, ymax)；没有可见数据时返回 None"""
+        x0, x1 = ax.get_xlim()
+        if x0 > x1:
+            x0, x1 = x1, x0
+        lo, hi = np.inf, -np.inf
+        for line in ax.get_lines():
+            if line.get_animated() or not line.get_visible():
+                continue   # 十字准星等辅助线
+            if hasattr(line, 'refresh_for_view'):
+                line.refresh_for_view()   # 降采样曲线：先按当前视图取数，极值点都在其中
+            x = np.asarray(line.get_xdata(orig=True), dtype=float)
+            y = np.asarray(line.get_ydata(orig=True), dtype=float)
+            if x.shape != y.shape or x.size == 0:
+                continue
+            y = y[(x >= x0) & (x <= x1)]
+            y = y[np.isfinite(y)]
+            if y.size:
+                lo, hi = min(lo, float(y.min())), max(hi, float(y.max()))
+        return (lo, hi) if lo <= hi else None
+    
+    def _apply_auto_y(self):
+        if not self.auto_y_enabled:
+            return
+        for ax in self.axes:
+            if not self.is_auto_y(ax) or ax.get_yscale() != 'linear':
+                continue
+            y_range = self._visible_y_range(ax)
+            if y_range is None:
+                continue
+            lo, hi = y_range
+            span = hi - lo
+            if span <= 0:   # 可见数据是常数：给一个合理的固定高度
+                span = abs(lo) * 0.1 if lo != 0 else 1.0
+                lo, hi = lo - span / 2, hi + span / 2
+            pad = span * self.auto_y_margin
+            new = (lo - pad, hi + pad)
+            cur = ax.get_ylim()
+            tol = (new[1] - new[0]) * 1e-6
+            if abs(cur[0] - new[0]) > tol or abs(cur[1] - new[1]) > tol:
+                ax.set_ylim(new)
+    
+    def draw(self):
+        """每次重绘前先让自动 Y 轴贴合可见数据"""
+        try:
+            self._apply_auto_y()
+        except Exception as e:
+            print(f"Auto Y range failed: {e}")
+        super().draw()
     
     def contextMenuEvent(self, event):
         """拦截 Qt 右键上下文菜单，使用户可以右键单步撤销视图"""

@@ -619,6 +619,11 @@ class FileExplorerApp(QMainWindow):
         self.viz_controls_tab.sampling_rate_input.valueChanged.connect(self.on_sampling_rate_changed)
         self.viz_controls_tab.subplot_button.clicked.connect(self.configure_subplot_heights)
         self.viz_controls_tab.sync_check.stateChanged.connect(self.toggle_sync_mode)
+        # 先恢复上次的设置，再连接信号（此时状态栏还没创建）
+        auto_y = bool(self.config_manager.config.get('auto_y', True))
+        self.viz_controls_tab.auto_y_check.setChecked(auto_y)
+        self.visualizer.auto_y_enabled = auto_y
+        self.viz_controls_tab.auto_y_check.toggled.connect(self.on_auto_y_toggled)
         self.viz_controls_tab.apply_channel_button.clicked.connect(self.apply_channel_selection)
         self.viz_controls_tab.view_window_requested.connect(self.visualizer.controller.set_view_window)
         
@@ -1080,6 +1085,13 @@ class FileExplorerApp(QMainWindow):
         # 显示对话框
         dialog.exec()
 
+    def on_auto_y_toggled(self, enabled):
+        """开启/关闭自动 Y 轴范围，并记住该设置"""
+        self.visualizer.set_auto_y(enabled)
+        self.config_manager.update_config('auto_y', bool(enabled))
+        self.statusBar.showMessage(
+            "Auto Y: on" if enabled else "Auto Y: off (Y range stays where you set it)", 3000)
+    
     def toggle_sync_mode(self, state):
         """切换同步/手动模式"""
         if hasattr(self, 'visualizer'):

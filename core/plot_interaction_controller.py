@@ -30,7 +30,13 @@ class PlotInteractionController(QObject):
         
         # 视图历史栈: 存放 snapshot [(ax, xlim, ylim), ...]
         self.history_stack = []
+        # 与 history_stack 一一对应：当时哪些子图的 Y 轴处于手动状态
+        self.manual_y_history = []
         self.max_history = 50
+        
+        # Y 轴被用户手动设定的子图（Shift+滚轮、右键框选）。这些子图不参与自动 Y 轴范围，
+        # 双击恢复 Full View 后重新变为自动。
+        self.manual_y_axes = set()
         self.last_history_push_time = 0
         
         # 防抖/延迟渲染控制
@@ -93,6 +99,8 @@ class PlotInteractionController(QObject):
         """当 DataVisualizer 绘制了新的数据/Subplots 时调用"""
         self._setup_crosshairs()
         self._need_bg_update = True
+        # 新的一次绘图：子图对象是新建的，手动 Y 状态不再适用
+        self.manual_y_axes = {ax for ax in self.manual_y_axes if ax in self.visualizer.axes}
         if not self.history_stack and self.visualizer.axes:
             self.push_view_history()
 
@@ -139,8 +147,10 @@ class PlotInteractionController(QObject):
                 return
 
         self.history_stack.append(snapshot)
+        self.manual_y_history.append(frozenset(self.manual_y_axes))
         if len(self.history_stack) > self.max_history:
             self.history_stack.pop(0)
+            self.manual_y_history.pop(0)
         self.last_history_push_time = time.time()
 
     def pop_view_history(self):
@@ -149,6 +159,9 @@ class PlotInteractionController(QObject):
             return False
         
         snapshot = self.history_stack.pop()
+        if self.manual_y_history:
+            # 撤销时一并恢复当时的手动/自动 Y 状态（例如撤销框选后 Y 轴回到自动）
+            self.manual_y_axes = set(self.manual_y_history.pop())
         for ax, xlim, ylim in snapshot:
             if ax in self.visualizer.axes:
                 ax.set_xlim(xlim)
@@ -198,6 +211,7 @@ class PlotInteractionController(QObject):
             new_ymin = y_center - (y_center - cur_ylim[0]) * scale_factor
             new_ymax = y_center + (cur_ylim[1] - y_center) * scale_factor
             ax.set_ylim(new_ymin, new_ymax)
+            self.manual_y_axes.add(ax)   # 手动缩放了 Y 轴，该子图不再自动调节
         else:
             cur_xlim = ax.get_xlim()
             x_center = event.xdata
@@ -296,7 +310,10 @@ class PlotInteractionController(QObject):
                     x_per_pix = (orig_xlim[1] - orig_xlim[0]) / bbox.width
                     y_per_pix = (orig_ylim[1] - orig_ylim[0]) / bbox.height
 
-                    pan_ax.set_ylim(orig_ylim[0] - dy_pix * y_per_pix, orig_ylim[1] - dy_pix * y_per_pix)
+                    # Y 轴处于自动调节状态的子图，拖拽只平移 X，Y 范围跟随可见数据；
+                    # Y 轴已手动设定（或关闭了 Auto Y）的子图保持原来的上下平移。
+                    if not self.visualizer.is_auto_y(pan_ax):
+                        pan_ax.set_ylim(orig_ylim[0] - dy_pix * y_per_pix, orig_ylim[1] - dy_pix * y_per_pix)
 
                     if self.visualizer.sync_mode:
                         for sub_ax in self.visualizer.axes:
@@ -394,6 +411,7 @@ class PlotInteractionController(QObject):
                     y_min, y_max = min(start_y, end_y), max(start_y, end_y)
 
                     self.rect_ax.set_ylim(y_min, y_max)
+                    self.manual_y_axes.add(self.rect_ax)   # 框选指定了 Y 范围
 
                     if self.visualizer.sync_mode:
                         for sub_ax in self.visualizer.axes:
@@ -456,6 +474,7 @@ class PlotInteractionController(QObject):
             t_axis = self.visualizer.current_time_axis
             full_x_min, full_x_max = np.min(t_axis), np.max(t_axis)
 
+        self.manual_y_axes.clear()   # 恢复全图后，所有子图的 Y 轴重新自动调节
         for ax in self.visualizer.axes:
             ax.autoscale(enable=True, axis='y')
             if full_x_min != float('inf') and full_x_max != float('-inf'):

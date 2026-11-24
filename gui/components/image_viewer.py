@@ -347,16 +347,22 @@ class ImageViewerWidget(QWidget):
         )
         self._pixmap_item.setTransformationMode(mode)
 
-    def _render_pixmap(self) -> None:
+    def render_adjusted_array(self) -> np.ndarray | None:
+        """返回当前显示参数（Auto/Brightness/Contrast）映射后的 uint8 图像数组。"""
         if self._image_data is None:
-            return
-        arr_u8 = apply_display_adjustments(
+            return None
+        return apply_display_adjustments(
             self._image_data.array,
             self._vmin,
             self._vmax,
             brightness=float(self.brightness_slider.value()),
             contrast=_contrast_from_slider(self.contrast_slider.value()),
         )
+
+    def _render_pixmap(self) -> None:
+        arr_u8 = self.render_adjusted_array()
+        if arr_u8 is None:
+            return
         pixmap = _array_to_qpixmap(arr_u8)
         self._apply_transform_mode(self.view.current_scale())
         self._pixmap_item.setPixmap(pixmap)

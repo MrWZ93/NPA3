@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                             QDialog, QApplication, QFormLayout, QSpinBox, QToolBar,
                             QMenu, QSizePolicy, QFrame, QFileIconProvider, QStyle,
                             QScrollArea, QStackedWidget)
-from PyQt6.QtGui import QFont, QIcon, QAction, QPainter, QPixmap, QColor, QPen
+from PyQt6.QtGui import QFont, QIcon, QAction, QPainter, QPixmap, QColor, QPen, QKeySequence, QShortcut
 # 导入样式
 from gui.styles import app_style, main_window_style, STATUS_BAR_STYLE, StyleHelper, COLORS, UI
 from gui import APP_NAME, APP_VERSION
@@ -24,10 +24,21 @@ from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as Navigation
 
 from core.data_processor import FileDataProcessor
 from core.data_visualizer import DataVisualizer
+from core.figure_exporter import (
+    FigureExportConfig,
+    extract_visible_slices,
+    render_figure_to_png_bytes,
+    render_publication_figure,
+)
 from core.image_loader import DATA_EXTENSIONS, is_image_file, load_image
 from utils.notes_manager import NotesManager
 from gui.tabs import FileDetailsTab, NotesTab, VisualizationControlsTab, ProcessingTab
 from gui.processed_files_widget import ProcessedFilesWidget
+from gui.components.copy_figure_dialog import (
+    CopyFigureDialog,
+    copy_array_to_clipboard,
+    copy_png_bytes_to_clipboard,
+)
 from gui.components.image_viewer import ImageViewerWidget
 from gui.components.psd_analyzer import PSDAnalyzerDialog
 from utils.config_manager import ConfigManager  # 添加ConfigManager导入
@@ -416,6 +427,81 @@ class FileExplorerApp(QMainWindow):
                 else self._timeseries_toolbar_tooltips.get(btn, "")
             )
 
+        if hasattr(self, "figure_style_btn"):
+            self.figure_style_btn.setEnabled(not is_image)
+            self.figure_style_btn.setToolTip(
+                "Style settings apply to curve figures"
+                if is_image
+                else "Configure figure style, units and export PNG/SVG/PDF"
+            )
+
+    def _get_figure_export_config(self) -> FigureExportConfig:
+        """从配置管理器读取出版/PPT 图形导出设置。"""
+        saved = self.config_manager.config.get("figure_export")
+        return FigureExportConfig.from_dict(saved if isinstance(saved, dict) else None)
+
+    def copy_current_view(self) -> bool:
+        """一键渲染并复制当前主视图（曲线或图像）到系统剪切板。"""
+        if getattr(self, "_view_mode", "timeseries") == "image":
+            arr = self.image_viewer.render_adjusted_array()
+            if arr is None:
+                QMessageBox.information(self, "Info", "No image loaded to copy")
+                return False
+            try:
+                w, h = copy_array_to_clipboard(arr)
+            except Exception as exc:
+                QMessageBox.warning(self, "Copy Failed", str(exc))
+                return False
+            self.statusBar.showMessage(f"Copied adjusted image to clipboard ({w} × {h} px)", 4000)
+            return True
+
+        slices = extract_visible_slices(self.visualizer)
+        if not slices:
+            QMessageBox.information(self, "Info", "No plotted view to copy")
+            return False
+
+        cfg = self._get_figure_export_config()
+        try:
+            fig = render_publication_figure(slices, cfg)
+            png_bytes = render_figure_to_png_bytes(fig, dpi=cfg.dpi)
+            w, h = copy_png_bytes_to_clipboard(png_bytes)
+        except Exception as exc:
+            QMessageBox.warning(self, "Copy Failed", str(exc))
+            return False
+
+        self.statusBar.showMessage(
+            f"Copied publication figure to clipboard ({cfg.dpi} DPI, {w} × {h} px)", 4000
+        )
+        return True
+
+    def open_copy_figure_dialog(self) -> None:
+        """打开出版/PPT 级图形样式设置与预览窗口。"""
+        if getattr(self, "_view_mode", "timeseries") == "image":
+            self.statusBar.showMessage("Style settings apply to curve figures", 3000)
+            return
+
+        slices = extract_visible_slices(self.visualizer)
+        if not slices:
+            QMessageBox.information(self, "Info", "No plotted view to configure")
+            return
+
+        cfg = self._get_figure_export_config()
+        dlg = CopyFigureDialog(slices, cfg, parent=self)
+        dlg.exec()
+
+        if dlg.config_saved:
+            saved_cfg = dlg.get_config()
+            self.config_manager.update_config("figure_export", saved_cfg.to_dict())
+
+        if dlg.copied_to_clipboard and dlg.last_copied_size is not None:
+            w, h = dlg.last_copied_size
+            final_cfg = dlg.get_config()
+            self.statusBar.showMessage(
+                f"Copied publication figure to clipboard ({final_cfg.dpi} DPI, {w} × {h} px)", 4000
+            )
+        elif dlg.config_saved:
+            self.statusBar.showMessage("Figure export settings saved", 3000)
+
     def add_sidebar_toggle_buttons(self):
         """在绘图工具行两端添加左右侧边栏的折叠按钮"""
         self.left_toggle_btn = QPushButton("◀")
@@ -530,6 +616,20 @@ class FileExplorerApp(QMainWindow):
         add_ts_button("Curve Fit", self.open_curve_fitter)
         add_ts_button("Spikes Detector", self.open_spikes_detector)
         add_ts_button("Histogram", self.open_histogram)
+        add_separator()
+        self.copy_figure_btn = add_button(
+            "Copy Figure",
+            self.copy_current_view,
+            "Copy current view to clipboard as high-resolution PPT/paper figure (Ctrl+Shift+C)",
+        )
+        self.figure_style_btn = add_button(
+            "Figure Style",
+            self.open_copy_figure_dialog,
+            "Configure figure style, units and export PNG/SVG/PDF",
+        )
+        self.copy_figure_shortcut = QShortcut(QKeySequence("Ctrl+Shift+C"), self)
+        self.copy_figure_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        self.copy_figure_shortcut.activated.connect(self.copy_current_view)
         
         toolbar_layout.addStretch(1)
         

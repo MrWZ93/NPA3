@@ -206,6 +206,7 @@ NPA3/
   - Spikes Detector 自动检测重做为事件检测（双阈值 / CUSUM，含安静时段噪声与两遍分位数基线修正及中英文参数说明窗口），并新增第 4 个标签页 `Levels` 做多电平高斯混合拟合与理想化分析。
   - 主窗口新增显微镜图像预览：`core/image_loader.py`（单帧/OME-TIFF 元数据解析与无损亮度/对比度映射）+ `gui/components/image_viewer.py`（`QGraphicsView` 缩放/平移、`Fit`/`1:1`、`Auto`/亮度/对比度/复位、悬停像素读数），通过 `header_stack` / `center_stack` 与时序模式隔离切换，测试见 `tests/test_image_loader.py`、`tests/test_image_preview_ui.py`。
   - 电生理数据加载默认只读 `Time` 与前 2 个非时间数据通道（`FileDataProcessor.max_data_channels = 2`，TDMS 改用 `TdmsFile.open` 按需读取），可在 `View` 标签页勾选/取消 `Load only first 2 data channels`，测试见 `tests/test_channel_limit.py`。
+  - 主窗口新增一键复制出版/PPT 级视图：`Copy Figure`（`Ctrl+Shift+C` / macOS `Cmd+Shift+C`）与 `Figure Style` 预览设置窗口（`core/figure_exporter.py` + `gui/components/copy_figure_dialog.py`，配合 `MinMaxDecimator.select_visible`）。支持按当前缩放范围零起点相对时间（自动 `µs`/`ms`/`s`）、`Classic Open Axes` 与 `Scale Bar` 双风格、`PPT`/`Paper Single`/`Paper Double` 预设、300/600 DPI 剪切板复制、`.png`/`.svg`/`.pdf` 导出及图像模式下复制调节后全分辨率图像；配置持久化于 `figure_export`，测试见 `tests/test_figure_exporter.py`、`tests/test_copy_figure_ui.py`。
 
 ### 2025年9月更新
 - **新增功能**: 组合滤波 `Combo Filter (60Hz + 10kHz)`（60Hz及前10次谐波最小二乘拟合去除工频，无边沿振铃 + 零相位 `sosfiltfilt` 10kHz低通）

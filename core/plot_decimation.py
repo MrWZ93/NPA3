@@ -237,6 +237,24 @@ class MinMaxDecimator:
         xs = idx / self.fs if self.x is None else self.x[idx]
         return xs, ys
 
+    def select_visible(self, x0, x1, width_px):
+        """仅返回可见范围 [x0, x1]（含边界缓冲）内的采样点，用于高清图导出。"""
+        i0, i1, nb = self.view_key(x0, x1, width_px)
+        n = self.n
+        span = i1 - i0
+        if span <= 0:
+            return np.empty(0, dtype=np.float64), np.empty(0, dtype=self.y.dtype)
+        if not self.active or span <= RAW_FACTOR * nb:
+            a, b = max(i0 - 1, 0), min(i1 + 1, n)
+            idx = np.arange(a, b, dtype=np.int64)
+        else:
+            s = -(-span // nb)
+            a, b = max(i0 - s, 0), min(i1 + s, n)
+            idx = self._interleave(*self._extrema(a, b, s), b)
+        ys = self.y[idx]
+        xs = idx / self.fs if self.x is None else self.x[idx]
+        return xs, ys
+
 
 class DecimatedLine(Line2D):
     """在每次绘制时按当前可见范围重新做 min-max 降采样的曲线。"""

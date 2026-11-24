@@ -27,6 +27,7 @@ from core.event_detection import DetectionParams, DetectionResult, detect_events
 from core.plot_decimation import plot_line
 from gui.styles import MAIN_PLOT_COLOR, UI, button_css
 
+from .help_dialog import EVENT_DETECTION_HELP, help_button
 from .trace_interaction import (TraceInteractionController, TraceView, padded_ylim,
                                 visible_range)
 
@@ -170,7 +171,7 @@ class EventDetector(QWidget):
         # 信号
         self.method_combo.currentIndexChanged.connect(self._on_method_changed)
         self.baseline_combo.currentIndexChanged.connect(self._update_baseline_widgets)
-        self.noise_region_check.toggled.connect(self._update_baseline_widgets)
+        self.noise_combo.currentIndexChanged.connect(self._update_baseline_widgets)
         self.defaults_btn.clicked.connect(self._apply_method_defaults)
         self.detect_btn.clicked.connect(self.run_detection)
         self.save_btn.clicked.connect(self.save_events)
@@ -276,11 +277,21 @@ class EventDetector(QWidget):
         nl = QVBoxLayout(noise_group)
         nl.setContentsMargins(8, 6, 8, 6)
         nl.setSpacing(5)
-        self.noise_region_check = QCheckBox("Measure on an event-free region")
-        self.noise_region_check.setToolTip(
-            "Default: 1.4826 × MAD of the whole trace.\n"
-            "Use a quiet stretch when events cover > 20% of the trace or a warning appears.")
-        nl.addWidget(self.noise_region_check)
+        self.noise_combo = QComboBox()
+        self.noise_combo.addItem("Quiet stretches", "quiet")
+        self.noise_combo.addItem("Whole trace (MAD)", "mad")
+        self.noise_combo.addItem("Region", "region")
+        self.noise_combo.setToolTip(
+            "Quiet stretches (default): 1.4826 × MAD in every 10 ms window, the 10th percentile.\n"
+            "  Not inflated by events, so it works when events are frequent.\n"
+            "Whole trace (MAD): one MAD over everything; inflated when events cover > ~20% of the trace.\n"
+            "Region: MAD on the time range below (pick a stretch with no events).")
+        nrow = QHBoxLayout()
+        nlab = QLabel("From")
+        nlab.setFixedWidth(self.LABEL_WIDTH)
+        nrow.addWidget(nlab)
+        nrow.addWidget(self.noise_combo, 1)
+        nl.addLayout(nrow)
         self.noise_start_spin = _spin(-1e6, 1e6, 0.0, 3, 0.01, " s")
         self.noise_end_spin = _spin(-1e6, 1e6, 0.1, 3, 0.01, " s")
         row = QHBoxLayout()
@@ -335,6 +346,8 @@ class EventDetector(QWidget):
         self.detect_btn = QPushButton("Detect Events")
         self.detect_btn.setStyleSheet(button_css("primary"))
         self.detect_btn.setMinimumHeight(30)
+        self.help_btn = help_button(panel, EVENT_DETECTION_HELP)
+        btns.addWidget(self.help_btn)
         btns.addWidget(self.defaults_btn)
         btns.addWidget(self.detect_btn, 1)
         outer.addLayout(btns)
@@ -366,6 +379,7 @@ class EventDetector(QWidget):
         self.base_spin.setValue(d.base_s * 1e3)
         self.direction_combo.setCurrentIndex(0)
         self.baseline_combo.setCurrentIndex(0)
+        self.noise_combo.setCurrentIndex(0)
 
     def _update_baseline_widgets(self):
         mode = self.baseline_combo.currentData()
@@ -373,7 +387,7 @@ class EventDetector(QWidget):
         self.base_form.setRowVisible(self.rough_spin, adaptive)
         self.base_form.setRowVisible(self.base_spin, adaptive)
         self.base_form.setRowVisible(self.fixed_spin, fixed)
-        on = self.noise_region_check.isChecked()
+        on = self.noise_combo.currentData() == "region"
         self.noise_start_spin.setEnabled(on)
         self.noise_end_spin.setEnabled(on)
 
@@ -470,7 +484,8 @@ class EventDetector(QWidget):
         p.baseline_mode = self.baseline_combo.currentData()
         p.rough_s, p.base_s = self.rough_spin.value() / 1e3, self.base_spin.value() / 1e3
         p.fixed_baseline = self.fixed_spin.value()
-        if self.noise_region_check.isChecked():
+        p.noise_mode = "mad" if self.noise_combo.currentData() == "mad" else "quiet"
+        if self.noise_combo.currentData() == "region":
             off = self._offset()
             a = int(round((self.noise_start_spin.value() - off) * fs))
             b = int(round((self.noise_end_spin.value() - off) * fs))
@@ -534,7 +549,9 @@ class EventDetector(QWidget):
             detail = f"{c.get('raw_regions', 0)} regions found"
         detail += (f" · {c.get('merged', 0)} merged ({c.get('merge_refused', 0)} refused)"
                    f" · {c.get('rejected_short', 0)} too short · events cover {r.duty_cycle:.1%} of the trace")
-        lines = [f"<b>{len(self.events)} events</b> &nbsp;·&nbsp; σ = {r.noise:.4g} &nbsp;·&nbsp; "
+        nsrc = {"quiet": "quiet stretches", "mad": "whole-trace MAD", "region": "region"}.get(
+            r.polarity_evidence.get("noise_source", ""), "")
+        lines = [f"<b>{len(self.events)} events</b> &nbsp;·&nbsp; σ = {r.noise:.4g} ({nsrc}) &nbsp;·&nbsp; "
                  f"direction {direction} ({src}) &nbsp;·&nbsp; {rule}",
                  f"<span style='color:{muted}'>{detail}</span>"]
         for w in r.warnings:

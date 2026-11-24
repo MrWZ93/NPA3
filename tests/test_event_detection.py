@@ -90,7 +90,7 @@ def test_noise_region_and_duty_cycle_warning():
     # 事件占一半时间：整段 MAD 被抬高，并给出警告；指定无事件区间后恢复
     x = square_events(n=200000, depth=80.0, length=1000, starts=range(10000, 200000, 2000))
     whole = detect_events(x, FS, DetectionParams(method="schmitt", polarity=-1, baseline_mode="fixed",
-                                                  fixed_baseline=1000.0))
+                                                  fixed_baseline=1000.0, noise_mode="mad"))
     # 整段 sigma 被事件抬高到 >4 倍，阈值跟着变高，一个事件都找不到；此时只能靠"安静段"诊断给出警告
     assert whole.noise > 15 and len(whole.events) == 0
     assert any("quietest" in w for w in whole.warnings)
@@ -98,6 +98,11 @@ def test_noise_region_and_duty_cycle_warning():
                                                 fixed_baseline=1000.0, noise_region=(0, 9000)))
     assert reg.noise == pytest.approx(10.0, rel=0.1)
     assert len(reg.events) == 95
+    # 默认的"最安静时段"噪声不需要指定区间
+    quiet = detect_events(x, FS, DetectionParams(method="schmitt", polarity=-1, baseline_mode="fixed",
+                                                  fixed_baseline=1000.0))
+    assert quiet.noise == pytest.approx(10.0, rel=0.1)
+    assert len(quiet.events) == 95 and quiet.warnings == []
 
 
 def test_adaptive_baseline_follows_drift_not_events():
@@ -138,3 +143,40 @@ def test_max_dwell_keeps_but_rejects():
 def test_no_noise_warning_on_clean_trace():
     r = detect_events(square_events(), FS, DetectionParams())
     assert r.warnings == []
+
+
+def test_quiet_noise_unbiased_on_pure_noise():
+    from core.event_detection import quiet_noise
+    rng = np.random.default_rng(7)
+    assert quiet_noise(rng.normal(0, 3.0, 500000), FS) == pytest.approx(3.0, rel=0.03)
+
+
+def _frequent_sublevel_trace(seed=0, n=162000):
+    """关闭态只占约 40% 的时间，最小台阶 (+12，约 5.5 sigma) 占约 35%，另有更高台阶和缓慢漂移。"""
+    rng = np.random.default_rng(seed)
+    levels = np.array([0.0, 12.0, 45.0, 90.0, 170.0])
+    dwell = [4, 2.5, 1.5, 1.2, 1.0]
+    state = np.zeros(n, int)
+    i = s_ = 0
+    while i < n:
+        L = max(1, int(rng.exponential(dwell[s_] * 1e-3 * FS)))
+        state[i:i + L] = s_
+        i += L
+        if s_ == 0:
+            s_ = 1 if rng.random() < 0.9 else 0
+        elif s_ == len(levels) - 1:
+            s_ -= 1
+        else:
+            s_ = s_ + 1 if rng.random() < 0.35 else s_ - 1
+    drift = 2.0 * np.sin(2 * np.pi * np.arange(n) / FS / 2)
+    x = 30.0 + drift + levels[state] + rng.normal(0, 2.2, n)
+    return x, 30.0 + drift, state
+
+
+def test_baseline_is_closed_state_when_sublevel_is_frequent():
+    # 回归：基线用中位数 + 整段 MAD 屏蔽时，被频繁出现的最小台阶抬高约一个台阶
+    x, true_base, state = _frequent_sublevel_trace()
+    r = detect_events(x, FS, DetectionParams(method="schmitt", k_in=4.0, k_out=2.0))
+    assert r.polarity == 1
+    assert np.median(np.abs(r.baseline - true_base)) < 1.0      # 台阶间距 12，噪声 2.2
+    assert r.noise == pytest.approx(2.2, rel=0.2)

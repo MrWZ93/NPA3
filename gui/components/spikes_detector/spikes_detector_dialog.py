@@ -28,6 +28,7 @@ from core.data_processor import FileDataProcessor
 # 导入自定义模块
 from .modules.spike_plot import SpikesDataPlot
 from .modules.event_detector import EventDetector
+from .modules.level_analyzer import LevelAnalyzer
 from .modules.manual_selector import ManualSpikeSelector
 from .modules.segment_manager import SegmentDataManager
 
@@ -228,6 +229,12 @@ class SpikesDetectorDialog(QDialog):
         self.main_tabs.addTab(auto_tab, "Event Detection")
         self.main_tabs.addTab(manual_tab, "Manual Selection")
         
+        # ================ 4. 台阶识别标签页（使用 Event Detection 的结果） ================
+        # 放在最后，避免改变前三个标签页的下标（其它代码按下标判断当前页）
+        self.level_analyzer = LevelAnalyzer()
+        self.level_analyzer.set_detector(self.auto_detector)
+        self.main_tabs.addTab(self.level_analyzer, "Levels")
+        
         # ================ 状态栏 ================
         self.status_bar = QStatusBar()
         self.status_bar.showMessage("Ready")
@@ -353,6 +360,10 @@ class SpikesDetectorDialog(QDialog):
                     import traceback
                     traceback.print_exc()
                     
+        elif index == 3:  # 台阶识别标签页
+            self.status_bar.showMessage("Levels: find current levels inside the detected events")
+            self.level_analyzer.refresh_source()
+            
         elif index == 2:  # 手动选择标签页
             self.status_bar.showMessage("Manual selection mode activated")
             
@@ -531,6 +542,7 @@ class SpikesDetectorDialog(QDialog):
         
         # 自动检测器结果信号
         self.auto_detector.detection_finished.connect(self.on_detection_finished)
+        self.auto_detector.detection_finished.connect(lambda _ev: self.level_analyzer.refresh_source())
         
         # 手动选择器结果信号
         self.manual_selector.peak_added.connect(self.on_manual_peak_added)
@@ -1189,9 +1201,11 @@ class SpikesDetectorDialog(QDialog):
                     if hasattr(self.manual_selector, 'peak_count_label'):
                         self.manual_selector.peak_count_label.setText("No manual peaks")
             
-            # 等待事件检测线程结束（检测是一次纯计算，不能中途安全中断）
+            # 等待事件检测 / 电平拟合线程结束（纯计算，不能中途安全中断）
             if hasattr(self, 'auto_detector'):
                 self.auto_detector.wait_for_thread(3000)
+            if hasattr(self, 'level_analyzer'):
+                self.level_analyzer.wait_for_thread(5000)
             
             print("All threads terminated")
             # 继续正常关闭处理

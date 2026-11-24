@@ -36,7 +36,7 @@ from dataclasses import dataclass, field, asdict
 from typing import Any
 
 import numpy as np
-from scipy.ndimage import binary_dilation, median_filter
+from scipy.ndimage import binary_dilation, median_filter, percentile_filter
 
 MAD_TO_SIGMA = 1.4826
 MIN_RUN_SAMPLES = 2            # 方向判断时，单个样本超阈值视为尖峰
@@ -47,11 +47,13 @@ MIN_MERGE_OCCUPANCY = 0.5      # 合并后事件覆盖比例低于此值则拒�
 CUSUM_LEVEL_FLOOR_OFFSET = 0.25
 DUTY_CYCLE_WARN = 0.2          # 事件占比超过此值时 MAD 噪声不可靠
 NOISE_INFLATION_WARN = 1.5     # 整段 sigma 超过安静段 sigma 的倍数时警告
+TAIL_RATIO = 2.0               # 幅值分布两侧尾长之比超过此值时，按长尾一侧定事件方向
 MIN_SAMPLES_FOR_LEVELS = 10
 MAX_LEVELS = 4
 MIN_LEVEL_SAMPLES = 3
 
 METHODS = ("schmitt", "cusum")
+NOISE_MODES = ("quiet", "mad")
 BASELINE_MODES = ("masked_median", "global_median", "fixed")
 
 
@@ -73,7 +75,9 @@ class DetectionParams:
     mask_sigma: float = 3.5
     dilate_ms: float = 1.0
     fixed_baseline: float = 0.0
-    # 噪声测量区间（样本索引，左闭右开）；None 为整段
+    # 噪声: "quiet" 最安静时段（每 10 ms 窗口的 MAD，取第 10 百分位，默认）；
+    # "mad" 整段 MAD；给出 noise_region 时用该区间（样本索引，左闭右开）
+    noise_mode: str = "quiet"
     noise_region: tuple[int, int] | None = None
     # 事件筛选
     min_dwell_s: float = 2e-5
@@ -141,7 +145,10 @@ def quiet_noise(resid: np.ndarray, fs: float, window_s: float = 0.01) -> float:
     blocks = resid[: m * w].reshape(m, w)
     med = np.median(blocks, axis=1, keepdims=True)
     mads = MAD_TO_SIGMA * np.median(np.abs(blocks - med), axis=1)
-    return float(np.percentile(mads, 10))
+    # 纯噪声时，各窗口 MAD 估计的相对标准差约为 sqrt(1 / (2·0.37·w))（MAD 的效率约 37%），
+    # 第 10 百分位因此系统性偏低 1.28 倍该值；除掉这部分，使纯高斯噪声上的结果无偏
+    bias = 1.0 - 1.2816 * np.sqrt(1.0 / (2 * 0.37 * w))
+    return float(np.percentile(mads, 10) / bias)
 
 
 def _decim_for(win_s: float, fs: float) -> int:
@@ -149,8 +156,9 @@ def _decim_for(win_s: float, fs: float) -> int:
     return int(max(1, min(int(win_s * fs / TAPS_TARGET), max(hi, 1))))
 
 
-def _decimated_median(x: np.ndarray, fs: float, win_s: float, decim: int) -> np.ndarray:
-    """降采样后的滑动中位数，再线性插值回原长度。"""
+def _decimated_median(x: np.ndarray, fs: float, win_s: float, decim: int,
+                      percentile: float = 50.0) -> np.ndarray:
+    """降采样后的滑动中位数（或滑动百分位数），再线性插值回原长度。"""
     n = x.size
     xd = x[::decim]
     w = max(MIN_TAPS, int(win_s * fs / decim))
@@ -158,7 +166,10 @@ def _decimated_median(x: np.ndarray, fs: float, win_s: float, decim: int) -> np.
         w += 1
     max_w = xd.size if xd.size % 2 else xd.size - 1
     w = max(1, min(w, max_w))
-    med = median_filter(xd, size=w, mode="nearest")
+    if percentile == 50.0:
+        med = median_filter(xd, size=w, mode="nearest")
+    else:
+        med = percentile_filter(xd, percentile, size=w, mode="nearest")
     if decim == 1:
         return med.astype(np.float64)
     idx = np.arange(0, n, decim)
@@ -166,27 +177,50 @@ def _decimated_median(x: np.ndarray, fs: float, win_s: float, decim: int) -> np.
 
 
 def masked_median_baseline(x: np.ndarray, fs: float, *, rough_s: float, base_s: float,
-                           mask_sigma: float, dilate_ms: float) -> tuple[np.ndarray, float]:
-    """两遍中位数基线。返回 (baseline, 被屏蔽样本比例)。"""
+                           mask_sigma: float, dilate_ms: float, polarity: int | None = None,
+                           mask_noise: float | None = None, return_mask: bool = False):
+    """两遍基线。返回 (baseline, 被屏蔽样本比例)。
+
+    第一遍（长窗口）的粗基线: 方向未知时取滑动中位数；事件向上时取滑动 25% 分位数，向下时取
+    75% 分位数——基线是事件方向另一侧的"下沿/上沿"。只取中位数时，如果某个台阶占了窗口一半以上的
+    时间，粗基线就落在这个台阶上。
+    屏蔽阈值 mask_sigma × sigma 中的 sigma 用最安静时段的噪声（quiet_noise）或传入的 mask_noise，
+    不用整段 MAD——事件密集时整段 MAD 偏大，与基线相距几个 sigma 的浅台阶就屏蔽不掉，
+    会被第二遍中位数算进基线。
+    """
     if not (base_s > 0 and rough_s > 0):
         raise ValueError("baseline windows must be positive")
     decim = _decim_for(base_s, fs)
-    rough = x - _decimated_median(x, fs, rough_s, decim)
-    scale = noise_mad(rough)
-    med = float(np.median(rough))
+    pct = 50.0 if not polarity else (25.0 if polarity > 0 else 75.0)
+    rough = x - _decimated_median(x, fs, rough_s, decim, pct)
+    scale = mask_noise if mask_noise is not None and mask_noise > 0 else quiet_noise(rough, fs)
     if not np.isfinite(scale) or scale <= 0:
-        return _decimated_median(x, fs, base_s, decim), 0.0
-    mask = np.abs(rough - med) > mask_sigma * scale
+        scale = noise_mad(rough)
+    if not np.isfinite(scale) or scale <= 0:
+        out = _decimated_median(x, fs, base_s, decim), 0.0
+        return (*out, np.zeros(x.size, bool)) if return_mask else out
+    # 粗基线取分位数时，基线态在 rough 里不以 0 为中心：在 0 附近找它的中心
+    center = float(np.median(rough))
+    if pct != 50.0:
+        center = 0.0
+        for _ in range(3):
+            near = rough[np.abs(rough - center) < 3 * scale]
+            if near.size == 0:
+                break
+            center = float(np.median(near))
+    mask = np.abs(rough - center) > mask_sigma * scale
     iterations = max(1, int(dilate_ms * 1e-3 * fs))
     mask = binary_dilation(mask, iterations=iterations)
     masked_frac = float(mask.mean())
     if mask.all():
-        return np.full_like(x, float(np.median(x)), dtype=np.float64), masked_frac
+        out = np.full_like(x, float(np.median(x)), dtype=np.float64), masked_frac
+        return (*out, mask) if return_mask else out
     filled = x.astype(np.float64, copy=True)
     if mask.any():
         keep = np.flatnonzero(~mask)
         filled[mask] = np.interp(np.flatnonzero(mask), keep, x[keep])
-    return _decimated_median(filled, fs, base_s, decim), masked_frac
+    out = _decimated_median(filled, fs, base_s, decim), masked_frac
+    return (*out, mask) if return_mask else out
 
 
 # ---------------------------------------------------------------------------
@@ -454,6 +488,8 @@ def detect_events(signal: np.ndarray, fs: float, params: DetectionParams | None 
     p = params or DetectionParams()
     if p.method not in METHODS:
         raise ValueError(f"unknown method {p.method!r}")
+    if p.noise_mode not in NOISE_MODES:
+        raise ValueError(f"unknown noise mode {p.noise_mode!r}")
     if p.baseline_mode not in BASELINE_MODES:
         raise ValueError(f"unknown baseline mode {p.baseline_mode!r}")
     if not (fs and fs > 0):
@@ -473,43 +509,77 @@ def detect_events(signal: np.ndarray, fs: float, params: DetectionParams | None 
 
     warnings: list[str] = []
 
-    # 1. 基线
+    # 1. 基线（自适应时分两步: 先按中位数得到初始基线并判断方向，再按方向取下沿/上沿重算）
     masked_frac = 0.0
+    region = None
+    if p.noise_region is not None:
+        region = (max(0, int(p.noise_region[0])), min(n, int(p.noise_region[1])))
+        if region[1] - region[0] < 100:
+            raise ValueError("noise region must contain at least 100 samples")
+
+    def measure_noise(r: np.ndarray) -> float:
+        if region is not None:
+            return noise_mad(r[region[0]:region[1]])
+        if p.noise_mode == "quiet":
+            q = quiet_noise(r, fs)
+            if np.isfinite(q) and q > 0:
+                return q
+        return noise_mad(r)
+
+    base_gap_mask = np.zeros(n, bool)
     if p.baseline_mode == "masked_median":
-        base, masked_frac = masked_median_baseline(
+        base, masked_frac, base_gap_mask = masked_median_baseline(
             x, fs, rough_s=p.rough_s, base_s=p.base_s,
-            mask_sigma=p.mask_sigma, dilate_ms=p.dilate_ms)
+            mask_sigma=p.mask_sigma, dilate_ms=p.dilate_ms, return_mask=True)
     elif p.baseline_mode == "global_median":
         base = np.full(n, float(np.median(x)))
     else:
         base = np.full(n, float(p.fixed_baseline))
     resid = x - base
-
-    # 2. 噪声
-    if p.noise_region is not None:
-        a, b = (max(0, int(p.noise_region[0])), min(n, int(p.noise_region[1])))
-        if b - a < 100:
-            raise ValueError("noise region must contain at least 100 samples")
-        noise = noise_mad(resid[a:b])
-    else:
-        noise = noise_mad(resid)
+    noise = measure_noise(resid)
     if not np.isfinite(noise) or noise <= 0:
         raise ValueError("noise is zero or undefined (constant signal?)")
-    quiet = quiet_noise(resid, fs)
-    if p.noise_region is None and np.isfinite(quiet) and quiet > 0 and noise > NOISE_INFLATION_WARN * quiet:
-        warnings.append(
-            f"Whole-trace σ ({noise:.4g}) is {noise / quiet:.1f}× the σ of the quietest stretches "
-            f"({quiet:.4g}). Events or drift are probably inflating it, which raises the thresholds; "
-            "measure noise on an event-free region.")
 
-    # 3. 方向
+    # 2. 方向
     k_pol = p.k_in if p.method == "schmitt" else 5.0
-    measured_pol, evidence = detect_polarity(resid, noise, k_pol)
+    measured_pol, evidence = detect_polarity(resid, noise, max(k_pol, 3.0))
+    # 尾部不对称: 事件把幅值分布往一侧拉出长尾，另一侧在主体附近就结束。它不依赖初始基线的位置——
+    # 某个浅台阶占一半以上时间时，初始基线落在台阶上，回到基线的下凹会被当成反方向的"事件"，
+    # 上面按段数投票的结果就会反过来。两侧尾长相差 TAIL_RATIO 倍以上时以此为准。
+    q_lo, q_mid, q_hi = np.percentile(x, [0.5, 50, 99.5])
+    up_tail, down_tail = q_hi - q_mid, q_mid - q_lo
+    evidence["tail_up"], evidence["tail_down"] = float(up_tail), float(down_tail)
+    if up_tail > TAIL_RATIO * down_tail or down_tail > TAIL_RATIO * up_tail:
+        tail_pol = 1 if up_tail > down_tail else -1
+        if tail_pol != measured_pol or evidence["verdict"] != "measured":
+            evidence["run_vote_polarity"] = measured_pol
+            measured_pol = tail_pol
+            evidence["verdict"] = "measured"
+            evidence["decided_by"] = "tail_asymmetry"
     polarity = measured_pol if p.polarity is None else int(p.polarity)
     evidence["source"] = "measured" if p.polarity is None else "manual"
     if p.polarity is None and evidence["verdict"] != "measured":
         warnings.append(f"Direction could not be determined reliably ({evidence['verdict']}); "
                         f"using {'down' if polarity < 0 else 'up'}. Set it manually if wrong.")
+    if p.baseline_mode == "masked_median" and (p.polarity is not None or evidence["verdict"] == "measured"):
+        mask_noise = noise_mad((x - base)[region[0]:region[1]]) if region is not None else None
+        base, masked_frac, base_gap_mask = masked_median_baseline(
+            x, fs, rough_s=p.rough_s, base_s=p.base_s, mask_sigma=p.mask_sigma,
+            dilate_ms=p.dilate_ms, polarity=polarity, mask_noise=mask_noise, return_mask=True)
+        resid = x - base
+
+    # 3. 噪声（在最终基线上测）
+    noise = measure_noise(resid)
+    if not np.isfinite(noise) or noise <= 0:
+        raise ValueError("noise is zero or undefined (constant signal?)")
+    if region is None and p.noise_mode == "mad":
+        quiet = quiet_noise(resid, fs)
+        if np.isfinite(quiet) and quiet > 0 and noise > NOISE_INFLATION_WARN * quiet:
+            warnings.append(
+                f"Whole-trace σ ({noise:.4g}) is {noise / quiet:.1f}× the σ of the quietest stretches "
+                f"({quiet:.4g}). Events or drift are probably inflating it, which raises the thresholds; "
+                "use σ from quiet stretches or an event-free region.")
+    evidence["noise_source"] = "region" if region is not None else p.noise_mode
     dev = polarity * resid
 
     # 4. 找区间
@@ -540,15 +610,21 @@ def detect_events(signal: np.ndarray, fs: float, params: DetectionParams | None 
                              polarity_evidence=evidence, params=p, fs=float(fs),
                              n_samples=n, counts=counts, warnings=warnings)
     duty = result.duty_cycle
-    if p.noise_region is None and duty > DUTY_CYCLE_WARN:
+    if p.noise_region is None and p.noise_mode == "mad" and duty > DUTY_CYCLE_WARN:
         warnings.append(
             f"Events cover {duty:.0%} of the trace. Above ~20% the MAD noise estimate is inflated "
             "by the events themselves, which raises the thresholds; measure noise on an "
             "event-free region instead.")
-    if p.baseline_mode == "masked_median" and masked_frac > 0.5:
-        warnings.append(
-            f"{masked_frac:.0%} of samples were masked as events when estimating the baseline; "
-            "the adaptive baseline is unreliable here. Try a fixed baseline or longer windows.")
+    if p.baseline_mode == "masked_median":
+        # 屏蔽比例高本身没问题（通道大部分时间开放时就是如此）；问题在于长时间没有基线样本，
+        # 那一段的基线只是两侧的插值
+        gs, ge = _runs(base_gap_mask)
+        longest = int((ge - gs).max()) if gs.size else 0
+        if longest > p.rough_s * fs / 2:
+            t0 = gs[int(np.argmax(ge - gs))] / fs
+            warnings.append(
+                f"No baseline samples for {longest / fs * 1e3:.0f} ms (from {t0:.3f} s); the baseline there "
+                f"is interpolated. Check it, or use a longer long window / a fixed baseline.")
     return result
 
 

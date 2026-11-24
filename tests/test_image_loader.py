@@ -142,3 +142,47 @@ def test_load_invalid_or_missing_image_returns_error(tmp_path):
     assert ok is False
     assert data is None
     assert "Error" in meta
+
+
+def test_compute_auto_window_grayscale_rgb_and_constant():
+    from core.image_loader import compute_auto_window
+
+    gray = np.linspace(40, 200, 1000, dtype=np.uint8).reshape(20, 50)
+    lo, hi = compute_auto_window(gray)
+    assert 40.0 <= lo < 45.0
+    assert 195.0 < hi <= 200.0
+
+    const = np.full((16, 16), 77, dtype=np.uint8)
+    clo, chi = compute_auto_window(const)
+    assert clo == 77.0 and chi == 78.0
+
+    rgb = np.zeros((10, 10, 3), dtype=np.uint8)
+    rgb[:, :, 0] = np.arange(100, dtype=np.uint8).reshape(10, 10) + 50
+    rlo, rhi = compute_auto_window(rgb)
+    assert rhi > rlo
+
+
+def test_apply_display_adjustments_preserves_input_and_alpha():
+    from core.image_loader import apply_display_adjustments
+
+    orig = np.array([[0, 128, 255]], dtype=np.uint8)
+    snap = orig.copy()
+
+    ident = apply_display_adjustments(orig, 0.0, 255.0, brightness=0.0, contrast=1.0)
+    assert ident.flags["C_CONTIGUOUS"]
+    assert ident.dtype == np.uint8
+    assert np.array_equal(ident, orig)
+
+    bright = apply_display_adjustments(orig, 0.0, 255.0, brightness=50.0, contrast=1.0)
+    assert bright[0, 0] > 0 and bright[0, 1] > 128 and bright[0, 2] == 255
+    assert np.array_equal(orig, snap)
+
+    stretched = apply_display_adjustments(
+        np.array([[40, 100, 160]], dtype=np.uint8), 50.0, 150.0
+    )
+    assert list(stretched[0]) == [0, 128, 255]
+
+    rgba = np.array([[[50, 100, 150, 42]]], dtype=np.uint8)
+    out_rgba = apply_display_adjustments(rgba, 0.0, 255.0, brightness=50.0, contrast=2.0)
+    assert out_rgba.shape == (1, 1, 4)
+    assert out_rgba[0, 0, 3] == 42

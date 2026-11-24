@@ -323,11 +323,19 @@ class VisualizationControlsTab(QWidget):
             "Shift+scroll or right-drag box zoom sets Y by hand for that plot;\n"
             "double-click the plot to return to automatic.")
 
+        # 默认仅加载前两个数据通道（保留 Time 轴）
+        self.limit_channels_check = QCheckBox("Load only first 2 data channels")
+        self.limit_channels_check.setChecked(True)
+        self.limit_channels_check.setToolTip(
+            "Read only Time and the first 2 data channels (e.g. Voltage & Current) when loading files.\n"
+            "Uncheck to load all channels.")
+
         # 添加标题和设置到布局
         sync_wrapper = QVBoxLayout()
         sync_wrapper.addWidget(sync_header)
         sync_wrapper.addLayout(self.sync_layout)
         sync_wrapper.addWidget(self.auto_y_check)
+        sync_wrapper.addWidget(self.limit_channels_check)
         self.sync_group.setLayout(sync_wrapper)
 
         # 快速时间窗口 View Window 设置

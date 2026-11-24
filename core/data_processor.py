@@ -1149,6 +1149,33 @@ class ConductanceProcessor(DataProcessorBase):
         return processed
 
 
+_UNSET = object()
+
+
+def _is_time_channel(name):
+    """判断通道名是否为时间轴（兼容带分组前缀如 'G/Time'）。"""
+    text = str(name).strip().lower()
+    return text == "time" or text.split("/")[-1].strip() == "time"
+
+
+def _limit_loaded_channels(data_dict, max_data_channels, time_keys=None):
+    """保留全部时间通道及前 max_data_channels 个非时间通道。返回 (filtered, kept_data, total_data)。"""
+    time_set = {str(k) for k in (time_keys or ())}
+    total_data = sum(1 for k in data_dict if str(k) not in time_set and not _is_time_channel(k))
+    if max_data_channels is None:
+        return data_dict, total_data, total_data
+
+    limited = {}
+    kept_data = 0
+    for key, values in data_dict.items():
+        if str(key) in time_set or _is_time_channel(key):
+            limited[key] = values
+        elif kept_data < max_data_channels:
+            limited[key] = values
+            kept_data += 1
+    return limited, kept_data, total_data
+
+
 class FileDataProcessor:
     """文件数据处理类 - 重构版本"""
     def __init__(self):
@@ -1157,6 +1184,7 @@ class FileDataProcessor:
         self.file_path = None
         self.file_type = None
         self.sampling_rate = 1000.0  # Default sampling rate
+        self.max_data_channels = 2
         
         # 初始化处理器
         self.trim_processor = TrimProcessor()
@@ -1178,20 +1206,23 @@ class FileDataProcessor:
         for processor in processors:
             processor.sampling_rate = self.sampling_rate
     
-    def load_file(self, file_path):
+    def load_file(self, file_path, max_data_channels=_UNSET):
         """加载文件"""
         self.file_path = file_path
         self.file_type = os.path.splitext(file_path)[1].lower()
+        limit = self.max_data_channels if max_data_channels is _UNSET else max_data_channels
+        if limit is not None and limit <= 0:
+            limit = None
         
         try:
             if self.file_type == '.tdms' and TDMS_SUPPORT:
-                self._load_tdms(file_path)
+                self._load_tdms(file_path, max_data_channels=limit)
             elif self.file_type == '.h5':
-                self._load_h5(file_path)
+                self._load_h5(file_path, max_data_channels=limit)
             elif self.file_type == '.abf' and ABF_SUPPORT:
-                self._load_abf(file_path)
+                self._load_abf(file_path, max_data_channels=limit)
             elif self.file_type == '.csv' and CSV_SUPPORT:
-                self._load_csv(file_path)
+                self._load_csv(file_path, max_data_channels=limit)
             else:
                 raise ValueError(f"Unsupported file type: {self.file_type}")
             
@@ -1200,34 +1231,51 @@ class FileDataProcessor:
         except Exception as e:
             return False, None, {"Error": str(e)}
     
-    def _load_tdms(self, file_path):
-        """加载TDMS文件"""
-        tdms_file = nptdms.TdmsFile.read(file_path)
-        
-        # 获取基本信息
+    def _load_tdms(self, file_path, max_data_channels=None):
+        """加载TDMS文件（默认仅读取 Time 与前 max_data_channels 个数据通道）"""
+        self.current_data = {}
+        increments = []
+        total_channels = 0
+        total_data_channels = 0
+        loaded_data_channels = 0
+        group_count = 0
+
+        with nptdms.TdmsFile.open(file_path) as tdms_file:
+            groups = tdms_file.groups()
+            group_count = len(groups)
+            for group in groups:
+                for channel in group.channels():
+                    total_channels += 1
+                    channel_name = f"{group.name}/{channel.name}"
+                    is_time = _is_time_channel(channel.name)
+                    if not is_time:
+                        total_data_channels += 1
+
+                    # 波形通道通常带有采样间隔 wf_increment（秒）
+                    try:
+                        increment = float(channel.properties.get("wf_increment", 0) or 0)
+                        if increment > 0 and np.isfinite(increment):
+                            increments.append(increment)
+                    except (TypeError, ValueError):
+                        pass
+
+                    if is_time or max_data_channels is None or loaded_data_channels < max_data_channels:
+                        self.current_data[channel_name] = channel[:]
+                        if not is_time:
+                            loaded_data_channels += 1
+
         self.file_info = {
             "File Type": "TDMS",
             "File Path": file_path,
             "File Size": f"{os.path.getsize(file_path) / (1024*1024):.2f} MB",
             "Modified Time": datetime.fromtimestamp(os.path.getmtime(file_path)).strftime('%Y-%m-%d %H:%M:%S'),
-            "Groups": len(tdms_file.groups()),
-            "Channels": sum(len(group.channels()) for group in tdms_file.groups())
+            "Groups": group_count,
+            "Channels": total_channels,
         }
-        
-        # 加载数据
-        self.current_data = {}
-        increments = []
-        for group in tdms_file.groups():
-            for channel in group.channels():
-                channel_name = f"{group.name}/{channel.name}"
-                self.current_data[channel_name] = channel[:]
-                # 波形通道通常带有采样间隔 wf_increment（秒）
-                try:
-                    increment = float(channel.properties.get("wf_increment", 0) or 0)
-                    if increment > 0 and np.isfinite(increment):
-                        increments.append(increment)
-                except (TypeError, ValueError):
-                    pass
+        if loaded_data_channels < total_data_channels:
+            self.file_info["Loaded Channels"] = (
+                f"{loaded_data_channels} of {total_data_channels} data channels"
+            )
         
         # 文件里记录了采样间隔、且各通道一致时，自动得到采样率
         if increments and max(increments) - min(increments) <= 1e-9 * max(increments):
@@ -1238,8 +1286,8 @@ class FileDataProcessor:
             self._update_processors_sampling_rate()
             self.file_info["Sampling Rate"] = f"{self.sampling_rate:.10g} Hz"
     
-    def _load_h5(self, file_path):
-        """加载H5文件"""
+    def _load_h5(self, file_path, max_data_channels=None):
+        """加载H5文件（保留 Time 数据集并默认最多读取前 max_data_channels 个数据通道）"""
         with h5py.File(file_path, 'r') as h5file:
             # 获取基本信息
             self.file_info = {
@@ -1252,21 +1300,35 @@ class FileDataProcessor:
             
             # 加载主要数据集
             self.current_data = {}
+            total_data_channels = 0
+            loaded_data_channels = 0
             
             def extract_datasets(name, obj):
+                nonlocal total_data_channels, loaded_data_channels
                 if isinstance(obj, h5py.Dataset):
                     # 只加载数值型数据集
                     if obj.dtype.kind in 'iuf':  # 整数, 无符号整数, 浮点数
+                        is_time = _is_time_channel(name)
+                        if not is_time:
+                            total_data_channels += 1
+                            if max_data_channels is not None and loaded_data_channels >= max_data_channels:
+                                return
                         try:
                             self.current_data[name] = obj[:]
+                            if not is_time:
+                                loaded_data_channels += 1
                         except Exception as e:
                             import logging
                             logging.warning(f"Could not load dataset {name}: {str(e)}")
                             self.current_data[name] = "Dataset too large or incompatible format"
             
             h5file.visititems(extract_datasets)
+            if loaded_data_channels < total_data_channels:
+                self.file_info["Loaded Channels"] = (
+                    f"{loaded_data_channels} of {total_data_channels} data channels"
+                )
     
-    def _load_abf(self, file_path):
+    def _load_abf(self, file_path, max_data_channels=None):
         """加载ABF文件"""
         abf = pyabf.ABF(file_path)
         
@@ -1285,15 +1347,18 @@ class FileDataProcessor:
         
         # 加载数据
         self.current_data = {}
-        for i in range(abf.channelCount):
+        count = abf.channelCount if max_data_channels is None else min(abf.channelCount, max_data_channels)
+        for i in range(count):
             abf.setSweep(sweepNumber=0, channel=i)
             self.current_data[f"Channel {i+1}"] = abf.sweepY
+        if count < abf.channelCount:
+            self.file_info["Loaded Channels"] = f"{count} of {abf.channelCount} data channels"
         
         # Store the sampling rate
         self.sampling_rate = abf.dataRate
         self._update_processors_sampling_rate()
     
-    def _load_csv(self, file_path):
+    def _load_csv(self, file_path, max_data_channels=None):
         """加载CSV文件 - 优化版本，添加示波器CSV支持"""
         # 初始化变量，防止finally块引用未声明的变量
         old_thread_count = None
@@ -1333,8 +1398,15 @@ class FileDataProcessor:
                         data_dict, file_info, sampling_rate = load_oscilloscope_csv(file_path, force_time_from_zero=True)
                         if data_dict is not None and file_info is not None:
                             # 示波器CSV文件成功加载
-                            self.current_data = data_dict
+                            limited_data, kept_data, total_data = _limit_loaded_channels(
+                                data_dict, max_data_channels
+                            )
+                            self.current_data = limited_data
                             self.file_info = file_info
+                            if kept_data < total_data:
+                                self.file_info["Loaded Channels"] = (
+                                    f"{kept_data} of {total_data} data channels"
+                                )
                             if sampling_rate is not None and sampling_rate > 0:
                                 self.sampling_rate = sampling_rate
                                 self._update_processors_sampling_rate()
@@ -1506,8 +1578,9 @@ class FileDataProcessor:
                 except Exception as e:
                     logging.warning(f"Failed to process time column '{time_col}': {str(e)}")
             
-            # 将所有数值列加载为数据通道
+            # 将所有数值列加载为数据通道（默认仅加载前 max_data_channels 个非时间通道）
             data_channels_count = 0
+            total_data_channels = 0
             for col in df.columns:
                 if col == time_column_used:
                     continue  # 已经处理过的时间列
@@ -1516,9 +1589,11 @@ class FileDataProcessor:
                     # 尝试转换为数值类型
                     numeric_data = pd.to_numeric(df[col], errors='coerce')
                     if not numeric_data.isna().all():  # 如果有有效的数值数据
-                        # 将NaN值替换为0
-                        self.current_data[col] = numeric_data.fillna(0).values
-                        data_channels_count += 1
+                        total_data_channels += 1
+                        if max_data_channels is None or data_channels_count < max_data_channels:
+                            # 将NaN值替换为0
+                            self.current_data[col] = numeric_data.fillna(0).values
+                            data_channels_count += 1
                     else:
                         logging.warning(f"Column '{col}' contains no valid numeric data, skipping")
                 except Exception as e:
@@ -1533,7 +1608,11 @@ class FileDataProcessor:
                 logging.info(f"Time column: {time_column_used}")
             
             # 添加加载的通道数到文件信息
-            self.file_info["Data Channels Loaded"] = data_channels_count
+            self.file_info["Data Channels Loaded"] = (
+                f"{data_channels_count} of {total_data_channels}"
+                if data_channels_count < total_data_channels
+                else data_channels_count
+            )
                 
         except Exception as e:
             self.file_info = {

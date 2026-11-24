@@ -16,13 +16,14 @@ NPA3是一个功能强大的多格式神经物理数据可视化与分析工具�
 ## 核心功能模块
 
 ### 🔧 数据处理核心
-- **多格式支持**: TDMS、H5、ABF、CSV等实验数据格式
+- **多格式支持**: TDMS、H5、ABF、CSV等实验数据格式；支持 `.tif`/`.tiff`（含 OME-TIFF）、`.png`、`.jpg`/`.jpeg`、`.bmp` 显微镜及位图图像预览
 - **专业CSV加载器**: 优化的示波器CSV格式支持和大文件处理
 - **数据处理工具**: 低通/高通滤波、基线校正、数据裁剪、工频噪音过滤
+- **图像预览与元数据**: `core/image_loader.py` 读取图像与 OME-XML 采集信息，无损预览映射
 - **文件系统模型**: 智能文件管理和组织
 
 ### 🖥️ 图形界面系统
-- **主窗口**: 三区域布局设计 (文件浏览器 + 可视化区域 + 处理文件区域)
+- **主窗口**: 三区域布局设计 (文件浏览器 + 可视化/图像预览切换区域 + 处理文件区域)
 - **可折叠侧边栏**: 支持左右侧边栏折叠以专注于可视化
 - **标签页系统**: 数据处理、笔记管理等功能模块
 - **现代化样式**: 基于Fusion风格的自定义样式系统
@@ -110,7 +111,7 @@ NPA3/
 | v3.4 | 分支 `v3.4_conductance_dialogs`（基于 `ui_polish`），待实际使用验证后合并 | Trim 显示 bug 修复、曲线颜色、Conductance 换算、Histogram 外观、Curve Fit 重做 |
 | v3.5 | 分支 `v3.5_ui_unify`（基于 `v3.4_conductance_dialogs`），待实际查看后合并 | 全应用统一外观：PSD Analyzer、Spikes Detector、State Label、滤波对比、消息框、菜单等 |
 | v3.6 | 分支 `v3.6_psd`（基于 `v3.5_ui_unify`），待实际使用验证后合并 | PSD Analyzer 计算修正并重做为单窗口；TDMS 自动读取采样率 |
-| — | 分支 `event_detection`（基于 `v3.6_psd`），待实际使用验证后合并 | Spikes Detector 自动检测重做为事件检测（双阈值 / CUSUM）+ 台阶识别 (`Levels`) |
+| — | 分支 `event_detection`（基于 `v3.6_psd`），待实际使用验证后合并 | Spikes Detector 自动检测重做为事件检测（双阈值 / CUSUM）+ 台阶识别 (`Levels`) + 显微镜图像预览 |
 | v3.7 | 计划中，视 v3.2 实测效果决定是否需要 | 后台线程载入文件 + 最近文件缓存 + 预读下一个文件 |
 
 ### v3.2 说明：min-max 降采样绘图
@@ -201,7 +202,10 @@ NPA3/
 
 ### 2026年11月更新 (当前)
 - **v3.2–v3.6（待合并到 main）**: 大数据 min-max 降采样绘图、主界面样式与布局精简、Auto Y / Voltage Gain / Curve Fit 重做 / Conductance 换算、全应用统一样式、PSD Analyzer 修正与单窗口重做（详见上方 `版本计划` 与各版本说明）。
-- **分支 `event_detection`**: Spikes Detector 自动检测重做为事件检测（双阈值 / CUSUM，含安静时段噪声与两遍分位数基线修正及中英文参数说明窗口），并新增第 4 个标签页 `Levels` 做多电平高斯混合拟合与理想化分析。
+- **分支 `event_detection`**:
+  - Spikes Detector 自动检测重做为事件检测（双阈值 / CUSUM，含安静时段噪声与两遍分位数基线修正及中英文参数说明窗口），并新增第 4 个标签页 `Levels` 做多电平高斯混合拟合与理想化分析。
+  - 主窗口新增显微镜图像预览：`core/image_loader.py`（单帧/OME-TIFF 元数据解析与无损亮度/对比度映射）+ `gui/components/image_viewer.py`（`QGraphicsView` 缩放/平移、`Fit`/`1:1`、`Auto`/亮度/对比度/复位、悬停像素读数），通过 `header_stack` / `center_stack` 与时序模式隔离切换，测试见 `tests/test_image_loader.py`、`tests/test_image_preview_ui.py`。
+  - 电生理数据加载默认只读 `Time` 与前 2 个非时间数据通道（`FileDataProcessor.max_data_channels = 2`，TDMS 改用 `TdmsFile.open` 按需读取），可在 `View` 标签页勾选/取消 `Load only first 2 data channels`，测试见 `tests/test_channel_limit.py`。
 
 ### 2025年9月更新
 - **新增功能**: 组合滤波 `Combo Filter (60Hz + 10kHz)`（60Hz及前10次谐波最小二乘拟合去除工频，无边沿振铃 + 零相位 `sosfiltfilt` 10kHz低通）

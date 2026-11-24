@@ -267,3 +267,58 @@ def load_image(file_path: str) -> tuple[bool, ImageData | None, dict[str, str]]:
 
     except Exception as exc:
         return False, None, {"Error": str(exc)}
+
+
+def compute_auto_window(
+    array: np.ndarray, low_pct: float = 0.5, high_pct: float = 99.5
+) -> tuple[float, float]:
+    """计算用于 Auto Contrast 的百分位显示窗口，对常数图像安全兜底。"""
+    if array.ndim == 3 and array.shape[2] >= 3:
+        rgb = array[:, :, :3].astype(np.float64, copy=False)
+        sample = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+    else:
+        sample = array.astype(np.float64, copy=False)
+
+    finite = sample[np.isfinite(sample)]
+    if finite.size == 0:
+        return (0.0, 255.0)
+
+    lo, hi = np.percentile(finite, [low_pct, high_pct])
+    lo, hi = float(lo), float(hi)
+    if hi <= lo:
+        lo, hi = float(finite.min()), float(finite.max())
+    if hi <= lo:
+        hi = lo + 1.0
+    return (lo, hi)
+
+
+def _map_channels_u8(
+    values: np.ndarray, vmin: float, span: float, brightness_offset: float, contrast_gain: float
+) -> np.ndarray:
+    norm = (values.astype(np.float32) - vmin) / span
+    adj = (norm - 0.5) * contrast_gain + 0.5 + brightness_offset
+    return np.clip(np.rint(adj * 255.0), 0, 255).astype(np.uint8)
+
+
+def apply_display_adjustments(
+    array: np.ndarray,
+    vmin: float,
+    vmax: float,
+    brightness: float = 0.0,
+    contrast: float = 1.0,
+) -> np.ndarray:
+    """无损计算预览用 uint8 像素数组；输入数组不会被修改。"""
+    span = vmax - vmin if vmax > vmin else 1.0
+    brightness_offset = float(brightness) / 100.0
+    contrast_gain = max(float(contrast), 1e-3)
+
+    if array.ndim == 3 and array.shape[2] == 4:
+        out = np.empty_like(array, dtype=np.uint8)
+        out[:, :, :3] = _map_channels_u8(
+            array[:, :, :3], vmin, span, brightness_offset, contrast_gain
+        )
+        out[:, :, 3] = np.clip(array[:, :, 3], 0, 255).astype(np.uint8)
+        return np.ascontiguousarray(out)
+
+    out = _map_channels_u8(array, vmin, span, brightness_offset, contrast_gain)
+    return np.ascontiguousarray(out)

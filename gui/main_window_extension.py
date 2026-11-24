@@ -63,7 +63,7 @@ def show_about(self):
     about_text = f"""
     <h2>{APP_NAME}</h2>
     <p>Version {APP_VERSION}</p>
-    <p>A multi-format data visualization and analysis tool for TDMS, H5, ABF, and CSV files.</p>
+    <p>A multi-format data visualization and analysis tool for TDMS, H5, ABF, CSV, and microscopy image files.</p>
     <p>Developed for scientific data processing and visualization.</p>
     <p>&copy; 2025 NPA Visualizer Team</p>
     """

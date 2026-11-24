@@ -12,21 +12,23 @@ from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                             QTabWidget, QLabel, QLineEdit, QPushButton, QFileDialog, 
                             QListWidget, QListWidgetItem, QSplitter, QMessageBox,
                             QDialog, QApplication, QFormLayout, QSpinBox, QToolBar,
-                            QMenu, QSizePolicy, QFrame, QFileIconProvider, QStyle, QScrollArea)
-from PyQt6.QtGui import QFont, QIcon, QAction  # 从QtGui导入QAction
+                            QMenu, QSizePolicy, QFrame, QFileIconProvider, QStyle,
+                            QScrollArea, QStackedWidget)
+from PyQt6.QtGui import QFont, QIcon, QAction, QPainter, QPixmap, QColor, QPen
 # 导入样式
-from gui.styles import app_style, main_window_style, STATUS_BAR_STYLE, StyleHelper, COLORS
+from gui.styles import app_style, main_window_style, STATUS_BAR_STYLE, StyleHelper, COLORS, UI
 from gui import APP_NAME, APP_VERSION
-from PyQt6.QtCore import Qt, QDir, QSize, QFileInfo, QTimer
-from PyQt6.QtGui import QFont, QIcon
+from PyQt6.QtCore import Qt, QDir, QSize, QFileInfo, QTimer, QPointF
 
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
 from core.data_processor import FileDataProcessor
 from core.data_visualizer import DataVisualizer
+from core.image_loader import DATA_EXTENSIONS, is_image_file, load_image
 from utils.notes_manager import NotesManager
 from gui.tabs import FileDetailsTab, NotesTab, VisualizationControlsTab, ProcessingTab
 from gui.processed_files_widget import ProcessedFilesWidget
+from gui.components.image_viewer import ImageViewerWidget
 from gui.components.psd_analyzer import PSDAnalyzerDialog
 from utils.config_manager import ConfigManager  # 添加ConfigManager导入
 from utils.file_utils import show_file_context_menu
@@ -77,6 +79,9 @@ class FileExplorerApp(QMainWindow):
                 self.visualizer.current_data = None
                 self.visualizer.data = None
                 self.visualizer.original_data = None
+
+            if hasattr(self, 'image_viewer'):
+                self.image_viewer.clear()
             
             # 检查是否有活动的线程
             import threading
@@ -190,6 +195,7 @@ class FileExplorerApp(QMainWindow):
             self._folder_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
         if self._file_icon.isNull():
             self._file_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
+        self._image_icon = self._create_image_icon()
         
         # 导航历史记录 - 记住从哪个文件夹进入当前文件夹（必须在load_folder_contents之前初始化）
         self.navigation_history = {}  # {parent_path: last_selected_child_path}
@@ -254,8 +260,9 @@ class FileExplorerApp(QMainWindow):
         plot_card_layout.setContentsMargins(6, 6, 6, 6)
         plot_card_layout.setSpacing(0)
         
-        # 创建数据可视化组件
+        # 创建数据可视化组件与图像预览组件
         self.visualizer = DataVisualizer(self.plot_card)
+        self.image_viewer = ImageViewerWidget(self.plot_card)
         
         # 创建导航工具栏
         self.toolbar = NavigationToolbar(self.visualizer, self.center_widget)
@@ -264,21 +271,30 @@ class FileExplorerApp(QMainWindow):
         
         # 可视化区域最小尺寸
         self.visualizer.setMinimumSize(480, 320)
-        plot_card_layout.addWidget(self.visualizer, 1)
+        self.center_stack = QStackedWidget()
+        self.center_stack.addWidget(self.visualizer)
+        self.center_stack.addWidget(self.image_viewer)
+        plot_card_layout.addWidget(self.center_stack, 1)
         
         # 旧版的 "Data Visualization" 标题不再显示（文件名已显示在图上方），保留属性以兼容旧代码
         self.visualization_title = QLabel("Data Visualization")
         self.visualization_title.setVisible(False)
         
-        # 工具行：[折叠左栏] 导航工具栏 ............ [折叠右栏]
+        # 工具行：[折叠左栏] 视图控制栏 ............ [折叠右栏]
         self.plot_header = QWidget()
         self.plot_header_layout = QHBoxLayout(self.plot_header)
         self.plot_header_layout.setContentsMargins(0, 0, 0, 0)
         self.plot_header_layout.setSpacing(4)
-        self.plot_header_layout.addWidget(self.toolbar, 1)
+        self.header_stack = QStackedWidget()
+        self.header_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.header_stack.addWidget(self.toolbar)
+        self.header_stack.addWidget(self.image_viewer.toolbar)
+        self.plot_header_layout.addWidget(self.header_stack, 1)
         
         self.center_layout.addWidget(self.plot_header)
         self.center_layout.addWidget(self.plot_card, 1)  # 可视化区域占据全部剩余空间
+        self._view_mode = "timeseries"
+        self._current_is_processed = False
         
         # 右侧区域 - 使用垂直分割器分为上下两部分
         self.right_widget = QWidget()
@@ -333,6 +349,8 @@ class FileExplorerApp(QMainWindow):
         
         # 创建数据处理器
         self.data_processor = FileDataProcessor()
+        limit_two = bool(self.config_manager.config.get('limit_two_channels', True))
+        self.data_processor.max_data_channels = 2 if limit_two else None
         
         # 扫描处理文件夹
         self.scan_processed_files()
@@ -358,6 +376,46 @@ class FileExplorerApp(QMainWindow):
     
 
     
+    @staticmethod
+    def _create_image_icon():
+        """绘制 16x16 图像文件图标，确保在各平台下清晰区分图像与时序文件"""
+        pixmap = QPixmap(16, 16)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(QPen(QColor(UI["accent"]), 1.2))
+        painter.setBrush(QColor(UI["surface"]))
+        painter.drawRoundedRect(1, 2, 14, 12, 2, 2)
+        painter.setBrush(QColor(UI["accent"]))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(QPointF(5.0, 5.8), 1.4, 1.4)
+        painter.drawPolygon(
+            [QPointF(2.5, 12.5), QPointF(6.2, 8.2), QPointF(8.8, 10.6), QPointF(11.4, 7.2), QPointF(13.5, 12.5)]
+        )
+        painter.end()
+        return QIcon(pixmap)
+
+    def _set_view_mode(self, mode):
+        """在时序绘图模式与图像预览模式之间切换中央画布和可用控制项"""
+        is_image = (mode == "image")
+        self._view_mode = "image" if is_image else "timeseries"
+        idx = 1 if is_image else 0
+        self.header_stack.setCurrentIndex(idx)
+        self.center_stack.setCurrentIndex(idx)
+
+        if is_image and self.tabs.currentIndex() in (1, 2):
+            self.tabs.setCurrentIndex(0)  # Info
+        self.tabs.setTabEnabled(1, not is_image)  # Process
+        self.tabs.setTabEnabled(2, not is_image)  # View
+
+        for btn in self._timeseries_toolbar_buttons:
+            btn.setEnabled(not is_image)
+            btn.setToolTip(
+                "Available for time-series data files"
+                if is_image
+                else self._timeseries_toolbar_tooltips.get(btn, "")
+            )
+
     def add_sidebar_toggle_buttons(self):
         """在绘图工具行两端添加左右侧边栏的折叠按钮"""
         self.left_toggle_btn = QPushButton("◀")
@@ -451,18 +509,27 @@ class FileExplorerApp(QMainWindow):
             toolbar_layout.addWidget(sep)
             toolbar_layout.addSpacing(6)
         
+        self._timeseries_toolbar_buttons = []
+        self._timeseries_toolbar_tooltips = {}
+
+        def add_ts_button(text, slot, tooltip=None):
+            btn = add_button(text, slot, tooltip)
+            self._timeseries_toolbar_buttons.append(btn)
+            self._timeseries_toolbar_tooltips[btn] = btn.toolTip()
+            return btn
+
         # 文件
         add_button("Open Folder", self.browse_folder, "Choose the folder shown in the file browser")
         add_separator()
         # 处理
-        add_button("Process Data", self.process_data, "Apply the operation selected in the Process tab")
-        add_button("Save Results", self.save_processed_data, "Save the processed data")
+        add_ts_button("Process Data", self.process_data, "Apply the operation selected in the Process tab")
+        add_ts_button("Save Results", self.save_processed_data, "Save the processed data")
         add_separator()
         # 分析工具
-        add_button("PSD Analyzer", self.open_psd_analyzer)
-        add_button("Curve Fit", self.open_curve_fitter)
-        add_button("Spikes Detector", self.open_spikes_detector)
-        add_button("Histogram", self.open_histogram)
+        add_ts_button("PSD Analyzer", self.open_psd_analyzer)
+        add_ts_button("Curve Fit", self.open_curve_fitter)
+        add_ts_button("Spikes Detector", self.open_spikes_detector)
+        add_ts_button("Histogram", self.open_histogram)
         
         toolbar_layout.addStretch(1)
         
@@ -506,7 +573,7 @@ class FileExplorerApp(QMainWindow):
                     dirs.append((item, full_path))
                 elif os.path.isfile(full_path):
                     ext = os.path.splitext(item)[1].lower()
-                    if ext in ['.tdms', '.h5', '.abf', '.csv']:  # 修改这里添加CSV支持
+                    if ext in DATA_EXTENSIONS or is_image_file(item):
                         files.append((item, full_path))
             
             # 先添加目录（按名称排序）
@@ -522,7 +589,8 @@ class FileExplorerApp(QMainWindow):
             
             # 再添加文件（按名称排序）
             for file_name, file_path in sorted(files, key=lambda x: x[0].lower()):
-                list_item = QListWidgetItem(self._file_icon, file_name)
+                icon = self._image_icon if is_image_file(file_name) else self._file_icon
+                list_item = QListWidgetItem(icon, file_name)
                 list_item.setData(Qt.ItemDataRole.UserRole, file_path)
                 list_item.setToolTip(file_path)  # 设置完整路径为工具提示
                 self.file_list.addItem(list_item)
@@ -624,6 +692,12 @@ class FileExplorerApp(QMainWindow):
         self.viz_controls_tab.auto_y_check.setChecked(auto_y)
         self.visualizer.auto_y_enabled = auto_y
         self.viz_controls_tab.auto_y_check.toggled.connect(self.on_auto_y_toggled)
+
+        limit_two = bool(self.config_manager.config.get('limit_two_channels', True))
+        self.viz_controls_tab.limit_channels_check.setChecked(limit_two)
+        self.data_processor.max_data_channels = 2 if limit_two else None
+        self.viz_controls_tab.limit_channels_check.toggled.connect(self.on_limit_channels_toggled)
+
         self.viz_controls_tab.apply_channel_button.clicked.connect(self.apply_channel_selection)
         self.viz_controls_tab.view_window_requested.connect(self.visualizer.controller.set_view_window)
         
@@ -657,67 +731,78 @@ class FileExplorerApp(QMainWindow):
             self.load_folder_contents(item_path)
             self.scan_processed_files()
         elif os.path.isfile(item_path):
-            # 如果选中的是文件，则加载文件数据
+            # 如果选中的是文件，则加载文件数据或图像
             file_path = item_path
-            # 文件扩展名
             ext = os.path.splitext(file_path)[1].lower()
-            
-            # 检查是否是支持的文件类型
-            if ext in ['.tdms', '.h5', '.abf', '.csv']:  # 修改这里添加CSV支持
+
+            if is_image_file(file_path):
+                success, image_data, info = load_image(file_path)
+                if not success:
+                    QMessageBox.warning(self, "Error", f"Cannot load image: {info.get('Error', 'Unknown error')}")
+                    return
+
                 self.current_file_path = file_path
-                
-                # 加载文件数据
-                success, data, info = self.data_processor.load_file(file_path)
-                
-                if success:
-                    # **修复相关问题**: 重置处理状态，确保新文件从原始数据开始处理
-                    self.processed_data = None
-                    
-                    # 更新文件信息
-                    self.details_tab.update_info(info)
-                    
-                    # 提取采样率信息（如果有）
-                    sampling_rate = None
-                    for key, value in info.items():
-                        if "Sampling Rate" in key:
-                            try:
-                                # 尝试提取数值部分
-                                if isinstance(value, str):
-                                    rate_str = value.split()[0]  # 例如 "1000 Hz" 取 "1000"
-                                    sampling_rate = float(rate_str)
-                                elif isinstance(value, (int, float)):
-                                    sampling_rate = float(value)
-                                
-                                print(f"Found sampling rate: {sampling_rate} Hz")
-                                
-                                # 更新采样率输入小部件
-                                self.viz_controls_tab.sampling_rate_input.setValue(sampling_rate)
-                                break
-                            except Exception as e:
-                                print(f"Error extracting sampling rate: {str(e)}")
-                                pass
-                    
-                    # 可视化数据
-                    self.visualizer.plot_data(
-                        data, 
-                        title=os.path.basename(file_path),
-                        sampling_rate=sampling_rate or self.viz_controls_tab.sampling_rate_input.value()
-                    )
-                    
-                    # 更新处理标签页的通道选择器
-                    self.update_channel_selector(data)
-                    
-                    # 在第一次加载文件后显示提示，告知用户可以选择特定通道进行处理
-                    QTimer.singleShot(1000, lambda: self.statusBar.showMessage(
-                        "Tip: You can select a specific channel for processing in the Data Processing tab", 5000))
-                    
-                    # 加载笔记
-                    self.notes_tab.load_file_note(file_path)
-                    
-                    # 更新状态栏
-                    self.statusBar.showMessage(f"Loaded file: {os.path.basename(file_path)}")
-                else:
-                    QMessageBox.warning(self, "Error", f"Cannot load file: {info.get('Error', 'Unknown error')}")
+                self.processed_data = None
+                self.data_processor.current_data = None
+                self.visualizer.data = None
+                self.visualizer.original_data = None
+                self.visualizer.current_time_axis = None
+
+                self._set_view_mode("image")
+                self.image_viewer.set_image(image_data, title=os.path.basename(file_path))
+                self.details_tab.update_info(info)
+                self.notes_tab.load_file_note(file_path)
+                self.statusBar.showMessage(
+                    f"Loaded image: {os.path.basename(file_path)} ({image_data.width}×{image_data.height})"
+                )
+            elif ext in DATA_EXTENSIONS:
+                self._load_timeseries_file(file_path, is_processed=False)
+
+    def _load_timeseries_file(self, file_path, is_processed=False):
+        """加载并绘制时序数据文件（原始数据或右侧已处理 .h5 文件）"""
+        success, data, info = self.data_processor.load_file(file_path)
+        if not success:
+            if not is_processed:
+                QMessageBox.warning(self, "Error", f"Cannot load file: {info.get('Error', 'Unknown error')}")
+            return False
+
+        self.current_file_path = file_path
+        self._current_is_processed = bool(is_processed)
+        self._set_view_mode("timeseries")
+        self.processed_data = data if is_processed else None
+
+        self.details_tab.update_info(info)
+
+        sampling_rate = None
+        if not is_processed:
+            for key, value in info.items():
+                if "Sampling Rate" in key:
+                    try:
+                        if isinstance(value, str):
+                            rate_str = value.split()[0]
+                            sampling_rate = float(rate_str)
+                        elif isinstance(value, (int, float)):
+                            sampling_rate = float(value)
+                        print(f"Found sampling rate: {sampling_rate} Hz")
+                        self.viz_controls_tab.sampling_rate_input.setValue(sampling_rate)
+                        break
+                    except Exception as e:
+                        print(f"Error extracting sampling rate: {str(e)}")
+
+        title = os.path.basename(file_path) + (" (Processed)" if is_processed else "")
+        self.visualizer.plot_data(
+            data,
+            title=title,
+            sampling_rate=sampling_rate or self.viz_controls_tab.sampling_rate_input.value()
+        )
+        self.update_channel_selector(data)
+
+        if not is_processed:
+            QTimer.singleShot(1000, lambda: self.statusBar.showMessage(
+                "Tip: You can select a specific channel for processing in the Data Processing tab", 5000))
+            self.notes_tab.load_file_note(file_path)
+            self.statusBar.showMessage(f"Loaded file: {os.path.basename(file_path)}")
+        return True
     
     def configure_subplot_heights(self):
         """配置子图高度"""
@@ -800,25 +885,7 @@ class FileExplorerApp(QMainWindow):
         """处理后文件选中处理"""
         file_path = self.processed_files_widget.get_selected_file()
         if file_path:
-            success, data, info = self.data_processor.load_file(file_path)
-            
-            if success:
-                # **修复相关问题**: 更新当前文件路径和重置处理状态
-                self.current_file_path = file_path
-                self.processed_data = data  # 设置为已加载的处理后数据
-                
-                # 更新文件信息
-                self.details_tab.update_info(info)
-                
-                # 更新通道选择器
-                self.update_channel_selector(data)
-                
-                # 可视化数据 - use current sampling rate
-                self.visualizer.plot_data(
-                    data, 
-                    title=os.path.basename(file_path) + " (Processed)",
-                    sampling_rate=self.viz_controls_tab.sampling_rate_input.value()
-                )
+            self._load_timeseries_file(file_path, is_processed=True)
     
     def process_data(self):
         """处理数据"""
@@ -1055,6 +1122,31 @@ class FileExplorerApp(QMainWindow):
         self.config_manager.update_config('auto_y', bool(enabled))
         self.statusBar.showMessage(
             "Auto Y: on" if enabled else "Auto Y: off (Y range stays where you set it)", 3000)
+
+    def on_limit_channels_toggled(self, enabled):
+        """开启/关闭默认只读前两个数据通道，并在安全条件下立即重载当前文件"""
+        limit_two = bool(enabled)
+        self.data_processor.max_data_channels = 2 if limit_two else None
+        self.config_manager.update_config('limit_two_channels', limit_two)
+
+        has_unsaved_processing = (self.processed_data is not None and not self._current_is_processed)
+        if (
+            self._view_mode == "timeseries"
+            and self.current_file_path
+            and os.path.isfile(self.current_file_path)
+            and not has_unsaved_processing
+        ):
+            self.visualizer.visible_channels = []
+            self.viz_controls_tab.selected_channels = []
+            self._load_timeseries_file(self.current_file_path, is_processed=self._current_is_processed)
+            return
+
+        self.statusBar.showMessage(
+            "Channel limit: first 2 data channels (applies on next file load)"
+            if limit_two
+            else "Channel limit: all channels (applies on next file load)",
+            3000,
+        )
     
     def toggle_sync_mode(self, state):
         """切换同步/手动模式"""
@@ -1215,6 +1307,7 @@ class FileExplorerApp(QMainWindow):
             <li>.h5 - HDF5 files</li>
             <li>.abf - Axon Binary Format files</li>
             <li>.csv - Comma Separated Value files</li>
+            <li>.tif / .tiff, .png, .jpg / .jpeg, .bmp - Microscopy & bitmap images</li>
         </ul>
         
         <p>For more information, please refer to the documentation.</p>

@@ -97,6 +97,47 @@ def test_copy_figure_dialog_preview_export_and_copy(tmp_path, monkeypatch):
     dlg.export_file()
     assert out_svg.exists() and "<svg" in out_svg.read_text(encoding="utf-8")
 
+    # Unit / multiplier editor: nA -> pA and extra ×2 => total ×2000, label "I (pA)"
+    ed = dlg._channel_editors["Dev1/Current (nA)"]
+    assert ed.quantity_combo.currentData() == "current"
+    assert ed.data_unit_combo.currentText() == "nA"
+    ed.display_unit_combo.setCurrentText("pA")
+    ed.gain_edit.setText("2")
+    ov = dlg.get_config().channel_overrides["Dev1/Current (nA)"]
+    assert (ov.data_unit, ov.display_unit, ov.scale_factor) == ("nA", "pA", 2.0)
+    assert "×2000" in ed.summary_label.text() and "I (pA)" in ed.summary_label.text()
+    from core.figure_exporter import render_publication_figure
+    fig = render_publication_figure(slices, dlg.get_config())
+    assert fig.axes[0].get_ylabel() == "I (pA)"
+    assert np.allclose(fig.axes[0].get_ylim(), (-2400.0, 2400.0))
+
+    # Quantity switch resets units to the family default; unchecking hides the channel
+    ved = dlg._channel_editors["Dev1/Voltage (V)"]
+    ved.quantity_combo.setCurrentIndex(ved.quantity_combo.findData("conductance"))
+    assert ved.data_unit_combo.currentText() == "nS"
+    assert ved.symbol_edit.text() == "G"
+    ved.setChecked(False)
+    assert len(render_publication_figure(slices, dlg.get_config()).axes) == 1
+    ved.setChecked(True)
+
+    # Settings round-trip into a fresh dialog
+    dlg2 = CopyFigureDialog(slices, dlg.get_config())
+    ed2 = dlg2._channel_editors["Dev1/Current (nA)"]
+    assert ed2.display_unit_combo.currentText() == "pA" and ed2.gain() == 2.0
+    dlg2.close()
+
+    # Size / layout toggles map into the config
+    dlg.width_spin.setValue(120)
+    dlg.histogram_check.setChecked(True)
+    dlg.offset_axes_check.setChecked(False)
+    dlg.hist_bins_spin.setValue(120)
+    dlg.hist_scale_combo.setCurrentIndex(dlg.hist_scale_combo.findData("log"))
+    c = dlg.get_config()
+    assert (c.width_mm, c.histogram, c.offset_axes) == (120.0, True, False)
+    assert (c.hist_bins, c.hist_scale) == (120, "log")
+    dlg.histogram_check.setChecked(False)
+    assert dlg.hist_bins_spin.isEnabled() is False
+
     # Copy & Close writes clipboard
     dlg.copy_and_close()
     assert dlg.copied_to_clipboard is True

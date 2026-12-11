@@ -7,6 +7,71 @@ from core.analysis.corrections import Assertion
 
 RATE = 50_000.0          # 0.2 ms = 10 个采样点
 
+
+@pytest.mark.parametrize("event_end, assertion_end, ms, verdict", [
+    (1007, 1008, 0.2, c.NEEDS_RULING), (1029, 1030, 1.0, c.NEEDS_RULING),
+    (1004, 1008, 0.2, c.NEEDS_RULING), (1003, 1008, 0.2, c.AGREE)])
+def test_partial_short_assertion_overlap_uses_same_fraction(event_end, assertion_end, ms, verdict):
+    active = [Assertion(1, 1000, assertion_end, "delete", [])]
+    starts, ends = np.array([900]), np.array([event_end])
+    result = c.check_events(starts, ends, ["step"], active, RATE, tolerance=(ms, 0.25))
+    assert result[0]["verdict"] == verdict
+    shown = c.effective_events(starts, ends, ["step"], active, RATE, tolerance=(ms, 0.25))
+    assert shown.ruling == ([1] if verdict == c.NEEDS_RULING else [])
+    assert shown.rows[0].needs_ruling == (verdict == c.NEEDS_RULING)
+
+
+@pytest.mark.parametrize("seam, owner", [((1092, 1106), 1), ((1094, 1108), 2)])
+@pytest.mark.parametrize("action", ["delete", "relabel"])
+def test_shared_inside_event_belongs_to_largest_overlap(seam, owner, action):
+    starts, ends = np.array([1020, seam[0], 1140]), np.array([1040, seam[1], 1160])
+    expected = {1: [(1020, 1040, "left")], 2: [(1140, 1160, "right")]}
+    expected[owner].append((max(seam[0], 1000 if owner == 1 else 1100),
+                            min(seam[1], 1100 if owner == 1 else 1200), "left" if owner == 1 else "right"))
+    active = [Assertion(i, a, b, action, [] if action == "delete" else expected[i])
+              for i, a, b in [(1, 1000, 1100), (2, 1100, 1200)]]
+    for ordered in (active, active[::-1]):
+        result = effective(ordered, starts, ends, ["old"] * 3)
+        assert result.ruling == []
+        if action == "delete":
+            assert result.rows == [] and result.hidden == [(0, 1), (1, owner), (2, 2)]
+        else:
+            assert [(r.index, r.label) for r in result.rows] == [
+                (0, "left"), (1, "left" if owner == 1 else "right"), (2, "right")]
+            assert result.hidden == [] and not any(r.needs_ruling for r in result.rows)
+        checked = check(ordered, starts, ends, ["old"] * 3)
+        assert [r["verdict"] for r in checked.values()] == [c.DISAGREE if action == "delete" else c.LABEL_DIFFERS] * 2
+
+
+@pytest.mark.parametrize("end", [1001, 1008, 1010])
+def test_short_assertion_contained_by_long_event_needs_ruling(end):
+    active = [Assertion(1, 1000, end, "delete", [])]
+    assert check(active, np.array([900]), np.array([2000]), ["step"])[1]["verdict"] == c.NEEDS_RULING
+    result = effective(active, np.array([900]), np.array([2000]), ["step"])
+    assert result.ruling == [1] and result.hidden == []
+    assert len(result.rows) == 1 and result.rows[0].needs_ruling
+
+
+@pytest.mark.parametrize("actions", [("delete", "relabel"), ("relabel", "relabel")])
+def test_adjacent_assertions_cannot_both_apply_to_one_event(actions):
+    active = [Assertion(i, s, e, action, [] if action == "delete" else [(s, e, "new")])
+              for i, s, e, action in [(1, 1000, 1100, actions[0]), (2, 1100, 1200, actions[1])]]
+    starts, ends, labels = np.array([1092]), np.array([1108]), ["step"]
+    for ordered in (active, active[::-1]):
+        result = effective(ordered, starts, ends, labels)
+        assert result.hidden == [] and result.ruling == [1, 2]
+        assert [(r.index, r.label, r.needs_ruling) for r in result.rows] == [(0, "step", True)]
+        assert [r["verdict"] for r in check(ordered, starts, ends, labels).values()] == [c.NEEDS_RULING] * 2
+
+
+def test_crossing_event_cannot_be_hidden_by_adjacent_assertion():
+    active = [Assertion(1, 1000, 1100, "delete", []), Assertion(2, 1100, 1300, "delete", [])]
+    starts, ends, labels = np.array([1060]), np.array([1260]), ["step"]
+    result = effective(active, starts, ends, labels)
+    assert result.hidden == [] and result.ruling == [1, 2]
+    assert len(result.rows) == 1 and result.rows[0].needs_ruling
+    assert [r["verdict"] for r in check(active, starts, ends, labels).values()] == [c.NEEDS_RULING] * 2
+
 # 一个图层的算法结果：四个事件
 STARTS = np.array([1000, 2000, 3000, 4000])
 ENDS = np.array([1100, 2400, 3050, 4200])

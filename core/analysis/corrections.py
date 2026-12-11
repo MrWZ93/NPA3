@@ -97,9 +97,41 @@ def _classify(starts, ends, region, rate, tolerance):
         outside = (e - s) - overlap
         if outside <= _tolerance(e - s, rate, tolerance):
             inside.append(i)
-        elif overlap > _tolerance(min(e - s, b - a), rate, tolerance):     # 否则只是边上碰到一点，不算
+        elif overlap >= matching.SAME_FRACTION * (b - a) or overlap > _tolerance(min(e - s, b - a), rate, tolerance):
+            # 覆盖至少半个断言不是只碰到边的邻居，即使重叠短于绝对容差。
             crossing.append(i)
     return inside, crossing
+
+
+def _classify_assertions(starts, ends, assertions, rate, tolerance):
+    """Shared ownership for effective results and checks: id -> (inside, needs ruling).
+
+    多条断言都认为事件在区间内时，归属于重叠长度唯一最大的断言。
+    若最大重叠并列或对任何关联断言跨界，则相关断言全部待裁决。
+    待裁决断言的归属事件保留并标记，不再由其他断言隐藏或重复生成；
+    effective、check 和 rule 共用这个与断言输入顺序无关的规则。
+    """
+    assigned, owners = {}, {}
+    for assertion in assertions:
+        if not assertion.asserts:
+            continue
+        inside, crossing = _classify(starts, ends, (assertion.start, assertion.end), rate, tolerance)
+        assigned[assertion.id] = []
+        crossing_set = set(crossing)
+        for i in inside + crossing:
+            overlap = min(int(ends[i]), assertion.end) - max(int(starts[i]), assertion.start)
+            owners.setdefault(i, []).append((assertion.id, overlap, i in crossing_set))
+    ruling = set()
+    for i, candidates in owners.items():
+        largest = max(overlap for _, overlap, _ in candidates)
+        winners = [cid for cid, overlap, _ in candidates if overlap == largest]
+        if any(crossing for _, _, crossing in candidates) or len(winners) > 1:
+            winners = [cid for cid, _, _ in candidates]
+            ruling.update(winners)
+        for cid in winners:
+            assigned[cid].append(i)
+    return {cid: ([], sorted(indices)) if cid in ruling else (sorted(indices), [])
+            for cid, indices in assigned.items()}
 
 
 def _marks(assertions):
@@ -132,11 +164,11 @@ def effective_events(starts, ends, labels, assertions, sample_rate_hz,
     """
     starts, ends = np.asarray(starts, dtype=np.int64), np.asarray(ends, dtype=np.int64)
     uncertain, excluded = _marks(assertions)
+    classified = _classify_assertions(starts, ends, assertions, sample_rate_hz, tolerance)
     replaced = {}                                        # algorithm index -> correction id
     produced, ruling = [], []
     for assertion in sorted((a for a in assertions if a.asserts), key=lambda a: a.start):
-        region = (assertion.start, assertion.end)
-        inside, crossing = _classify(starts, ends, region, sample_rate_hz, tolerance)
+        inside, crossing = classified[assertion.id]
         if crossing:
             ruling.append((assertion.id, crossing))
             continue
@@ -185,6 +217,7 @@ def check_events(starts, ends, labels, assertions, sample_rate_hz, input_range=N
     """
     starts, ends = np.asarray(starts, dtype=np.int64), np.asarray(ends, dtype=np.int64)
     uncertain, excluded = _marks(assertions)
+    classified = _classify_assertions(starts, ends, assertions, sample_rate_hz, tolerance)
     out = []
     for assertion in sorted((a for a in assertions if a.asserts), key=lambda a: a.start):
         region = (assertion.start, assertion.end)
@@ -198,10 +231,10 @@ def check_events(starts, ends, labels, assertions, sample_rate_hz, input_range=N
         if input_range is not None and not (input_range[0] <= region[0] and region[1] <= input_range[1]):
             result(NOT_COVERED, "outside the range this run analysed")
             continue
-        inside, crossing = _classify(starts, ends, region, sample_rate_hz, tolerance)
+        inside, crossing = classified[assertion.id]
         found = [(int(starts[i]), int(ends[i]), labels[i]) for i in sorted(inside + crossing)]
         if crossing:
-            result(NEEDS_RULING, "an event of this run extends beyond the corrected range", found)
+            result(NEEDS_RULING, "an event extends beyond the corrected range or belongs to multiple corrections", found)
             continue
         expected = assertion.events
         if len(inside) != len(expected):

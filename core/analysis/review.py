@@ -154,8 +154,11 @@ def check_run(library, run_id, tolerance=DEFAULT_TOLERANCE):
             continue
         layer = layers.get(kind)
         if layer is None:
-            results = [{"id": a.id, "verdict": corrections.NOT_COVERED,
-                        "detail": f"this run has no {kind} layer", "found": []} for a in asserting]
+            # 空输入范围让未标记断言为 not_covered，同时复用 skipped 优先的顺序。
+            results = corrections.check_events([], [], [], active, dataset.sample_rate_hz, (0, 0), tolerance)
+            for result in results:
+                if result["verdict"] == corrections.NOT_COVERED:
+                    result["detail"] = f"this run has no {kind} layer"
         else:
             _, _, starts, ends, labels, _ = layer_events(library, layer.id)
             results = corrections.check_events(starts, ends, labels, active, dataset.sample_rate_hz,
@@ -180,18 +183,41 @@ def rule(library, layer_id, correction_id, accept, actor_name, tolerance=DEFAULT
     row = library.get_correction(correction_id)
     if row is None or row["status"] != "active" or row["events"] is None or row["layer_kind"] != layer.kind:
         raise EditError("Not an active correction of this layer's kind")
-    inside, crossing = corrections._classify(starts, ends, (row["start_sample"], row["end_sample"]),
-                                             dataset.sample_rate_hz, tolerance)
+    active = assertions(library, dataset.id, layer.kind)
+    inside, crossing = corrections._classify_assertions(starts, ends, active, dataset.sample_rate_hz,
+                                                        tolerance)[correction_id]
     if not crossing:
         raise EditError("Nothing needs a ruling here")
     involved = inside + crossing
     start = min(row["start_sample"], int(starts[involved].min()))
     end = max(row["end_sample"], int(ends[involved].max()))
-    swallowed = [r for r in library.list_corrections(dataset.id, layer.kind, start, end) if r["events"] is not None]
-    start = min([start] + [r["start_sample"] for r in swallowed])
-    end = max([end] + [r["end_sample"] for r in swallowed])
+    while True:
+        previous = (start, end)
+        swallowed = [r for r in library.list_corrections(dataset.id, layer.kind, start, end)
+                     if r["events"] is not None]
+        start = min([start] + [r["start_sample"] for r in swallowed])
+        end = max([end] + [r["end_sample"] for r in swallowed])
+        swallowed_ids = {r["id"] for r in swallowed}
+        candidate = Assertion(correction_id, start, end, "rule", [])
+        remaining = [a for a in active if a.id not in swallowed_ids]
+        # 扩展后的边界还可能让短事件同时属于相邻断言；也要合入后再判定。
+        keep, crossing = corrections._classify_assertions(
+            starts, ends, remaining + [candidate], dataset.sample_rate_hz, tolerance)[correction_id]
+        if crossing:
+            start = min(start, int(starts[crossing].min()))
+            end = max(end, int(ends[crossing].max()))
+        # 保存的断言必须完整包住其事件；扩展后继续检查邻居和其他断言。
+        if accept:
+            event_spans = [(int(starts[i]), int(ends[i])) for i in keep]
+        else:
+            event_spans = [(s, e) for r in swallowed for s, e, *_ in r["events"]]
+        if event_spans:
+            start = min(start, min(s for s, _ in event_spans))
+            end = max(end, max(e for _, e in event_spans))
+        if (start, end) == previous:
+            break
     if accept:
-        keep = np.flatnonzero((starts >= start) & (ends <= end))
+        # 容差内伸出的事件也属于这里，不能用严格包含筛选而静默丢掉。
         events = [(int(starts[i]), int(ends[i]), labels[i], False) for i in keep]
         reason = "accepted this run's result"
     else:

@@ -20,6 +20,66 @@ def events(imported):
     return imported["layers"]["events"]
 
 
+@pytest.mark.parametrize("accept", [False, True])
+@pytest.mark.parametrize("scenario", ["new_crossing", "left_tolerance", "new_shared_event"])
+def test_rule_reaches_fixed_point_and_keeps_tolerated_events(library, make_package, write_lda, tmp_path, accept, scenario):
+    source = write_lda(tmp_path / "rule.tdms", rate=50000.0)
+    spans = {"new_crossing": [(850, 1008), (940, 1300)],
+             "left_tolerance": [(795, 880), (900, 1200)],
+             "new_shared_event": [(940, 1300), (1292, 1308)]}[scenario]
+    def without_subevents(manifest, directory):
+        manifest["layers"] = [item for item in manifest["layers"] if item["name"] != "subevents"]
+    package, _ = make_package(lda=source, mutate=without_subevents, events=[
+        [s, e, f"ep1/ev{i}", "ep1", "step", 1, "", ""] for i, (s, e) in enumerate(spans)])
+    run = import_package(package, library)
+    layer = next(item["layer_id"] for item in run["layers"] if item["name"] == "events")
+    dataset = library.layer_dataset(layer)
+    if scenario == "left_tolerance":
+        library.add_correction(dataset.id, "event", 800, 950, "delete", "tester", events=[])
+    if scenario == "new_shared_event":
+        library.add_correction(dataset.id, "event", 1300, 1400, "delete", "tester", events=[])
+    current = library.add_correction(dataset.id, "event", 1000, 1100, "delete", "tester", events=[])
+    settled = review.rule(library, layer, current, accept, "tester")
+    saved = library.get_correction(settled)
+    assert all(saved["start_sample"] <= s < e <= saved["end_sample"] for s, e, *_ in saved["events"])
+    assert review.check_run(library, run["run_id"])["counts"]["needs_ruling"] == 0
+    result = review.effective(library, layer)[0]
+    assert result.ruling == []
+    if accept:
+        assert [(r.start, r.end) for r in result.rows] == spans
+        assert result.hidden == []
+        assert review.check_run(library, run["run_id"])["counts"]["agree"] == 1
+    else:
+        assert result.rows == []
+    assert library.get_correction(current)["superseded_by"] == settled
+
+
+def test_keep_rule_encloses_events_from_older_tolerated_assertion(imported, events):
+    library = imported["library"]
+    dataset = library.layer_dataset(events)
+    # An older rule may already have stored a tolerated event outside its range.
+    old = library.add_correction(dataset.id, "event", 1505, 1515, "rule", "tester",
+                                 events=[(1499, 1515, "kept", False)])
+    settled = review.rule(library, events, old, False, "tester")
+    saved = library.get_correction(settled)
+    assert saved["events"] == [(1499, 1515, "kept", False)]
+    assert all(saved["start_sample"] <= s < e <= saved["end_sample"] for s, e, *_ in saved["events"])
+
+
+@pytest.mark.parametrize("mark", ["uncertain", "exclude"])
+def test_missing_layer_still_skips_marked_assertions(imported, make_package, mark):
+    library = imported["library"]
+    layer = imported["layers"]["subevents"]
+    review.apply_edit(library, layer, "delete", "tester", remove=[(1502, 1510)])
+    review.add_mark(library, layer, mark, 1502, 1510, "tester")
+    def without_subevents(manifest, directory):
+        manifest["layers"] = [item for item in manifest["layers"] if item["name"] != "subevents"]
+    package, _ = make_package(title="missing kind", mutate=without_subevents)
+    run = import_package(package, library)
+    result = review.check_run(library, run["run_id"])
+    assert result["counts"]["skipped"] == 1 and result["counts"]["not_covered"] == 0
+
+
 def rows(library, layer_id):
     return [(row.start, row.end, row.label, row.source) for row in review.effective(library, layer_id)[0].rows]
 

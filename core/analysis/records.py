@@ -130,7 +130,8 @@ def _import_runs(conn, entry, local_runs, summary):
 
 def _import_corrections(conn, library, dataset, entry, local_runs, foreign, summary):
     pool = defaultdict(list)                     # key -> ids of local rows not yet matched, oldest first
-    for row in library.raw_corrections(dataset.id):
+    local_rows = {row["id"]: row for row in library.raw_corrections(dataset.id)}
+    for row in local_rows.values():
         events = None if row["asserted_events_json"] is None else json.loads(row["asserted_events_json"])
         pool[_correction_key(dict(row, asserted_events=events))].append(row["id"])
     mapping, existing, new, befores = {}, [], [], {}
@@ -158,25 +159,37 @@ def _import_corrections(conn, library, dataset, entry, local_runs, foreign, summ
              item["status"]))
         mapping[item["id"]] = cursor.lastrowid
         befores[item["id"]] = before
-    touched = set()                              # file ids that a newly added row refers to
+    source_rows = {item["id"]: item for item in entry["corrections"]}
+    affected = set()
+    for item in new:
+        before = item.get("before") or {}
+        affected.update(before.get("replaces", []))
+        affected.update(before[key] for key in _LINKS if before.get(key) is not None)
+        if item["action"] == "undo" and before.get("retires") in source_rows:
+            target = source_rows[before["retires"]]
+            affected.update((target.get("before") or {}).get("replaces", []))
     for item in new:
         before = befores[item["id"]]
-        touched.update(before.get("replaces", []))
-        touched.update(before[key] for key in _LINKS if before.get(key) is not None)
         before["replaces"] = [mapping[i] for i in before.get("replaces", []) if i in mapping]
         for key in _LINKS:
             if key in before:
                 before[key] = mapping.get(before[key])
         conn.execute("UPDATE correction SET before_json = ?, superseded_by = ? WHERE id = ?",
                      (_canonical(before), mapping.get(item.get("superseded_by")), mapping[item["id"]]))
-    new_ids = {item["id"] for item in new}
-    for item in existing:                        # rows already here that the added rows changed: the file's state
-        if item["id"] in touched or item.get("superseded_by") in new_ids:
-            conn.execute("UPDATE correction SET status = ?, superseded_by = ? WHERE id = ?",
-                         (item["status"], mapping.get(item.get("superseded_by")), mapping[item["id"]]))
-    # active assertions of one kind never overlap: where an added one collides with one that was here, it is
-    # kept as a superseded record and the local one stands
-    added = {mapping[i] for i in new_ids}
+    imported_ids = set(mapping.values())
+    changed_ids = {mapping[item["id"]] for item in new}
+    for item in existing:
+        local_id = mapping[item["id"]]
+        superseder = local_rows[local_id]["superseded_by"]
+        # 只同步新增记录的因果影响；本地取代/撤销/恢复的链不能被导入改写。
+        # 同样保护 uncertain/exclude 等标记，重复导入没有新增行便不改变状态。
+        if item["id"] not in affected or (superseder is not None and superseder not in imported_ids):
+            continue
+        conn.execute("UPDATE correction SET status = ?, superseded_by = ? WHERE id = ?",
+                     (item["status"], mapping.get(item.get("superseded_by")), local_id))
+        changed_ids.add(local_id)
+    # 导入或重新激活的断言遇到本库独立修正时，保留本库的；重复导入也一样。
+    # 标记不声明事件集合，按设计可与断言或其他标记重叠，无需按区间裁掉标记。
     rows = conn.execute(
         "SELECT id, layer_kind, start_sample, end_sample FROM correction WHERE dataset_id = ? AND status = 'active'"
         " AND asserted_events_json IS NOT NULL ORDER BY layer_kind, start_sample, end_sample, id",
@@ -184,9 +197,9 @@ def _import_corrections(conn, library, dataset, entry, local_runs, foreign, summ
     kept = None
     for row in rows:
         if kept is not None and kept["layer_kind"] == row["layer_kind"] and row["start_sample"] < kept["end_sample"]:
-            if (kept["id"] in added) != (row["id"] in added):
-                loser = kept if kept["id"] in added else row
-            elif row["id"] in added:
+            if (kept["id"] in changed_ids) != (row["id"] in changed_ids):
+                loser = kept if kept["id"] in changed_ids else row
+            elif row["id"] in changed_ids:
                 loser = min(kept, row, key=lambda r: r["id"])
             else:
                 loser = None
@@ -210,9 +223,9 @@ def _import_regions(conn, library, dataset, entry, local_runs, summary):
         matched = pool[_region_key(item)]
         if matched:
             row = matched.pop(0)
-            if item["status"] == "retracted" and row["status"] == "active":
-                conn.execute("UPDATE review_region SET status = 'retracted', retracted_at = ? WHERE id = ?",
-                             (item.get("retracted_at"), row["id"]))
+            if (item["status"], item.get("retracted_at")) != (row["status"], row["retracted_at"]):
+                conn.execute("UPDATE review_region SET status = ?, retracted_at = ? WHERE id = ?",
+                             (item["status"], item.get("retracted_at"), row["id"]))
             summary["regions_existing"] += 1
             continue
         run = local_runs.get(item["target_run"])

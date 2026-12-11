@@ -23,6 +23,131 @@ def dataset_of(imported):
     return imported["library"].run_dataset(imported["result"]["run_id"])
 
 
+@pytest.mark.parametrize("local_action", ["undo", "restore", "uncertain", "exclude"])
+@pytest.mark.parametrize("source_update", [False, True])
+def test_import_preserves_local_retirement(imported, events, tmp_path, local_action, source_update):
+    source = imported["library"]
+    if local_action in ("uncertain", "exclude"):
+        original = review.add_mark(source, events, local_action, 1100, 1110, "source")
+    else:
+        original = review.apply_edit(source, events, "delete", "source", remove=[(1100, 1110)])
+    other = Library(str(tmp_path / "local-retirement"))
+    try:
+        run = import_package(imported["package"], other)
+        layer = next(item["layer_id"] for item in run["layers"] if item["name"] == "events")
+        records.import_records(other, records.export_records(source, str(tmp_path)))
+        target = other.list_corrections(other.layer_dataset(layer).id)[0]["id"]
+        if local_action == "undo":
+            log = review.undo(other, target, "local")
+        elif local_action == "restore":
+            log = review.restore_original(other, layer, 1100, 1110, "local")[0]
+        else:
+            log = review.remove_mark(other, target, "local")
+        if source_update:
+            retired = review.undo(source, original, "source")
+            review.revive(source, retired, "source")  # New causal rows still cannot override local retirement.
+        exported = records.export_records(source, str(tmp_path))
+        for _ in range(2):
+            records.import_records(other, exported)
+            saved = other.get_correction(target)
+            assert (saved["status"], saved["superseded_by"]) == ("superseded", log)
+    finally:
+        other.close()
+
+
+@pytest.mark.parametrize("source_update", [False, True])
+def test_import_preserves_local_replacement_link_for_later_undo(imported, events, tmp_path, source_update):
+    source = imported["library"]
+    original = review.apply_edit(source, events, "relabel", "source", remove=[(1100, 1110)], add=[(1100, 1110, "source")])
+    other = Library(str(tmp_path / "local-replacement"))
+    try:
+        run = import_package(imported["package"], other)
+        layer = next(item["layer_id"] for item in run["layers"] if item["name"] == "events")
+        records.import_records(other, records.export_records(source, str(tmp_path)))
+        target = other.list_corrections(other.layer_dataset(layer).id)[0]["id"]
+        local = review.apply_edit(other, layer, "relabel", "local", remove=[(1100, 1110)], add=[(1100, 1110, "local")])
+        if source_update:
+            review.undo(source, original, "source")
+        exported = records.export_records(source, str(tmp_path))
+        for _ in range(2):
+            result = records.import_records(other, exported)
+            assert other.get_correction(target)["superseded_by"] == local
+            assert result["corrections_conflicts"] == 0
+        review.undo(other, local, "local")
+        assert other.get_correction(target)["status"] == "active"
+        assert review.effective(other, layer)[0].rows[0].label == "source"
+    finally:
+        other.close()
+
+
+def test_known_tradeoff_reimport_overwrites_local_review_region_retraction(imported, events, tmp_path):
+    source = imported["library"]
+    review.add_review_region(source, events, 1000, 2000, "complete", "events_only", "source")
+    exported = records.export_records(source, str(tmp_path))
+    other = Library(str(tmp_path / "region-tradeoff"))
+    try:
+        run = import_package(imported["package"], other)
+        dataset = other.run_dataset(run["run_id"])
+        records.import_records(other, exported)
+        target = other.list_review_regions(dataset.id)[0]["id"]
+        review.set_review_region(other, target, False)
+        records.import_records(other, exported)
+        saved = other.get_review_region(target)
+        assert (saved["status"], saved["retracted_at"]) == ("active", None)
+    finally:
+        other.close()
+
+
+def test_incremental_import_reactivates_replaced_correction_after_undo(imported, events, tmp_path):
+    library = imported["library"]
+    first = review.apply_edit(library, events, "relabel", "tester", remove=[(1100, 1110)], add=[(1100, 1110, "new")])
+    second = review.apply_edit(library, events, "delete", "tester", remove=[(1100, 1110)])
+    other = Library(str(tmp_path / "undo-import"))
+    try:
+        run = import_package(imported["package"], other)
+        dataset = other.run_dataset(run["run_id"])
+        # Shift local ids to verify superseded_by is translated, not copied.
+        other.add_correction(dataset.id, "event", 10, 20, "comment", "local")
+        records.import_records(other, records.export_records(library, str(tmp_path)))
+        review.undo(library, second, "tester")
+        newer = records.export_records(library, str(tmp_path))
+        for _ in range(2):
+            records.import_records(other, newer)
+            active = [r for r in other.list_corrections(dataset.id) if r["events"] is not None]
+            assert [(r["action"], r["events"]) for r in active] == [("relabel", library.get_correction(first)["events"])]
+            source = newer["datasets"][0]["corrections"]
+            # list_corrections excludes log rows; raw export includes the undo record.
+            exported = records.export_records(other, str(tmp_path))["datasets"][0]["corrections"]
+            target = [r for r in exported if r["actor_name"] == "tester"]
+            mapping = {s["id"]: t["id"] for s, t in zip(source, target)}
+            assert len(target) == len(source)
+            assert [(t["status"], t["superseded_by"]) for t in target] == [
+                (s["status"], mapping.get(s["superseded_by"])) for s in source]
+    finally:
+        other.close()
+
+
+def test_incremental_import_restores_retracted_review_region(imported, events, tmp_path):
+    library = imported["library"]
+    region = review.add_review_region(library, events, 1000, 2000, "complete", "events_only", "tester")
+    other = Library(str(tmp_path / "region-import"))
+    try:
+        run = import_package(imported["package"], other)
+        dataset = other.run_dataset(run["run_id"])
+        records.import_records(other, records.export_records(library, str(tmp_path)))
+        for active in (False, True):
+            review.set_review_region(library, region, active)
+            exported = records.export_records(library, str(tmp_path))
+            for _ in range(2):
+                records.import_records(other, exported)
+                rows = other.list_review_regions(dataset.id, active_only=False)
+                assert len(rows) == 1
+                original = library.get_review_region(region)
+                assert (rows[0]["status"], rows[0]["retracted_at"]) == (original["status"], original["retracted_at"])
+    finally:
+        other.close()
+
+
 # ------------------------------------------------------------------ 审核区间
 def test_review_region_is_stored_with_its_run_and_can_be_retracted(imported, events):
     library, run_id = imported["library"], imported["result"]["run_id"]
@@ -329,6 +454,11 @@ def test_import_keeps_the_local_correction_where_the_two_disagree(imported, even
         dataset = other.run_dataset(new_run)
         assert [(row["action"], row["actor_name"]) for row in other.list_corrections(dataset.id)] == \
             [("relabel", "Lab mate")]                                             # 本地的算数，导入的留作记录
+        assert len(other.list_corrections(dataset.id, active_only=False)) == 2
+        again = records.import_records(other, exported)
+        assert again["corrections_added"] == 0
+        assert [(row["action"], row["actor_name"]) for row in other.list_corrections(dataset.id)] == \
+            [("relabel", "Lab mate")]                                             # 状态同步不能复活冲突断言
         assert len(other.list_corrections(dataset.id, active_only=False)) == 2
     finally:
         other.close()

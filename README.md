@@ -164,13 +164,13 @@ NPA3/
 分支 `npa4`，版本 `4.0.0a1`。新的 Spikes Detector 是一个审核工作台：AI 助手在 NPA 之外写识别算法，把结果作为图层推进来；你在程序里浏览、对比、修改、标出看过的范围；你的修改保存下来，下一版结果推进来时自动与它比对。只支持 LDA 的 TDMS 文件，其他格式仍打开原来的 Spikes Detector。
 
 - 使用说明：新 Spikes Detector 窗口右上角的 `?`。
-- 连接 AI：安装 `requirements-mcp.txt`，在 AI 客户端里把 `npa_mcp.py` 配成 MCP 服务器，在窗口里打开 `AI link`。
+- 连接 AI：点击 `AI link` → `Connect your AI`，打开链接，复制 Claude Desktop / Claude Code / Codex 的配置；面板检查 MCP 依赖，缺少时可复制安装命令。配置后重启 AI 客户端，再复制面板里的中文开场白。先讨论识别方案，再让 AI 在外部运行并推入结果；检查修改后告诉 AI，它会读取修正并推新版。新版自动与上一版一起显示，在 Check 查看比对；满意后点 `Save version…` 起名、写备注并确认保留。
 - 逐项变化：`CHANGELOG.md`。设计文档：`docs/superpowers/specs/`。
 
 Branch `npa4`, version `4.0.0a1`. The new Spikes Detector is a review workbench: an AI assistant writes detection algorithms outside NPA and pushes the results in as layers; you browse, compare and correct them in the program and mark what you have reviewed; your corrections are kept, and the next version of the results is checked against them automatically. LDA TDMS files only; other formats still open the previous Spikes Detector.
 
 - Guide: the `?` button at the top right of the new Spikes Detector window.
-- Connecting an AI: install `requirements-mcp.txt`, register `npa_mcp.py` as an MCP server in the AI client, and turn on `AI link` in the window.
+- Connecting an AI: open `AI link → Connect your AI`, enable the link and copy the setup for Claude Desktop, Claude Code or Codex. The panel checks MCP dependencies and supplies an install command if needed. Restart your client, then copy the opening message. Discuss detection first; the AI runs externally and pushes results. Correct mistakes, tell your AI to read the corrections, then compare the next version in Check. New results appear beside the previous version automatically. Use `Save version…` to name, annotate and confirm the version you want to keep.
 - Changes item by item: `CHANGELOG.md`. Design documents: `docs/superpowers/specs/`.
 
 ## 版本信息 | Version Information

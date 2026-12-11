@@ -541,7 +541,26 @@ gui/components/spikes_detector/
 | 5 | 审核区间撤回后又恢复，增量导入无法恢复为有效 | 状态双向同步。已知取舍：审核区间没有日志，在本库撤回了导入来的区间后，再导入旧的导出文件会把它恢复；用测试 `test_known_tradeoff_reimport_overwrites_local_review_region_retraction` 固定 |
 | 6 | 运行缺少某种图层时，标了不确定 / 在排除区间里的断言被判"没覆盖到"而不是"不参加" | 与有图层时一样，"不参加"优先 |
 
-测试：全量 504 通过（含 0072 的 T7 只读真实数据测试）。
+测试：全量 504 通过（含 0072 的 T7 只读真实数据测试）。提交 `b1b999d`。
+
+### 8.8 AI 协作循环的可用性（2026-12-11）
+
+用户要把"载入 → 连接 AI → 讨论识别 → AI 推结果 → 检查修改 → AI 读修改推新版 → 反复 → 满意后保存版本"这条循环当晚就实际用起来。Antigravity 用合成数据逐步截图走查，找到两处阻塞（程序里没有连接 AI 的说明；MCP 说明引用 AI 读不到的文档、内联的运行包骨架缺必填的 `params`）和几处明显不便（Check 页文字被截断、推入后图层不自动显示、看不出 AI 是否读过修改、确认运行藏在右键里且不能命名）。Codex 实现，Antigravity 复核（无阻塞，6 处细节已修）。
+
+| 改动 | 位置 |
+|---|---|
+| `AI link` 打开 Connect your AI 面板：状态、Claude Desktop / Claude Code / Codex 三种配置（真实路径，一键复制）、MCP 依赖检查与安装命令、给 AI 的中文开场白 | `ai_connection.py`（新）、`window.py`、`top_bar.py` |
+| MCP 说明自足：内联完整 `npa-run-package/1` 骨架和循环说明；测试用说明里的骨架构造运行包并通过校验 | `api/mcp_adapter.py`、`tests/test_spikes_ai_workflow.py` |
+| 看得出 AI 在不在：最近一次外部调用、最近一次读修正（只认 `list_corrections`、`check_run` 和含修正的 `get_event`），按数据集区分 | `api/service.py`（`activity`）、`window.py` |
+| 新版本推入后自动显示，与上一版上下对比，同类图层最多显示两版 | `window.py`（`_on_run_added`） |
+| Check 页筛选和容差分两行，右栏 320 px | `check_panel.py`、`window.py` |
+| 分阶段的下一步提示；运行卡片显示 latest、AI 的改动说明、"vs your corrections" 小结；左栏底部"修改是否已被 AI 读取" | `window.py`、`results_panel.py`、`session.py` |
+| `Save version…`：名称、备注，复用"确认运行"；`More → Saved versions only`；只允许用户 | `save_version.py`（新）、`api/service.py`、`core/analysis/store.py` |
+| 分析库第 3 版：`run` 加可空列 `saved_name`、`saved_note`；升级前备份 `library.sqlite.v2.bak`；导出记录带这两个字段（格式号仍为 `npa-records/1`） | `store.py`、`model.py`、`records.py` |
+
+与原设计的出入：第 3 期草稿原打算用库第 3 版，现在第 3 版已被保存版本占用，第 3 期顺延。
+
+测试：全量 515 通过（含 T7 只读真实数据测试）。真实 AI 客户端的连接和真实屏幕上的效果等用户验收。
 
 ---
 

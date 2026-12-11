@@ -80,9 +80,12 @@ class Run:
     note: Any
     manifest_sha256: str
     layers: list = field(default_factory=list)
+    saved_name: Optional[str] = None
+    saved_note: Optional[str] = None
 
     def to_api(self):
         return {"run_id": self.id, "title": self.title, "status": self.status,
+                "saved_name": self.saved_name, "saved_note": self.saved_note,
                 "execution_mode": self.execution_mode,
                 "actor": {"kind": self.actor_kind, "name": self.actor_name},
                 "reproducible": bool(self.reproducible), "executed_at": self.executed_at,

@@ -107,6 +107,10 @@ class RunView:
     status: str = "draft"              # "draft" | "confirmed" | "archived"
     confirmed_by: Optional[str] = None
     confirmed_at: Optional[str] = None
+    saved_name: Optional[str] = None
+    saved_note: Optional[str] = None
+    own_corrections: int = 0
+    other_check: Optional[dict] = None
 
     @property
     def archived(self):
@@ -115,19 +119,27 @@ class RunView:
     @property
     def display_title(self):
         """The title as the run list shows it: a tick when the user confirmed the run."""
-        return ("✓ " if self.confirmed_by else "") + self.title + (" (archived)" if self.archived else "")
+        return ("Saved · " if self.confirmed_by else "") + (self.saved_name or self.title) + (" (archived)" if self.archived else "")
 
     @property
     def check_text(self):
         """Short summary for the run list, e.g. "12 agree · 3 differ · 1 to rule"."""
-        if not self.check:
+        return self._check_text(self.check)
+
+    @property
+    def other_check_text(self):
+        return self._check_text(self.other_check)
+
+    @staticmethod
+    def _check_text(counts):
+        if not counts or not any(counts.values()):
             return ""
-        differ = self.check.get("disagree", 0) + self.check.get("label_differs", 0)
-        parts = [f"{self.check.get('agree', 0)} agree"]
+        differ = counts.get("disagree", 0) + counts.get("label_differs", 0)
+        parts = [f"{counts.get('agree', 0)} agree"]
         if differ:
             parts.append(f"{differ} differ")
-        if self.check.get("needs_ruling"):
-            parts.append(f"{self.check['needs_ruling']} to rule")
+        if counts.get("needs_ruling"):
+            parts.append(f"{counts['needs_ruling']} to rule")
         return " · ".join(parts)
 
     @property
@@ -139,6 +151,10 @@ class RunView:
 
     def tooltip(self):
         lines = [self.title, f"Stored {self.created_at}", self.subtitle]
+        if self.saved_name:
+            lines.append("Saved name: " + self.saved_name)
+        if self.saved_note:
+            lines.append("Saved note: " + self.saved_note)
         if self.confirmed_by:
             lines.append(f"Confirmed by {self.confirmed_by}, {self.confirmed_at}")
         if self.archived:
@@ -347,19 +363,36 @@ class Session:
                                      actor_kind=run.actor_kind, actor_name=run.actor_name,
                                      reproducible=run.reproducible, created_at=run.created_at, note=run.note,
                                      params=run.params, layers=layers, status=run.status,
-                                     confirmed_by=run.confirmed_by, confirmed_at=run.confirmed_at))
+                                     confirmed_by=run.confirmed_by, confirmed_at=run.confirmed_at,
+                                     saved_name=run.saved_name, saved_note=run.saved_note))
         if self.active_id not in self._layers:
             self.active_id, self.selected, self._order = None, None, None
         self.refresh_checks()
         return [run.id for run in self.runs if run.id not in known]
 
+    @property
+    def latest_run(self):
+        return next((run for run in reversed(self.runs) if not run.archived), None)
+
     def refresh_checks(self):
         """Compare every run with the user's corrections (design doc 3.5) for the summaries in the run list."""
         if self.dataset is None:
             return
-        corrected = any(row["events"] is not None for row in self.library.list_corrections(self.dataset.id))
+        active = self.library.list_corrections(self.dataset.id)
+        corrected = any(row["events"] is not None for row in active)
         for run in self.runs:                            # 归档的运行不参加比对
-            run.check = review.check_run(self.library, run.id)["counts"] if corrected and not run.archived else None
+            run.own_corrections = sum(row["target_run_id"] == run.id for row in active)
+            result = review.check_run(self.library, run.id) if corrected and not run.archived else None
+            run.check = result["counts"] if result else None
+            run.other_check = None
+            if result and run.own_corrections:
+                own_ids = {row["id"] for row in active if row["target_run_id"] == run.id}
+                run.other_check = {}
+                for layer in result["layers"]:
+                    for item in layer["results"]:
+                        if item["id"] not in own_ids:
+                            verdict = item["verdict"]
+                            run.other_check[verdict] = run.other_check.get(verdict, 0) + 1
 
     # ------------------------------------------------------------ runs: confirm, archive (2E)
     def set_run_state(self, run_id, action):

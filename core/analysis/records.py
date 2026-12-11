@@ -52,8 +52,9 @@ def _dataset_records(library, dataset):
          "retracted_at": row["retracted_at"]}
         for row in library.list_review_regions(dataset.id, active_only=False)]
     states = [{"manifest_sha256": run.manifest_sha256, "title": run.title, "status": run.status,
+               "saved_name": run.saved_name, "saved_note": run.saved_note,
                "confirmed_by": run.confirmed_by, "confirmed_at": run.confirmed_at}
-              for run in runs if run.status != "draft" or run.confirmed_by]
+              for run in runs if run.status != "draft" or run.confirmed_by or run.saved_name]
     return states, corrections, regions
 
 
@@ -117,6 +118,10 @@ def _import_runs(conn, entry, local_runs, summary):
             summary["runs_missing"] += 1
             continue
         changed = False
+        if item.get("saved_name") and not run.saved_name:
+            conn.execute("UPDATE run SET saved_name = ?, saved_note = ? WHERE id = ?",
+                         (item["saved_name"], item.get("saved_note"), run.id))
+            changed = True
         if item.get("confirmed_by") and not run.confirmed_by:
             conn.execute("UPDATE run SET confirmed_by = ?, confirmed_at = ?, status = CASE status WHEN 'archived'"
                          " THEN 'archived' ELSE 'confirmed' END WHERE id = ?",

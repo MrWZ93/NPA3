@@ -5,6 +5,8 @@ corrected and reviewed here (phase 2). The built-in Threshold / CUSUM detection,
 selection stay in the classic window (phase-1 design 7.9).
 """
 import os
+import time
+from datetime import datetime
 
 import numpy as np
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
@@ -20,6 +22,8 @@ from gui import APP_VERSION
 from gui.styles import UI, button_css, dialog_style
 
 from .check_panel import CheckPanel
+from .ai_connection import ConnectAIDialog
+from .save_version import SaveVersionDialog
 from .events_table import EventsPanel
 from .inspect_panel import InspectPanel
 from .modules.help_dialog import help_button
@@ -88,6 +92,7 @@ class SpikesWorkbench(QDialog):
     classic_requested = pyqtSignal()
     _navigate = pyqtSignal(object)          # from request threads to the GUI thread
     _run_added = pyqtSignal(object)
+    _activity = pyqtSignal(object)
 
     def __init__(self, parent=None, library=None, config=None, bridge_config_dir=None, bridge_port=None):
         super().__init__(parent)
@@ -106,6 +111,11 @@ class SpikesWorkbench(QDialog):
                        else Bridge(self.service, config_dir=bridge_config_dir, port=bridge_port))
         self.service.navigate_handler = self._navigate.emit
         self.service.on_run_added = self._run_added.emit
+        self.service.on_activity = self._activity.emit
+        self._edit_times = {}
+        self._edit_revisions = {}
+        self.connect_dialog = None
+        self._link_started = 0
         self._loader = None
         self._status = "none"
         self._notice = None
@@ -140,7 +150,7 @@ class SpikesWorkbench(QDialog):
         center.setSizes([520, 220])
 
         right = QWidget()
-        right.setMinimumWidth(270)
+        right.setMinimumWidth(320)
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(8, 8, 10, 8)
         right_layout.setSpacing(8)
@@ -172,6 +182,9 @@ class SpikesWorkbench(QDialog):
         self.page_group.idClicked.connect(self._show_page)
         # 内置检测、台阶识别、手动标记留在旧窗口里（第 1 期设计文档 7.9）
         # 没有选中事件也能用的两个修改工具（第 2 期 2D）
+        separator = QFrame()
+        separator.setFrameShape(QFrame.Shape.HLine)
+        right_layout.addWidget(separator)
         tools_row = QHBoxLayout()
         tools_row.setSpacing(4)
         self.add_btn = QPushButton("Add event")
@@ -196,10 +209,11 @@ class SpikesWorkbench(QDialog):
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setStretchFactor(2, 0)
-        self.splitter.setSizes([230, 760, 290])
+        self.splitter.setSizes([270, 690, 320])
         root.addWidget(self.splitter, 1)
 
         self.guide = QLabel("")
+        self.guide.setWordWrap(True)
         self.guide.setObjectName("spikesGuide")
         self.guide.setStyleSheet(f"#spikesGuide {{ background: {UI['surface']}; border-top: 1px solid {UI['border']};"
                                  f" color: {UI['muted']}; font-size: 12px; padding: 6px 12px; }}")
@@ -216,6 +230,9 @@ class SpikesWorkbench(QDialog):
         self.top.range_changed.connect(self._set_range)
         self.top.range_step.connect(lambda delta: self._set_range(self.session.range_index + delta))
         self.top.ai_link_toggled.connect(self.set_ai_link)
+        self.top.ai_setup_requested.connect(self.open_ai_setup)
+        self._activity.connect(self._on_activity)
+        self.results.save_requested.connect(self.save_version)
         self.results.visibility_changed.connect(self._on_visibility)
         self.results.active_requested.connect(self.set_active_layer)
         self.results.show_only_requested.connect(self._show_only)
@@ -482,7 +499,8 @@ class SpikesWorkbench(QDialog):
             self.notify(str(error))
             return
         self.after_edit()
-        self.notify(("This run's result accepted" if accept else "Your correction kept") + " · Undo with ⌘Z / Ctrl+Z")
+        self.notify(("This run's result accepted" if accept else "Your correction kept")
+                    + " · saved · your AI can read it · Undo with ⌘Z / Ctrl+Z")
 
     def goto_event_id(self, event_id):
         """Select a stored event by id (used by Inspect links and by navigate)."""
@@ -560,12 +578,13 @@ class SpikesWorkbench(QDialog):
         self.after_edit()
         text = done(result) if callable(done) else done
         if text:
-            self.notify(f"{text} · Undo with ⌘Z / Ctrl+Z")
+            self.notify(f"{text} · saved · your AI can read it · Undo with ⌘Z / Ctrl+Z")
         return result
 
     def after_edit(self):
         """Corrections changed: redraw lanes, table, Inspect and the Gallery without resetting filters."""
         self.results.sync()
+        self._refresh_collaboration()
         self.events.refresh_after_edit()
         self.trace.refresh_layers()
         self.trace.ensure_selected_visible()
@@ -764,12 +783,7 @@ class SpikesWorkbench(QDialog):
         if run is None:
             return False
         if action == "confirm" and ask:
-            answer = QMessageBox.question(
-                self, "Confirm run",
-                f"Confirm “{run.title}” as the result you accept for this recording?\n\n"
-                f"It is recorded with your name ({self.session.user_name}) and the time, and can be taken back.")
-            if answer != QMessageBox.StandardButton.Yes:
-                return False
+            return self.save_version(run_id)
         try:
             self.session.set_run_state(run_id, action)
         except EditFailed as error:
@@ -779,6 +793,26 @@ class SpikesWorkbench(QDialog):
         self.notify({"confirm": f"Confirmed: {run.title}", "unconfirm": f"Confirmation removed: {run.title}",
                      "archive": f"Archived: {run.title} — More ▾ → Show archived runs brings it back into view",
                      "unarchive": f"Back from the archive: {run.title}"}[action])
+        return True
+
+    def save_version(self, run_id=None, values=None):
+        run_id = run_id or (self.session.active.run_id if self.session.active else None)
+        run = next((r for r in self.session.runs if r.id == run_id and not r.archived), None)
+        if run is None:
+            return False
+        if values is None:
+            dialog = SaveVersionDialog(run, self)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return False
+            values = (dialog.name.text(), dialog.note.toPlainText())
+        try:
+            self.service.save_version(run_id, *values, actor_name=self.session.user_name)
+        except ApiError as error:
+            self.notify(error.message)
+            return False
+        self.session.refresh_runs()
+        self._runs_changed()
+        self.notify(f"Saved version: {values[0]}")
         return True
 
     def set_show_archived(self, on):
@@ -893,7 +927,34 @@ class SpikesWorkbench(QDialog):
             self.gallery.reload_layer()
 
     # ------------------------------------------------------------ guidance
+    def _refresh_collaboration(self):
+        dataset = self.session.dataset
+        self._correction_count, self._ai_read = 0, False
+        if dataset is None:
+            self.results.correction_status.setText("")
+            return
+        rows = self.library.raw_corrections(dataset.id)
+        revision = max((r["id"] for r in rows), default=0)
+        fingerprint = dataset.fingerprint
+        latest = max((datetime.fromisoformat(r["created_at"]).timestamp() for r in rows), default=0)
+        if fingerprint in self._edit_revisions and self._edit_revisions[fingerprint] != revision:
+            self._edit_times[fingerprint] = time.time()
+        self._edit_revisions[fingerprint] = revision
+        latest = max(latest, self._edit_times.get(fingerprint, 0))
+        self._correction_count = sum(r["status"] == "active" for r in rows)
+        read = self.service.activity(fingerprint)["corrections_read"]
+        self._ai_read = bool(read and read >= latest)
+        if not self._correction_count:
+            text = "No corrections yet"
+        elif self._ai_read:
+            text = f"AI read your corrections at {datetime.fromtimestamp(read):%H:%M}"
+        else:
+            noun = "correction" if self._correction_count == 1 else "corrections"
+            text = f"{self._correction_count} {noun} · AI has not read them yet"
+        self.results.correction_status.setText(text)
+
     def _update_guide(self):
+        self._refresh_collaboration()
         if self._notice:
             self.guide.setText(self._notice)
             return
@@ -903,7 +964,27 @@ class SpikesWorkbench(QDialog):
             key = "none"
         else:
             key = self.session.guide_state()
-        self.guide.setText(GUIDE[key])
+        text = GUIDE[key]
+        if self._status == "linked":
+            latest = self.session.latest_run
+            if latest is None and self.session.archived_count:
+                text = "All runs are archived. Retrieve them in More → Show archived runs."
+            elif not self.session.runs:
+                text = ("Discuss with your AI how to detect the signals; its results will appear on the left."
+                        if self.bridge.running else "Connect your AI (AI link) and ask it to look at this recording.")
+            elif latest is not None and latest.confirmed_by:
+                text = f"Saved “{latest.saved_name or latest.title}”. Keep refining with your AI, or open another recording."
+            elif self._correction_count:
+                counts = latest.check or {}
+                if counts.get("agree") and counts["agree"] == sum(counts.values()):
+                    text = f"All your corrections agree with v{self.session.runs.index(latest) + 1}. Save it as a version when you're happy."
+                elif not self._ai_read:
+                    text = "When you're done, tell your AI you've finished checking — it can read your corrections."
+                else:
+                    text = "Discuss the corrections with your AI; compare its next version in Check."
+            else:
+                text = "Check the events. Fix mistakes: 1–9 relabel · Del not an event · Add event for a miss."
+        self.guide.setText(text)
 
     def notify(self, text, milliseconds=8000):
         """Show a temporary message in the guide line."""
@@ -941,22 +1022,55 @@ class SpikesWorkbench(QDialog):
 
     def _on_run_added(self, result):
         if self.session.linked and result.get("dataset") == self.session.dataset.fingerprint:
+            previous = self.session.active
             new = self.refresh_runs()
             added = [run for run in self.session.runs if run.id in new]
             if added:
-                text = f"New run: {added[-1].title} — tick its layers on the left to show them."
-                if added[-1].check_text:                 # 与已有修正的比对小结
-                    text += f" Against your corrections: {added[-1].check_text} (see Check)."
+                run = added[-1]
+                intervals = [l for l in run.layers if l.storage == "interval"]
+                preferred = previous.kind if previous is not None and previous.visible else "event"
+                candidates = [l for l in intervals if l.kind == preferred] or [l for l in intervals if l.kind == "event"] or intervals
+                if candidates:
+                    chosen = candidates[0]
+                    old = previous if previous and previous.visible and previous.kind == chosen.kind else next(
+                        (l for l in reversed(self.session.all_layers()) if l.visible and l.kind == chosen.kind and l.run_id != run.id), None)
+                    for layer in self.session.all_layers():
+                        if layer.storage == "interval" and layer.kind == chosen.kind:
+                            self.session.set_visible(layer.id, layer.id == chosen.id or (old is not None and layer.id == old.id))
+                    self.set_active_layer(chosen.id)
+                    self.trace.refresh_layers()
+                    self.results.sync()
+                counts = run.check or {}
+                text = (f"New version v{len(self.session.runs)}: {counts.get('agree', 0)} agree · "
+                        f"{counts.get('disagree', 0) + counts.get('label_differs', 0)} differ · "
+                        f"{counts.get('needs_ruling', 0)} to rule — see Check." if counts else
+                        f"New version v{len(self.session.runs)}: check the events and fix any mistakes.")
                 self.notify(text, 15000)
-            self.check.reload_runs()
+            self.check.reload_runs(prefer=added[-1].id if added else None)
             self.review.reload()
+
+    def open_ai_setup(self):
+        if self.connect_dialog is not None and self.connect_dialog.isVisible():
+            self.connect_dialog.raise_()
+            return self.connect_dialog
+        self.connect_dialog = ConnectAIDialog(self)
+        self.connect_dialog.show()
+        return self.connect_dialog
+
+    def _on_activity(self, activity):
+        if self.bridge.running and activity["time"] >= self._link_started:
+            self.top.ai_btn.setText(f"AI: {activity['actor_name']} · {datetime.fromtimestamp(activity['time']):%H:%M}")
+        if self.connect_dialog is not None:
+            self.connect_dialog.refresh()
+        self._update_guide()
 
     def set_ai_link(self, on):
         try:
             if on:
+                if not self.bridge.running:
+                    self._link_started = time.time()
                 info = self.bridge.start()
                 self.top.set_ai_link(True, info["port"])
-                self.notify(f"AI link is on (local port {info['port']}). Your AI assistant can now read this file and push results.")
             else:
                 self.bridge.stop()
                 self.top.set_ai_link(False)
@@ -967,6 +1081,7 @@ class SpikesWorkbench(QDialog):
         if self.config is not None:
             self.config.update_config(CONFIG_AI_LINK, bool(on))
         self._publish_focus()
+        self._clear_notice()
 
     def _publish_focus(self):
         if not self.isVisible() or self._status != "linked":

@@ -130,7 +130,7 @@ def test_open_file(loaded, lda, imported):
     assert w.top.range_combo.count() == 5 and w.top.range_combo.itemText(0) == "Whole recording · 4.0 s"
     assert not w.top.prev_btn.isEnabled() and w.top.next_btn.isEnabled()
     assert w.results.stack.currentWidget() is w.results.tree and len(w.results._items) == 4
-    assert w.guide.text() == GUIDE["no_layers_shown"]
+    assert w.guide.text() == "Check the events. Fix mistakes: 1–9 relabel · Del not an event · Add event for a miss."
     assert w.trace.ax_trace.get_xlim() == pytest.approx((0.0, 4.0)) and w.trace.ax_trace.get_ylabel() == "Membrane Current (pA)"
     assert w.trace.view_samples() == (0, 4000)
     focus = w.service.get_focus()["open_file"]
@@ -166,7 +166,7 @@ def test_ticking_a_layer_draws_a_lane(loaded, imported, app):
     w.trace.canvas.draw()
     assert [lane.n_visible for lane in lanes(w)] == [3, 3] and not lanes(w)[0].merged
     assert w.session.active_id == layers["events"]                          # 第一个勾上的事件图层自动列进表格
-    assert w.events.model.rowCount() == 3 and w.guide.text() == GUIDE["no_selection"]
+    assert w.events.model.rowCount() == 3 and w.guide.text() == "Check the events. Fix mistakes: 1–9 relabel · Del not an event · Add event for a miss."
     tree_item(w, layers["baseline"]).setCheckState(0, Qt.CheckState.Checked)
     assert sum(1 for line in w.trace.ax_trace.get_lines() if getattr(line, "_npa_layer", False)) == 2   # 两段基线
     assert w.session.active_id == layers["events"]                          # 曲线图层不会成为活动图层
@@ -200,7 +200,7 @@ def test_active_layer_fills_the_table(loaded, imported, app):
     assert [model.data(model.index(1, c)) for c in range(6)] == ["2", "1.5000", "20.000", "step", "", "12.5"]
     assert w.events.subtitle.full_text() == "test run / events · 3 events"
     assert [w.events.label_combo.itemText(i) for i in range(3)] == ["All labels", "spike  (1)", "step  (2)"]
-    assert w.guide.text() == GUIDE["no_selection"]
+    assert w.guide.text() == "Check the events. Fix mistakes: 1–9 relabel · Del not an event · Add event for a miss."
     w.results.tree.itemClicked.emit(tree_item(w, layers["baseline"]), 0)                   # 曲线图层不能当活动图层
     assert w.session.active_id == layers["events"]
 
@@ -236,7 +236,7 @@ def test_unticking_the_active_layer_moves_the_table_to_another_shown_layer(loade
     click_layer(w, layers["events"])
     assert w.session.active_id == layers["subevents"]
     click_layer(w, layers["subevents"])
-    assert w.session.active_id is None and w.guide.text() == GUIDE["no_layers_shown"]
+    assert w.session.active_id is None and w.guide.text() == "Check the events. Fix mistakes: 1–9 relabel · Del not an event · Add event for a miss."
 
 
 def test_clicking_the_name_makes_the_layer_active(loaded, imported, app):
@@ -314,7 +314,7 @@ def test_selection_is_shared_by_table_trace_zoom_and_inspect(loaded, imported, a
     w, layers = loaded, imported["layers"]
     w.set_active_layer(layers["events"])
     w.events.table.selectRow(1)                                           # 在表格里点第二行
-    assert w.session.selected == 1 and w.guide.text() == GUIDE["event_selected"]
+    assert w.session.selected == 1 and w.guide.text() == "Check the events. Fix mistakes: 1–9 relabel · Del not an event · Add event for a miss."
     assert w.inspect.stack.currentIndex() == 1 and w.inspect.label.text() == "step"
     assert w.inspect.position.text() == "Event 2 of 3" and w.inspect.timing.text() == "1.5000 s · 20 ms"
     assert w.inspect.samples.text() == "samples 1,500 – 1,520"
@@ -468,8 +468,8 @@ def test_import_run_from_the_window(loaded, make_package):
     result = w.import_package(directory)
     assert result["already_existed"] is False
     assert [run.title for run in w.session.runs] == ["test run", "second version"] and len(w.results._items) == 8
-    assert w.results.tree.topLevelItem(0).text(0) == "second version"     # 新的在上面
-    assert w.guide.text().startswith("New run: second version")
+    assert w.results.tree.topLevelItem(0).text(0) == "second version · latest"     # 新的在上面
+    assert w.guide.text().startswith("New version v2:")
     assert w.import_package(directory)["already_existed"] is True
     assert w.guide.text() == "This run was already in the library."
 
@@ -494,11 +494,12 @@ def test_ai_link_is_off_until_switched_on(loaded, imported, tmp_path, app):
     assert not w.bridge.running and w.top.ai_btn.text() == "AI link: Off"
     assert not os.path.exists(tmp_path / "config" / "bridge.json")
     w.top.ai_btn.click()
-    assert w.bridge.running and w.top.ai_btn.text() == f"AI link: On · port {w.bridge.port}"
+    w.connect_dialog.toggle.click()
+    assert w.bridge.running and w.top.ai_btn.text() == "AI link: waiting"
     assert os.path.exists(tmp_path / "config" / "bridge.json")
     status, payload = call(w, "get_focus")
     assert status == 200 and payload["result"]["open_file"]["dataset"] == imported["result"]["dataset"]
-    w.top.ai_btn.click()
+    w.connect_dialog.toggle.click()
     assert not w.bridge.running and not os.path.exists(tmp_path / "config" / "bridge.json")
 
 
@@ -510,8 +511,8 @@ def test_run_pushed_over_the_local_interface_appears(loaded, make_package, app):
     assert status == 200 and payload["result"]["run_id"].startswith("R_")
     app.processEvents()                                                   # 信号排队回到界面线程
     assert [run.title for run in w.session.runs] == ["test run", "pushed by AI"]
-    assert w.guide.text().startswith("New run: pushed by AI")
-    assert not any(layer.visible for layer in w.session.all_layers())     # 不自动显示，由用户勾选
+    assert w.guide.text().startswith("New version v2:")
+    assert w.session.active.kind == "event" and w.session.active.visible  # 新结果立即可检查
 
 
 def test_navigate_over_the_local_interface(loaded, imported, app):

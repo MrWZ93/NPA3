@@ -55,7 +55,7 @@ def test_run_list_and_check_page_show_how_each_run_agrees(two):
     w.edit_relabel("event")                                  # 第二套在这里也叫 event
     w.select_event(2)
     w.edit_not_event()                                       # [3200,3290)：第二套没有 → 一致
-    assert sub_text(w, run1).endswith("0 agree · 2 differ") and sub_text(w, run2).endswith("2 agree")
+    assert sub_text(w, run1).endswith("your corrections on this version: 2") and sub_text(w, run2).endswith("2 agree")
     w.show_check(run1)
     assert w.pages.currentWidget() is w.check and w.page_buttons["Check"].isChecked()
     assert w.check.summary.text() == "2 corrections: 1 label differs · 1 differs"
@@ -93,7 +93,7 @@ def test_ruling_keep_or_accept(two):
     row = library.list_corrections(dataset.id, "event")[0]
     assert (row["action"], row["start_sample"], row["end_sample"], row["events"]) == ("rule", 1400, 1600, [])
     assert [int(s) for s in w.session.layer(second).starts] == [1101, 3600]                   # 长事件不再显示
-    assert sub_text(w, run2).endswith("0 agree · 1 differ") and "kept" in w.guide.text()
+    assert sub_text(w, run2).endswith("your corrections on this version: 1") and "kept" in w.guide.text()
     w.edit_undo()                                            # 回到需要裁决
     assert library.list_corrections(dataset.id, "event")[0]["action"] == "delete"
     w.check.refresh()
@@ -102,7 +102,7 @@ def test_ruling_keep_or_accept(two):
     row = library.list_corrections(dataset.id, "event")[0]
     assert row["events"] == [(1400, 1600, "event", False)] and row["reason"] == "accepted this run's result"
     assert [int(s) for s in w.session.layer(second).starts] == [1101, 1400, 3600]
-    assert sub_text(w, run2).endswith("1 agree")
+    assert sub_text(w, run2).endswith("your corrections on this version: 1")
     with pytest.raises(review.EditError):
         review.rule(library, second, row["id"], True, "Zhe")                                  # 已经不需要裁决
 

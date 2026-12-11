@@ -47,6 +47,7 @@ class TopBar(QFrame):
     range_changed = pyqtSignal(int)
     range_step = pyqtSignal(int)
     ai_link_toggled = pyqtSignal(bool)
+    ai_setup_requested = pyqtSignal()
     review_requested = pyqtSignal()
 
     def __init__(self, help_button=None, parent=None):
@@ -100,7 +101,6 @@ class TopBar(QFrame):
         layout.addStretch(2)
 
         self.ai_btn = QPushButton("AI link: Off")
-        self.ai_btn.setCheckable(True)
         self.ai_btn.setStyleSheet(button_css("normal"))
         self.ai_btn.setToolTip("Let an AI assistant on this computer read this recording and push detection results.\n"
                                "Off: nothing listens. On: a local-only port protected by a token is opened.")
@@ -112,7 +112,7 @@ class TopBar(QFrame):
         self.range_combo.currentIndexChanged.connect(self._on_range)
         self.prev_btn.clicked.connect(lambda: self.range_step.emit(-1))
         self.next_btn.clicked.connect(lambda: self.range_step.emit(+1))
-        self.ai_btn.toggled.connect(self.ai_link_toggled)
+        self.ai_btn.clicked.connect(self.ai_setup_requested)
         self.review_btn.clicked.connect(lambda *_: self.review_requested.emit())
         self.set_status("none")
         self.set_enabled_controls(False)
@@ -128,6 +128,7 @@ class TopBar(QFrame):
         self.file_label.setToolTip(path or "")
 
     def set_status(self, key, detail=""):
+        self.status.setVisible(key != "none")
         text, color, background, tip = STATUS[key]
         self.status.setText(text)
         self.status.setToolTip(detail or tip)
@@ -170,7 +171,8 @@ class TopBar(QFrame):
         self.ai_btn.blockSignals(True)
         self.ai_btn.setChecked(bool(on))
         self.ai_btn.blockSignals(False)
-        self.ai_btn.setText(f"AI link: On · port {port}" if on else "AI link: Off")
+        self.ai_btn.setText("AI link: waiting" if on else "AI link: Off")
+        self.ai_btn.setStyleSheet(button_css("primary" if on else "normal"))
 
     def _on_channel(self, index):
         if not self._filling and index >= 0:

@@ -15,7 +15,7 @@ from . import lda_file
 from .fingerprint import file_sha256
 from .model import Dataset, Event, Layer, Run
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 DEFAULT_DIRECTORY = os.path.join("~", ".npa", "analysis")
 REVIEW_SELECTIONS = ("exploratory", "systematic", "complete")     # 挑可疑处 / 按规则抽 / 全部（设计规则 7）
 REVIEW_SCOPES = ("events_only", "including_gaps")                 # 只看已识别的事件 / 连空白处一起看
@@ -77,7 +77,8 @@ CREATE TABLE review_region (
     status TEXT NOT NULL DEFAULT 'active', retracted_at TEXT);
 CREATE INDEX review_lookup ON review_region (dataset_id, layer_kind, status, start_sample);
 """
-_MIGRATIONS = {2: _SCHEMA_V2}
+_SCHEMA_V3 = "ALTER TABLE run ADD COLUMN saved_name TEXT; ALTER TABLE run ADD COLUMN saved_note TEXT;"
+_MIGRATIONS = {2: _SCHEMA_V2, 3: _SCHEMA_V3}
 
 
 class UnsupportedDataset(Exception):
@@ -323,7 +324,8 @@ class Library:
                    created_at=row["created_at"], based_on_run_id=row["based_on_run_id"],
                    reproducible=bool(row["reproducible"]), status=row["status"],
                    confirmed_by=row["confirmed_by"], confirmed_at=row["confirmed_at"],
-                   note=_loads(row["note_json"]), manifest_sha256=row["manifest_sha256"], layers=layers)
+                   note=_loads(row["note_json"]), manifest_sha256=row["manifest_sha256"], layers=layers,
+                   saved_name=row["saved_name"], saved_note=row["saved_note"])
 
     def get_run(self, run_id):
         row = self._conn().execute("SELECT * FROM run WHERE id = ?", (run_id,)).fetchone()
@@ -712,6 +714,20 @@ class Library:
                                  ("active" if active else "retracted", None if active else now_iso(), region_id))
 
     # ------------------------------------------------------------ run status (phase 2, 2E)
+    def save_version(self, run_id, name, note, actor_name):
+        """Name and confirm a retained version atomically; the original algorithm title is unchanged."""
+        run = self.get_run(run_id)
+        if run is None or run.status == "archived":
+            raise ValueError("Choose a non-archived run to save")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
+            raise ValueError("Version name must be 1–80 characters")
+        if not isinstance(note, str):
+            raise ValueError("Version note must be text")
+        with self.transaction() as conn:
+            self.set_run_confirmed(run_id, actor_name)
+            conn.execute("UPDATE run SET saved_name = ?, saved_note = ? WHERE id = ?",
+                         (name.strip(), note.strip() or None, run_id))
+
     def set_run_confirmed(self, run_id, actor_name=None):
         """actor_name: who confirms the run; None takes the confirmation back. Archived runs stay archived."""
         run = self.get_run(run_id)

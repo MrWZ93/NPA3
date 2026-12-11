@@ -92,13 +92,13 @@ def test_version_1_library_is_upgraded_in_place_with_a_backup(tmp_path, lda, mak
     run_id = import_package(package, lib)["run_id"]
     lib.close()
     conn = sqlite3.connect(os.path.join(directory, "library.sqlite"))           # 退回第 1 版的样子
-    conn.executescript("DROP TABLE correction; DROP TABLE review_region; UPDATE meta SET value='1' WHERE key='schema_version';")
+    conn.executescript("DROP TABLE correction; DROP TABLE review_region; ALTER TABLE run DROP COLUMN saved_name; ALTER TABLE run DROP COLUMN saved_note; UPDATE meta SET value='1' WHERE key='schema_version';")
     conn.commit()
     before = conn.execute("SELECT COUNT(*) FROM event").fetchone()[0]
     conn.close()
 
     lib = Library(directory)
-    assert lib.meta("schema_version") == "2" and lib.get_run(run_id) is not None
+    assert lib.meta("schema_version") == "3" and lib.get_run(run_id) is not None
     backup = os.path.join(directory, "library.sqlite.v1.bak")
     assert os.path.exists(backup)
     old = sqlite3.connect(backup)
@@ -112,7 +112,7 @@ def test_version_1_library_is_upgraded_in_place_with_a_backup(tmp_path, lda, mak
 
 def test_newer_library_is_refused(tmp_path):
     lib = Library(str(tmp_path / "lib"))
-    lib._conn().execute("UPDATE meta SET value = '3' WHERE key = 'schema_version'")
+    lib._conn().execute("UPDATE meta SET value = '4' WHERE key = 'schema_version'")
     lib.close()
     with pytest.raises(RuntimeError, match="newer"):
         Library(str(tmp_path / "lib"))

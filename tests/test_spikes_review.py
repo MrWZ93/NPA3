@@ -5,7 +5,8 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QApplication, QMessageBox, QDialog
+from gui.components.spikes_detector.save_version import SaveVersionDialog
 
 from core.analysis.exchange import import_package
 from gui.components.spikes_detector.review_panel import ReviewDialog
@@ -162,20 +163,20 @@ def test_reviewed_row_moves_the_view_there(two):
 # ------------------------------------------------------------------ 确认、归档运行
 def test_confirming_a_run_shows_a_tick_and_only_asks_once(two, monkeypatch):
     w, first, second, run1, run2 = two
-    assert run_titles(w) == ["second run", "test run"]
+    assert run_titles(w) == ["second run · latest", "test run"]
     assert w.results.run_actions(run1) == ["confirm", "archive"]
-    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
+    monkeypatch.setattr(SaveVersionDialog, "exec", lambda self: QDialog.DialogCode.Rejected)
     assert w.run_action(run1, "confirm") is False and w.library.get_run(run1).status == "draft"
-    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(SaveVersionDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
     assert w.run_action(run1, "confirm") is True
     run = w.library.get_run(run1)
     assert (run.status, run.confirmed_by) == ("confirmed", w.session.user_name)
-    assert run_titles(w) == ["second run", "✓ test run"] and "Confirmed by" in w.results.tree.topLevelItem(1).toolTip(0)
+    assert run_titles(w) == ["second run · latest", "Saved · test run"] and "Confirmed by" in w.results.tree.topLevelItem(1).toolTip(0)
     assert w.results.run_actions(run1) == ["unconfirm", "archive"]
     assert [a.text() for a in w.results.run_menu(run1).actions()] == ["Remove confirmation", "Archive run"]
     assert w.session.active_id == first                       # 列着的图层没有因为刷新而丢
     w.results.run_menu(run1).actions()[0].trigger()
-    assert w.library.get_run(run1).status == "draft" and run_titles(w) == ["second run", "test run"]
+    assert w.library.get_run(run1).status == "draft" and run_titles(w) == ["second run · latest", "test run"]
 
 
 def test_archived_run_is_hidden_left_out_of_checks_and_can_come_back(two):
@@ -187,7 +188,7 @@ def test_archived_run_is_hidden_left_out_of_checks_and_can_come_back(two):
     w._on_visibility(second, True)
     w.set_active_layer(second)
     assert w.run_action(run2, "archive") is True
-    assert run_titles(w) == ["test run"] and w.session.layer(second) is None
+    assert run_titles(w) == ["test run · latest"] and w.session.layer(second) is None
     assert w.session.active_id == first                       # 表格换到还在的那套结果
     assert [w.check.run_combo.itemText(i) for i in range(w.check.run_combo.count())] == ["test run"]
     assert w.results.archived_action.text() == "Show archived runs (1)" and not w.results.archived_action.isChecked()
@@ -196,11 +197,11 @@ def test_archived_run_is_hidden_left_out_of_checks_and_can_come_back(two):
         {i: c for i, c in colours.items() if w.session.layer(i) is not None}       # 其余运行的颜色不变
 
     w.results.archived_action.setChecked(True)
-    assert run_titles(w) == ["second run (archived)", "test run"]
+    assert run_titles(w) == ["second run (archived)", "test run · latest"]
     assert w.results._subs[run2].text(0).count("agree") == 0  # 归档的运行不参加比对
     assert w.results.run_actions(run2) == ["unarchive"]
     assert w.run_action(run2, "unarchive") is True
-    assert run_titles(w) == ["second run", "test run"] and w.library.get_run(run2).status == "draft"
+    assert run_titles(w) == ["second run · latest", "test run"] and w.library.get_run(run2).status == "draft"
     assert w.results._subs[run2].text(0).endswith("0 agree · 1 differ")
     assert w.results.archived_action.text() == "Show archived runs"
 
@@ -239,12 +240,12 @@ def test_export_and_import_records_from_the_window(two, tmp_path, monkeypatch):
     w.session.refresh_runs()
     w.session._rebuild_kind(None)
     w._runs_changed()
-    assert statuses(w) == ["", "", ""] and run_titles(w) == ["second run", "test run"]
+    assert statuses(w) == ["", "", ""] and run_titles(w) == ["second run · latest", "test run"]
     result = w.import_records(path)
     assert (result["corrections_added"], result["regions_added"], result["runs_updated"]) == (1, 1, 1)
     assert "Corrections: 1 added, 0 already here" in shown[-1] and "not in this library" not in shown[-1]
     assert statuses(w) == ["edited", "confirmed", "confirmed"]                # 界面跟着变
-    assert run_titles(w) == ["second run", "✓ test run"]
+    assert run_titles(w) == ["second run · latest", "Saved · test run"]
     assert w.session.active.labels[w.session.active.codes[0]] == "blip"
     assert w.import_records(path)["corrections_existing"] == 1
 

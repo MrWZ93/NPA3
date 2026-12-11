@@ -82,7 +82,7 @@ _ZH = _CSS + """
 
 <h3>运行：确认、归档；记录：导出、导入</h3>
 <table>
-<tr><th>右键运行</th><td>Confirm run…：这套结果你认可了，记下你的名字和时间，标题前出现 ✓；可以取消。
+<tr><th>右键运行</th><td>Save version…：起名、写备注并确认保留，记下你的名字和时间，标题显示 Saved；可以取消确认。
 Archive run：从列表里收起来，不删除，不参加比对。只有你能做，AI 不能。</td></tr>
 <tr><th>More</th><td>左栏底部。Show archived runs 把归档的运行显示出来（再右键可取回）。
 Export records… 选一个文件夹，把里面各个记录文件的修正、审核范围、运行确认状态写成一个文件；
@@ -117,6 +117,17 @@ Shift + 滚轮缩放纵轴。与主窗口相同。</td></tr>
 <tr><th>Home</th><td>回到当前 Range 的全图</td></tr>
 </table>
 
+<h3>连接 AI</h3>
+<p>点击 AI link 打开 Connect your AI，先 Turn link on，再复制 Claude Desktop / Claude Code / Codex 的配置。
+Claude Desktop 的位置是 ~/Library/Application Support/Claude/claude_desktop_config.json；
+Claude Code 在终端执行面板命令；Codex 写入 ~/.codex/config.toml。配置后重启客户端。
+面板会检查 MCP 依赖，缺少时复制 Install 中的命令安装。</p>
+<p>Copy opening message for your AI 复制带当前文件、采样率、时长、通道的中文开场白。
+AI 先读 focus / dataset info、和你讨论，再在 NPA 外运行并推结果；检查修改后告诉 AI，
+让它先读 list_corrections / check_run 再改算法。新版填 based_on_run 与 what/why/tests，
+自动和上一版一起显示。顶栏显示最近调用，左下显示修正是否已被读取；这些只是调用记录，不代表 AI 一直在后台运行。</p>
+<p>满意后点左下 Save version…，起名、写可选备注并确认保留。More → Saved versions only 只列保存的版本。
+原算法标题与出处保持不变；AI 不能保存版本。</p>
 <h3>顶栏</h3>
 <table>
 <tr><th>Linked</th><td>文件已按内容指纹登记，结果存进分析库；文件改名、移动之后仍然对得上。</td></tr>
@@ -214,8 +225,8 @@ one back (it stays in the library, marked as retracted).</td></tr>
 
 <h3>Runs: confirm, archive. Records: export, import</h3>
 <table>
-<tr><th>Right-click a run</th><td>Confirm run…: you accept this result; your name and the time are recorded and a ✓
-appears before the title; it can be taken back. Archive run: put it away; nothing is deleted, and it is left out of
+<tr><th>Right-click a run</th><td>Save version…: name, annotate and confirm this result; your name and the time are recorded.
+Saved appears before the title; confirmation can be taken back. Archive run: put it away; nothing is deleted, and it is left out of
 comparisons. Only you can do this, an AI cannot.</td></tr>
 <tr><th>More</th><td>Bottom left. Show archived runs brings archived runs into view (right-click to bring one back).
 Export records… writes the corrections, reviews and run confirmations of the recordings in a folder to one file;
@@ -255,6 +266,18 @@ wheel = zoom time; Shift + wheel = zoom the value axis. Same as the main window.
 <tr><th>Home</th><td>Full view of the current range</td></tr>
 </table>
 
+<h3>Connect your AI</h3>
+<p>Open AI link, turn the link on, then copy your client setup. Claude Desktop: merge into
+~/Library/Application Support/Claude/claude_desktop_config.json. Claude Code: run the command.
+Codex: add the snippet to ~/.codex/config.toml. Restart the client after configuration.
+The panel checks MCP dependencies; copy the Install command if they are missing.</p>
+<p>Copy opening message for your AI includes the recording details and the review loop.
+Discuss detection before coding; the AI runs outside NPA and pushes a package. When you finish checking,
+tell the AI to read list_corrections and check_run before revising. New versions include based_on_run and
+what/why/tests, and appear beside the previous version. The top bar shows the latest call; the left panel
+shows whether corrections have been read. These are call records, not a claim that the AI is still running.</p>
+<p>Save version… names, annotates and confirms the version you want to keep. More → Saved versions only
+filters the list. Original algorithm titles and provenance are preserved. Only you can save a version.</p>
 <h3>Top bar</h3>
 <table>
 <tr><th>Linked</th><td>The file is registered by its content fingerprint and results go to the analysis library; they

@@ -17,43 +17,75 @@ from typing import Any, Optional
 
 from .http_bridge import discovery_path
 
-INSTRUCTIONS = """\
-NPA is a desktop program for nanopore / ion-channel current recordings. These tools let you read the
-recording that the user has open in NPA's Spikes Detector and push detection results back as layers
-that NPA draws on the trace. The user inspects them there; you cannot confirm, delete or correct anything.
-
-Conventions
-- A dataset is addressed by its fingerprint ("file-sha256:..."), taken from npa_get_focus.
-- Positions are file samples: 0-based indices into the stored waveform. Ranges are half-open
-  [start_sample, end_sample). Time is only for display: t = sample / sample_rate_hz when the file has no gaps.
-- Currents are in pA, voltages in mV.
-
-Typical loop
-1. npa_get_focus -> dataset, view range, selected event. npa_get_dataset_info -> channels, protocol, path.
-2. npa_get_trace / npa_get_trace_image / npa_get_stats to look at the data. Returned data is capped;
-   for full-resolution analysis read the raw file at the path from npa_get_dataset_info (read-only).
-3. Write and run your own code outside NPA, then write a run package folder:
-     manifest.json   {"format": "npa-run-package/1", "title", "dataset": {"fingerprint", "n_samples",
-                      "sample_rate_hz", "channels": [...]}, "execution": {"mode": "external"},
-                      "actor": {"kind": "ai", "name"}, "code": {"entry", "files": [{"path", "sha256"}]} or null,
-                      "params": {...}, "env": {...} or null, "note": {"what", "why", "tests"},
-                      "layers": [{"name", "storage": "interval"|"array", "kind", "channel", "file",
-                                  "depends_on": [...], "event_parent": "<layer name>"}]}
-     <layer>.csv     interval layer: columns start_sample, end_sample, optional key, parent_key, label,
-                     rationale (a JSON object); every other column is a feature (name it with its unit: peak_pA).
-     <layer>.npz     array layer: start_sample[K], step[K] (int64) and values_0..values_{K-1} (float32/64).
-   The full specification is docs/superpowers/specs/2026-12-10-npa4-review-workbench-design.md, section 5.
-4. npa_push_run with dry_run=true to validate, then without it. The run appears in the Spikes Detector.
-5. The user corrects results in NPA (relabels, removes false detections, fixes boundaries, adds missed
-   events). Before the next version: npa_list_corrections to read what the user stated, and npa_check_run
-   to see where a run disagrees with it. After pushing, the result of npa_push_run carries the same check
-   summary. Corrections are the user's ground truth; set "based_on_run" in the manifest when a run is a
-   revision of an earlier one. npa_compare_layers shows which events two runs share.
-   npa_list_review_regions tells which stretches the user has gone through, and how. Only the user can
-   confirm or archive a run; npa_list_runs shows each run's status (draft, confirmed, archived).
-6. npa_list_runs / npa_query_events / npa_get_event to read back what is stored; npa_navigate to show
-   the user an event or a range.
+PACKAGE_GUIDE = """Run package: create a folder containing manifest.json and the referenced files.
+Replace the example dataset values with npa_get_dataset_info values and use the actual channel keys.
+A complete editable manifest skeleton (JSON):
+```json
+{
+  "format": "npa-run-package/1",
+  "title": "Detection v1",
+  "dataset": {"fingerprint": "file-sha256:REPLACE", "path": "/absolute/recording.tdms",
+              "n_samples": 4000, "sample_rate_hz": 1000.0,
+              "input_range": [0, 4000], "channels": ["Raw/Membrane Current"]},
+  "execution": {"mode": "external", "executed_at": "2026-12-11T12:00:00-05:00"},
+  "actor": {"kind": "ai", "name": "Your AI name"},
+  "based_on_run": null,
+  "code": null,
+  "params": {},
+  "overrides": null,
+  "env": null,
+  "note": {"what": "Initial detection", "why": "Discussed with user", "tests": "Describe validation"},
+  "layers": [
+    {"name": "events", "storage": "interval", "kind": "event",
+     "channel": "Raw/Membrane Current", "file": "events.csv", "depends_on": []},
+    {"name": "baseline", "storage": "array", "kind": "baseline",
+     "channel": "Raw/Membrane Current", "unit": "pA", "file": "baseline.npz", "depends_on": []}
+  ]
+}
+```
+Required: format, title (1–80 characters), dataset fingerprint/n_samples/sample_rate_hz,
+execution.mode (external or imported), actor.kind/name, params (an object, {} is valid), nonempty layers.
+dataset.path is needed when the file has not been registered; use the known read-only path.
+dataset.channels selects actual channel keys; input_range is [start,end) within [0,n_samples].
+based_on_run is a TOP-LEVEL key: null for the first version, an existing run id of this dataset for a revision.
+Keep note.what/why/tests informative on each revision. code/env may be null, but then the run is not reproducible.
+To include code, replace null with {"entry":"python code/detect.py","files":[{"path":"code/detect.py","sha256":"<64 lowercase hex characters>"}]}.
+Compute sha256 from the actual file bytes: hashlib.sha256(content).hexdigest(), NO sha256: prefix.
+env may be {"python":"3.13","packages":{"numpy":"2.2.3"},"seed":0}; record your actual environment.
+All code/layer file paths are relative and must stay inside the package. Do not include secrets.
+Layer names: letters, digits, underscores and hyphens, unique within this package.
+kind conventions: event, subevent, baseline, voltage_epoch, exclusion, note; other nonempty kinds are allowed.
+Corrections match across runs by dataset AND kind: use event consistently for detection versions,
+not a new kind per version. Use a distinct kind for genuinely different meanings.
+depends_on names layers in this package; depends_on_existing may contain stored layer ids of this dataset.
+For parent-child events, event_parent names an interval layer in this package, and parent_key matches its key.
+Do not declare event_parent unless the referenced keys exist.
+events.csv: integer start_sample,end_sample columns, 0 <= start < end <= n_samples, absolute FILE samples.
+Optional key (unique), parent_key, label, flags, rationale (JSON object); other columns are features.
+Example CSV: start_sample,end_sample,key,label,peak_pA followed by 1100,1110,e1,spike,7.
+Overlapping intervals are allowed; no timestamps in place of integer samples.
+baseline.npz: np.savez with start_sample and step as 1-D integer arrays of equal length K >= 1,
+and values_0 ... values_{K-1} as nonempty 1-D float32 or float64 arrays, loaded without pickle.
+For segment k, sample positions = start_sample[k] + arange(len(values_k))*step[k].
+step >= 1; positions inside [0,n_samples); segments sorted and non-overlapping.
+Example: np.savez(path, start_sample=np.array([0],dtype=np.int64), step=np.array([1],dtype=np.int64),
+values_0=np.zeros(n_samples,dtype=np.float32)). Array layers require a channel; use its physical unit.
+Validate with npa_push_run(dry_run=true), fix every reported error, then push without dry_run.
 """
+
+INSTRUCTIONS = """NPA is a desktop review workbench for nanopore / ion-channel recordings.
+Positions are 0-based file sample indices, half-open [start,end); currents pA, voltages mV.
+1. Call npa_get_focus and npa_get_dataset_info; inspect npa_get_trace / npa_get_trace_image / npa_get_stats.
+2. Discuss detection ideas with the user BEFORE writing code. Read the original file only; never modify it.
+3. Write and run algorithms outside NPA. Package results using the self-contained specification below.
+4. Validate and npa_push_run; the user checks the events and fixes mistakes in NPA.
+5. When the user says checking is done, call npa_list_corrections AND npa_check_run before revising.
+   Respect those corrections, fill based_on_run and note.what/why/tests, then push the new version.
+6. Repeat until satisfied. Only the user can save/confirm a version in NPA with a name and note.
+   You cannot confirm, archive, delete, edit corrections or save versions through these tools.
+npa_list_runs includes status and check counts; npa_compare_layers compares versions.
+npa_list_review_regions describes what the user reviewed; selected samples are not unbiased statistics.
+""" + PACKAGE_GUIDE
 
 
 class BridgeUnavailable(Exception):
@@ -176,7 +208,7 @@ def build_server(client=None):
 
     @server.tool(name="npa_list_runs", annotations=read_only, description=(
         "All runs stored for a dataset, newest first, each with its layers (id, name, kind, storage, event count, "
-        "label counts), who produced it, whether it is reproducible and its change note."))
+        "label counts), who produced it, whether it is reproducible, its change note, status (draft/confirmed/archived), saved_name/saved_note, and check counts against corrections when available."))
     def npa_list_runs(dataset: str) -> dict[str, Any]:
         return call("list_runs", dataset=dataset)
 
@@ -208,7 +240,7 @@ def build_server(client=None):
         "Store one run package (a folder with manifest.json and layer files, format npa-run-package/1) in NPA's "
         "analysis library. package_path is an absolute path on the computer running NPA. Use dry_run=true first: "
         "it validates and reports every problem without storing anything. Pushing the same manifest twice returns "
-        "the existing run. Stored runs cannot be changed or deleted through this interface."))
+        "the existing run. Stored runs cannot be changed or deleted through this interface. " + PACKAGE_GUIDE))
     def npa_push_run(package_path: str, dry_run: bool = False) -> dict[str, Any]:
         return call("push_run", package_path=package_path, dry_run=dry_run)
 

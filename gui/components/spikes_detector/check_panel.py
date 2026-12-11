@@ -53,7 +53,8 @@ class CheckPanel(QWidget):
         self.filter_combo.addItem("All", "all")
         for verdict in corrections.VERDICTS:
             self.filter_combo.addItem(VERDICT_TEXT[verdict].capitalize(), verdict)
-        row.addWidget(self.filter_combo, 1)
+        layout.addWidget(self.filter_combo)
+        row.addWidget(QLabel("Tolerance"))
         self.tolerance_ms = QDoubleSpinBox()
         self.tolerance_ms.setRange(0.0, 50.0)
         self.tolerance_ms.setDecimals(2)
@@ -69,6 +70,8 @@ class CheckPanel(QWidget):
         for box in (self.tolerance_ms, self.tolerance_percent):
             box.setToolTip(tip)
             row.addWidget(box)
+            if box is self.tolerance_ms:
+                row.addWidget(QLabel("or"))
         layout.addLayout(row)
 
         self.table = QTableWidget(0, 4)
@@ -117,7 +120,7 @@ class CheckPanel(QWidget):
         self._filling = True
         self.run_combo.clear()
         for run in reversed(self.session.runs):
-            self.run_combo.addItem(run.title, run.id)
+            self.run_combo.addItem(run.saved_name or run.title, run.id)
         index = self.run_combo.findData(current)
         if index < 0 and self.session.active is not None:
             index = self.run_combo.findData(self.session.active.run_id)

@@ -7,6 +7,7 @@ call arriving over the local interface is never "user".
 import base64
 import os
 import threading
+import time
 
 import numpy as np
 
@@ -106,6 +107,10 @@ class Service:
         self.focus = FocusSnapshot()
         self.navigate_handler = None       # callable(dict); must be safe to call from any thread
         self.on_run_added = None           # callable(dict); notifies the GUI, any thread
+        self.on_activity = None            # callable(dict); Qt receiver queues onto the GUI thread
+        self._activity_lock = threading.Lock()
+        self._last_activity = None
+        self._corrections_read = {}
 
     # ------------------------------------------------------------ dispatch
     def call(self, method, params, actor_kind="script", actor_name=""):
@@ -116,7 +121,32 @@ class Service:
             raise ApiError("actor_not_allowed", "The local interface only accepts actor kinds ai and script", 403)
         if not isinstance(params, dict):
             raise invalid("The request body must be a JSON object")
-        return getattr(self, method)(params, actor_kind=actor_kind, actor_name=actor_name)
+        started = time.time()
+        activity = {"actor_name": actor_name or actor_kind, "method": method, "time": started}
+        with self._activity_lock:
+            self._last_activity = activity
+        if self.on_activity is not None:
+            self.on_activity(dict(activity))
+        result = getattr(self, method)(params, actor_kind=actor_kind, actor_name=actor_name)
+        dataset = None
+        if method == "list_corrections":
+            dataset = self.library.get_dataset(params["dataset"])
+        elif method == "check_run":
+            dataset = self.library.run_dataset(params["run_id"])
+        elif method == "get_event" and result.get("corrections"):
+            event = self.library.get_event(params["event_id"])
+            dataset = self.library.layer_dataset(event.layer_id) if event else None
+        with self._activity_lock:
+            if dataset is not None:
+                self._corrections_read[dataset.fingerprint] = max(started, self._corrections_read.get(dataset.fingerprint, 0))
+        if dataset is not None and self.on_activity is not None:
+            self.on_activity(dict(activity))
+        return result
+
+    def activity(self, dataset=None):
+        with self._activity_lock:
+            return {"last": dict(self._last_activity) if self._last_activity else None,
+                    "corrections_read": self._corrections_read.get(dataset)}
 
     # ------------------------------------------------------------ helpers
     def _dataset(self, params):
@@ -611,6 +641,10 @@ class Service:
     def confirm_run(self, run_id, actor_kind="user", actor_name="user"):
         self._user(actor_kind)
         return self._edit(review.set_run_confirmed, self.library, run_id, actor_name)
+
+    def save_version(self, run_id, name, note="", actor_kind="user", actor_name="user"):
+        self._user(actor_kind)
+        return self._edit(self.library.save_version, run_id, name, note, actor_name)
 
     def unconfirm_run(self, run_id, actor_kind="user", actor_name="user"):
         self._user(actor_kind)

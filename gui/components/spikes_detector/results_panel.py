@@ -9,7 +9,7 @@ from gui.styles import UI, button_css
 LAYER_ROLE = Qt.ItemDataRole.UserRole
 RUN_ROLE = Qt.ItemDataRole.UserRole + 1
 ARCHIVED_TEXT = "Every run of this recording is archived.\n\nMore ▾ → Show archived runs brings them back into view."
-RUN_ACTIONS = {"confirm": "Confirm run…", "unconfirm": "Remove confirmation", "archive": "Archive run",
+RUN_ACTIONS = {"confirm": "Save version…", "unconfirm": "Remove confirmation", "archive": "Archive run",
                "unarchive": "Bring back from archive"}
 EMPTY_TEXT = ("No results yet.\n\nImport a run package below, or turn on AI link "
               "and let your AI push one.")
@@ -65,6 +65,7 @@ class ResultsPanel(QWidget):
     show_archived_toggled = pyqtSignal(bool)
     export_records_requested = pyqtSignal()
     import_records_requested = pyqtSignal()
+    save_requested = pyqtSignal()
 
     def __init__(self, session, parent=None):
         super().__init__(parent)
@@ -103,6 +104,15 @@ class ResultsPanel(QWidget):
         self.stack.addWidget(self.tree)
         layout.addWidget(self.stack, 1)
 
+        self.correction_status = QLabel("")
+        self.correction_status.setWordWrap(True)
+        self.correction_status.setStyleSheet(f"color: {UI['muted']}; font-size: 11px;")
+        layout.addWidget(self.correction_status)
+        self.save_btn = QPushButton("Save version…")
+        self.save_btn.setStyleSheet(button_css("primary"))
+        self.save_btn.clicked.connect(self.save_requested)
+        layout.addWidget(self.save_btn)
+
         bottom = QHBoxLayout()
         bottom.setSpacing(4)
         self.import_btn = QPushButton("Import run…")
@@ -115,6 +125,9 @@ class ResultsPanel(QWidget):
         self.more_menu = QMenu(self.more_btn)
         self.archived_action = self.more_menu.addAction("Show archived runs")
         self.archived_action.setCheckable(True)
+        self.saved_action = self.more_menu.addAction("Saved versions only")
+        self.saved_action.setCheckable(True)
+        self.saved_action.toggled.connect(lambda *_: self.reload())
         self.more_menu.addSeparator()
         self.export_action = self.more_menu.addAction("Export records…")
         self.export_action.setToolTip("Corrections, reviews and run confirmations of the recordings in a folder → one file")
@@ -141,10 +154,12 @@ class ResultsPanel(QWidget):
         self.tree.clear()
         self._items, self._subs = {}, {}
         for run in reversed(self.session.runs):
+            if self.saved_action.isChecked() and not run.confirmed_by:
+                continue
             head = QTreeWidgetItem(self.tree)
             head.setFirstColumnSpanned(True)
             head.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            head.setText(0, run.display_title)
+            head.setText(0, run.display_title + (" · latest" if run is self.session.latest_run else ""))
             head.setData(0, RUN_ROLE, run.id)
             head.setToolTip(0, run.tooltip() + "\nRight-click: confirm or archive this run")
             font = QFont(self.tree.font())
@@ -163,6 +178,12 @@ class ResultsPanel(QWidget):
             small = QFont(self.tree.font())
             small.setPointSizeF(max(small.pointSizeF() - 1.0, 8.0))
             sub.setFont(0, small)
+            if run.note and run.note.get("what"):
+                note = QTreeWidgetItem(head)
+                note.setFirstColumnSpanned(True)
+                note.setText(0, str(run.note["what"]).replace("\n", " "))
+                note.setToolTip(0, str(run.note["what"]))
+                note.setForeground(0, QBrush(QColor(UI["muted"])))
             for layer in run.layers:
                 item = QTreeWidgetItem(head)
                 item.setData(0, LAYER_ROLE, layer.id)
@@ -184,7 +205,9 @@ class ResultsPanel(QWidget):
                 self._items[layer.id] = item
             head.setExpanded(True)
         self.empty.setText(ARCHIVED_TEXT if self.session.archived_count and not self.session.runs else EMPTY_TEXT)
-        self.stack.setCurrentIndex(1 if self.session.runs else 0)
+        if self.saved_action.isChecked() and not self.tree.topLevelItemCount():
+            self.empty.setText("No saved versions yet.\n\nClear Saved versions only in More to see all runs.")
+        self.stack.setCurrentIndex(1 if self.tree.topLevelItemCount() else 0)
         count = self.session.archived_count
         self.archived_action.blockSignals(True)
         self.archived_action.setChecked(self.session.show_archived)
@@ -223,10 +246,20 @@ class ResultsPanel(QWidget):
     def sync(self):
         """Update check marks and the active-layer highlight without rebuilding."""
         self._building = True
+        active = self.session.active
+        self.save_btn.setEnabled(active is not None and any(r.id == active.run_id and not r.archived for r in self.session.runs))
         for run in self.session.runs:                    # 与修正比对的小结跟在副标题后面
             sub = self._subs.get(run.id)
             if sub is not None:
-                sub.setText(0, run.subtitle + (f"\n{run.check_text}" if run.check_text else ""))
+                check = (f"your corrections here: {run.own_corrections} · vs others: {run.other_check_text}"
+                         if run.own_corrections and run.other_check_text else
+                         f"your corrections on this version: {run.own_corrections}" if run.own_corrections else
+                         "vs your corrections: " + run.check_text if run.check_text else "")
+                short = (self.tree.fontMetrics().elidedText(check, Qt.TextElideMode.ElideRight,
+                         max(100, self.tree.viewport().width() - 28))
+                         if run.own_corrections and run.other_check_text else check)
+                sub.setText(0, run.subtitle + (f"\n{short}" if check else ""))
+                sub.setToolTip(0, run.tooltip() + ("\n" + check if check else ""))
         for layer_id, item in self._items.items():
             layer = self.session.layer(layer_id)
             if layer is None:

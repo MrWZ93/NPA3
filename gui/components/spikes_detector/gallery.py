@@ -6,8 +6,9 @@ selected event as the main window, with its own label filter, sort order and gro
 from collections import OrderedDict
 
 from PyQt6.QtCore import QAbstractListModel, QItemSelectionModel, QModelIndex, QRect, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
-from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QListView,
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPen, QPolygon
+from PyQt6.QtCore import QPoint
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QListView, QMenu,
                              QPushButton, QScrollArea, QSlider, QStackedWidget, QStyle, QStyledItemDelegate,
                              QVBoxLayout, QWidget)
 
@@ -25,6 +26,8 @@ MAX_CACHED = 4000
 HINT = ("Click to select · Shift / ⌘ click for several · drag for a block · double-click or Enter to open in the "
         "main window · Space for a larger view")
 EMPTY = "Tick an event layer in the main window to see its events here."
+EDIT_HINT = "1–9 relabel · L new label · Delete not an event · U uncertain · ⌘Z / Ctrl+Z undo"
+STATUS_TEXT = {"edited": "Edited", "uncertain": "Uncertain", "removed": "Removed", "needs ruling": "Needs ruling"}
 CHIP_CSS = f"""
     QPushButton {{ border: 1px solid {UI['border_strong']}; border-radius: 11px; padding: 2px 10px;
                   background: {UI['surface']}; color: {UI['text']}; font-size: 11px; }}
@@ -147,6 +150,19 @@ class CellDelegate(QStyledItemDelegate):
         painter.drawText(QRect(text_left, top, text_width, 14), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), first)
         painter.setPen(QColor(UI["muted"]))
         painter.drawText(QRect(text_left, top + 14, text_width, 14), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), second)
+        status = cell.get("status")
+        if status == "uncertain":                                # 右上角的小标记：改过 = 三角，不确定 = ?
+            painter.setPen(QColor("#a8861c"))
+            font = QFont(painter.font())
+            font.setBold(True)
+            painter.setFont(font)
+            painter.drawText(QRect(rect.right() - 16, rect.top() + 1, 14, 14), int(Qt.AlignmentFlag.AlignCenter), "?")
+        elif status:
+            colour = {"edited": UI["accent"], "removed": "#8a929c", "needs ruling": "#c0392b"}.get(status, UI["accent"])
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(colour))
+            corner = QPoint(rect.right(), rect.top())
+            painter.drawPolygon(QPolygon([corner, corner + QPoint(-11, 0), corner + QPoint(0, 11)]))
         current = self.gallery.view.currentIndex() == self.gallery.model.index(self.gallery.model.row_of(event_index), 0)
         pen = QPen(QColor(UI["accent"] if selected else UI["border"]), 2 if (selected and current) else 1)
         painter.setPen(pen)
@@ -160,7 +176,18 @@ class GalleryView(QListView):
 
     def keyPressEvent(self, event):
         key = event.key()
-        if key == Qt.Key.Key_Space:
+        plain = event.modifiers() in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier)
+        if event.matches(QKeySequence.StandardKey.Undo):
+            self.key_action.emit("undo")
+        elif plain and Qt.Key.Key_1 <= key <= Qt.Key.Key_9:
+            self.key_action.emit(f"label:{key - Qt.Key.Key_0}")
+        elif plain and key == Qt.Key.Key_L:
+            self.key_action.emit("newlabel")
+        elif plain and key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self.key_action.emit("delete")
+        elif plain and key == Qt.Key.Key_U:
+            self.key_action.emit("uncertain")
+        elif key == Qt.Key.Key_Space:
             self.key_action.emit("preview")
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.key_action.emit("open")
@@ -237,6 +264,8 @@ class GalleryWindow(QWidget):
         self._syncing = False
         self._pixmaps = OrderedDict()
         self._chips = {}
+        self._edit_row = None          # row of the first selected cell when an edit started here
+        self._count_before = None      # number of events before the latest edit
         self.setWindowTitle("Gallery")
         self.setStyleSheet(dialog_style())
         self.resize(1180, 760)
@@ -318,6 +347,30 @@ class GalleryWindow(QWidget):
         controls.addWidget(self.follow_check)
         root.addLayout(controls)
 
+        edit = QHBoxLayout()
+        edit.setSpacing(6)
+        self.relabel_btn = QPushButton("Relabel ▾")
+        self.not_event_btn = QPushButton("Not an event")
+        self.uncertain_btn = QPushButton("Uncertain")
+        self.undo_btn = QPushButton("Undo")
+        for button, tip in ((self.relabel_btn, "Give the selected events another label"),
+                            (self.not_event_btn, "The selected events are not events: remove them"),
+                            (self.uncertain_btn, "Mark the selected events as uncertain, or take the mark off"),
+                            (self.undo_btn, "Take back the latest change")):
+            button.setStyleSheet(button_css("normal"))
+            button.setToolTip(tip)
+            edit.addWidget(button)
+        self.edit_hint = QLabel(EDIT_HINT)
+        self.edit_hint.setStyleSheet(f"color: {UI['muted']}; font-size: 11px;")
+        edit.addSpacing(8)
+        edit.addWidget(self.edit_hint)
+        edit.addStretch(1)
+        root.addLayout(edit)
+        self.relabel_btn.clicked.connect(self._show_label_menu)
+        self.not_event_btn.clicked.connect(lambda: self._on_key("delete"))
+        self.uncertain_btn.clicked.connect(lambda: self._on_key("uncertain"))
+        self.undo_btn.clicked.connect(lambda: self._on_key("undo"))
+
         self.model = GalleryModel(self.state, self)
         self.view = GalleryView()
         self.view.setModel(self.model)
@@ -386,6 +439,7 @@ class GalleryWindow(QWidget):
         self.order_btn.setText("↓" if self.state.descending else "↑")
         self._build_chips()
         self._syncing = False
+        self._count_before = len(layer.starts) if has else None
         self.stack.setCurrentIndex(1 if has else 0)
         self.hint.setText(HINT if has else "")
         self.preview.hide()
@@ -401,8 +455,14 @@ class GalleryWindow(QWidget):
         if layer is None:
             return
         counts = self.state.label_counts()
-        entries = [("__all__", f"All  {len(layer.starts):,}")] + [(label, f"{label or NO_LABEL}  {count:,}")
-                                                                    for label, count in counts]
+        numbers = {label: n for n, label in enumerate(layer.labels, start=1) if n <= 9}     # 数字键 1–9 对应的类别
+        entries = [("__all__", f"All  {len(layer.starts):,}")]
+        for label, count in counts:
+            prefix = f"{numbers[label]} · " if label in numbers else ""
+            entries.append((label, f"{prefix}{label or NO_LABEL}  {count:,}"))
+        entries += [(("status", name), f"{STATUS_TEXT[name]}  {count:,}")
+                    for name, count in self.session.status_counts().items()]
+        self.state.statuses &= set(self.session.status_counts())
         for key, text in entries:
             chip = QPushButton(text)
             chip.setCheckable(True)
@@ -416,7 +476,21 @@ class GalleryWindow(QWidget):
 
     def _sync_chips(self):
         for key, chip in self._chips.items():
-            chip.setChecked(not self.state.labels if key == "__all__" else key in self.state.labels)
+            if key == "__all__":
+                chip.setChecked(not self.state.labels and not self.state.statuses)
+            elif isinstance(key, tuple):
+                chip.setChecked(key[1] in self.state.statuses)
+            else:
+                chip.setChecked(key in self.state.labels)
+        self._sync_edit_buttons()
+
+    def _sync_edit_buttons(self):
+        can = self.session.can_edit
+        chosen = bool(self.selected_events()) if self.state.layer is not None else False
+        for button in (self.relabel_btn, self.not_event_btn, self.uncertain_btn):
+            button.setEnabled(can and chosen)
+        self.undo_btn.setEnabled(bool(self.session.undo_stack))
+        self.edit_hint.setText(EDIT_HINT if can else "Switch Show to Corrected in the main window to edit.")
 
     def _refill(self, keep_selection=True):
         """Recompute the rows; keep the selected events that are still shown."""
@@ -537,11 +611,63 @@ class GalleryWindow(QWidget):
     def _update_counts(self, *args):
         self.counts.setText(self.state.summary(len(self.selected_events())))
         self.view.viewport().update()
+        self._sync_edit_buttons()
+
+    # ------------------------------------------------------------ editing
+    def _show_label_menu(self):
+        layer = self.state.layer
+        if layer is None:
+            return
+        menu = QMenu(self)
+        for number, label in enumerate(layer.labels, start=1):
+            action = menu.addAction(f"{number}  {label}" if number <= 9 else label)
+            action.triggered.connect(lambda checked=False, text=label: self._edit(
+                lambda targets: self.workbench.edit_relabel(text, targets)))
+        if layer.labels:
+            menu.addSeparator()
+        menu.addAction("New label…").triggered.connect(lambda checked=False: self._on_key("newlabel"))
+        menu.exec(self.relabel_btn.mapToGlobal(self.relabel_btn.rect().bottomLeft()))
+
+    def _edit(self, call):
+        """Run an edit of the main window on the selected cells."""
+        targets = self.selected_events()
+        if not targets or self.state.layer is None:
+            return None
+        self._edit_row = min(self.model.row_of(event) for event in targets)
+        try:
+            return call(targets)
+        finally:
+            self._edit_row = None
+
+    def after_edit(self):
+        """Corrections changed (here or in the main window): redraw, keeping filters and, where possible, the selection."""
+        layer = self.state.layer
+        count = len(layer.starts) if layer is not None else None
+        same_rows = count is not None and count == self._count_before
+        self._count_before = count
+        self.state.invalidate()
+        self._pixmaps.clear()
+        self._syncing = True
+        self._build_chips()
+        self._syncing = False
+        row = self._edit_row
+        self._refill(keep_selection=same_rows)
+        if not same_rows and row is not None and self.model.rowCount():       # 删掉了：选中同一位置上的下一个
+            for candidate in list(range(min(row, self.model.rowCount() - 1), self.model.rowCount())) + \
+                    list(range(min(row, self.model.rowCount() - 1), -1, -1)):
+                event = self.model.event_of(candidate)
+                if event is not None:
+                    self.select_events([event], current=event)
+                    self.view.scrollTo(self.model.index(candidate, 0), QAbstractItemView.ScrollHint.EnsureVisible)
+                    break
+        self._sync_edit_buttons()
 
     # ------------------------------------------------------------ controls
     def _on_chip(self, key):
         if key == "__all__":
-            self.state.labels = set()
+            self.state.labels, self.state.statuses = set(), set()
+        elif isinstance(key, tuple):
+            self.state.statuses ^= {key[1]}
         elif key in self.state.labels:
             self.state.labels.discard(key)
         else:
@@ -586,7 +712,20 @@ class GalleryWindow(QWidget):
 
     # ------------------------------------------------------------ preview and keys
     def _on_key(self, action):
-        if action == "preview":
+        if action.startswith("label:"):
+            self._edit(lambda targets: self.workbench.edit_relabel_number(int(action.split(":")[1]), targets))
+        elif action == "newlabel":
+            if self.selected_events() and self.session.can_edit:
+                label = self.workbench.ask_new_label(self)
+                if label:
+                    self._edit(lambda targets: self.workbench.edit_relabel(label, targets))
+        elif action == "delete":
+            self._edit(lambda targets: self.workbench.edit_not_event(targets))
+        elif action == "uncertain":
+            self._edit(lambda targets: self.workbench.edit_uncertain(targets))
+        elif action == "undo":
+            self.workbench.edit_undo()
+        elif action == "preview":
             if self.preview.isVisible():
                 self.preview.hide()
             else:

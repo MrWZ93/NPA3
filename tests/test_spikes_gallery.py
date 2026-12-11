@@ -71,7 +71,7 @@ def test_gallery_shows_the_active_layer(gallery):
     assert g.title.text() == "Gallery · test run / events" and g.windowTitle() == g.title.text()
     assert g.counts.text() == "3 events" and g.stack.currentWidget() is g.view
     assert rows(g) == [("event", 0), ("event", 1), ("event", 2)]
-    assert [chip.text() for chip in g._chips.values()] == ["All  3", "spike  1", "step  2"]
+    assert [chip.text() for chip in g._chips.values()] == ["All  3", "1 · spike  1", "2 · step  2"]   # 数字键对应的类别
     assert g._chips["__all__"].isChecked() and not g._chips["step"].isChecked()
     assert [g.sort_combo.itemText(i) for i in range(g.sort_combo.count())] == ["Time", "Duration", "peak_pA"]
     assert g.follow_check.isChecked() and g.scale_combo.currentText() == "Shared" and g.window_combo.currentText() == "Fit event"

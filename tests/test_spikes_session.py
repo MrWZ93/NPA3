@@ -209,7 +209,8 @@ def test_focus(session, imported):
     focus = session.focus(view=(1000, 2000))
     assert focus["view"] == {"start_sample": 1000, "end_sample": 2000, "start_s": 1.0, "end_s": 2.0}
     assert focus["visible_layers"] == [layers["events"]] and focus["active_layer"] == layers["events"]
-    assert focus["selected_event"] == {"layer_id": layers["events"], "event_id": int(session.active.event_ids[2])}
+    assert focus["selected_event"] == {"layer_id": layers["events"], "event_id": int(session.active.event_ids[2]),
+                                       "start_sample": 3200, "end_sample": 3290}
     assert focus["displayed_channels"] == [I_KEY] and focus["displayed_data"] == "raw"
     session.close()
     assert session.focus() is None and session.guide_state() == "not_linked"

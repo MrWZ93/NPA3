@@ -33,14 +33,16 @@ def test_only_the_ten_methods_exist(service):
                                "list_runs", "query_events", "get_event", "push_run", "navigate")
     for forbidden in ("confirm_run", "delete_run", "delete_layer", "add_correction", "add_review_region",
                       "apply_edit", "add_mark", "undo_correction", "restore_original", "effective_layer",
+                      "remove_mark", "revive_correction",
                       "check_run_for_ui", "import_package_from_ui", "_import", "library", "focus", "__init__"):
         error = error_of(service, forbidden)
         assert (error.code, error.http_status, error.details) == ("not_found", 404, {"what": "method"})
     # 第 2 期起服务层有"只有界面能调"的修改方法：它们不在 METHODS 里，并且拒绝用户以外的操作者
     public = {name for name, _ in inspect.getmembers(Service, inspect.isfunction) if not name.startswith("_")}
     writers = {n for n in public if any(w in n for w in ("confirm", "delete", "remove", "correct", "review", "freeze",
-                                                          "edit", "mark", "undo", "restore", "archive"))}
-    assert writers == {"apply_edit", "add_mark", "undo_correction", "restore_original"}
+                                                          "edit", "mark", "undo", "restore", "revive", "archive"))}
+    assert writers == {"apply_edit", "add_mark", "remove_mark", "undo_correction", "restore_original",
+                       "revive_correction"}
     assert not writers & set(Service.METHODS)
     for name in writers:
         parameters = inspect.signature(getattr(Service, name)).parameters

@@ -140,6 +140,31 @@ def test_marks(imported, events):
         review.add_mark(library, events, "exclude", 3900, 5000, "Zhe")            # 超出记录
 
 
+def test_taking_a_mark_off_and_undoing_a_restore(imported, events):
+    library = imported["library"]
+    mark = review.add_mark(library, events, "uncertain", 1500, 1520, "Zhe")
+    assert [m["id"] for m in review.marks_at(library, events, 1500, 1520, "uncertain")] == [mark]
+    assert review.marks_at(library, events, 1100, 1110) == []
+    log = review.remove_mark(library, mark, "Zhe")
+    assert review.marks_at(library, events, 1500, 1520) == [] and not review.effective(library, events)[0].rows[1].uncertain
+    review.revive(library, log, "Zhe")                                            # 撤销"取消标记"
+    assert review.effective(library, events)[0].rows[1].uncertain
+    with pytest.raises(ValueError):
+        review.revive(library, log, "Zhe")                                        # 只能撤一次
+    with pytest.raises(c.EditError):
+        review.remove_mark(library, 999, "Zhe")
+
+    edit = review.apply_edit(library, events, "delete", "Zhe", remove=[(1100, 1110)])
+    logs = review.restore_original(library, events, 1100, 1110, "Zhe")
+    assert len(review.effective(library, events)[0].rows) == 3
+    review.revive(library, logs[0], "Zhe")                                        # 撤销"恢复算法结果"
+    assert len(review.effective(library, events)[0].rows) == 2 and library.get_correction(edit)["status"] == "active"
+    logs = review.restore_original(library, events, 1100, 1110, "Zhe")
+    review.apply_edit(library, events, "relabel", "Zhe", remove=[(1100, 1110)], add=[(1100, 1110, "x")])
+    with pytest.raises(ValueError, match="since"):
+        review.revive(library, logs[0], "Zhe")                                    # 那里已经有了新的修正
+
+
 def test_edits_that_cannot_be_made(imported, events):
     library = imported["library"]
     with pytest.raises(c.EditError, match="No event at"):

@@ -630,3 +630,30 @@ class Library:
                 raise
         return log_id
 
+    def revive_correction(self, log_id, actor_name):
+        """Undo a retirement: the correction retired by log entry `log_id` is active again. Returns the new log id."""
+        log = self.get_correction(log_id)
+        target = self.get_correction(log["before"].get("retires")) if log is not None and log["status"] == "log" else None
+        if target is None or target["superseded_by"] != log_id:
+            raise ValueError(f"Log entry {log_id} cannot be undone")
+        if target["events"] is not None:
+            for row in self.list_corrections(target["dataset_id"], target["layer_kind"],
+                                             target["start_sample"], target["end_sample"]):
+                if row["events"] is not None:
+                    raise ValueError("Another correction has been made there since")
+        conn = self._conn()
+        with self._write_lock:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = conn.execute(
+                    "INSERT INTO correction (dataset_id, layer_kind, start_sample, end_sample, action, before_json,"
+                    " target_run_id, actor_name, created_at, status) VALUES (?, ?, ?, ?, 'undo', ?, ?, ?, ?, 'log')",
+                    (target["dataset_id"], target["layer_kind"], target["start_sample"], target["end_sample"],
+                     _dumps({"revives": target["id"], "replaces": []}), target["target_run_id"], actor_name, now_iso()))
+                conn.execute("UPDATE correction SET status = 'active', superseded_by = NULL WHERE id = ?", (target["id"],))
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        return cursor.lastrowid
+

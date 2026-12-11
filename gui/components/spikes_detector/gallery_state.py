@@ -17,6 +17,7 @@ class GalleryState:
     def __init__(self, session):
         self.session = session
         self.labels = set()            # chosen labels (None = events without a label); empty = all
+        self.statuses = set()          # chosen statuses ("edited", "uncertain", ...); empty = all
         self.sort = SORT_TIME
         self.descending = False
         self.group = False             # one section per label
@@ -28,7 +29,7 @@ class GalleryState:
     # ------------------------------------------------------------ layer
     def _layer_key(self):
         layer = self.session.active
-        return (layer.id, len(layer.starts)) if layer is not None else None
+        return layer.id if layer is not None else None
 
     @property
     def layer(self):
@@ -36,7 +37,7 @@ class GalleryState:
         key = self._layer_key()
         if key != self._layer_id:                    # 活动图层换了：筛选和排序回到默认
             self._layer_id = key
-            self.labels, self.sort, self.descending = set(), SORT_TIME, False
+            self.labels, self.statuses, self.sort, self.descending = set(), set(), SORT_TIME, False
             self._cache = {}
         return layer
 
@@ -71,9 +72,16 @@ class GalleryState:
         layer = self.layer
         if layer is None:
             return np.empty(0, dtype=np.int64)
-        key = ("indices", frozenset(self.labels), self.sort, self.descending, self.group)
+        key = ("indices", frozenset(self.labels), frozenset(self.statuses), self.sort, self.descending, self.group)
         if key not in self._cache:
             index = np.arange(len(layer.starts), dtype=np.int64)
+            if self.statuses:
+                flags = {"edited": layer.sources > 0, "uncertain": layer.uncertain, "removed": layer.removed,
+                         "needs ruling": layer.needs_ruling}
+                keep = np.zeros(len(layer.starts), dtype=bool)
+                for name in self.statuses:
+                    keep |= flags.get(name, keep)
+                index = index[keep]
             if self.labels:
                 codes = {layer.labels.index(label) if label is not None else -1
                          for label in self.labels if label is None or label in layer.labels}
@@ -117,7 +125,7 @@ class GalleryState:
 
     def shared_range(self):
         """Vertical range covering every shown cell."""
-        key = ("range", frozenset(self.labels), self.fixed_ms, id(self.session.values))
+        key = ("range", frozenset(self.labels), frozenset(self.statuses), self.fixed_ms, id(self.session.values))
         if key not in self._cache:
             lo, hi = self.windows()
             shown = self.indices()
@@ -149,7 +157,8 @@ class GalleryState:
             value = layer.features[index].get(self.sort)
             if value is not None:
                 extra = f"{self.sort} {value:.4g}" if isinstance(value, float) else f"{self.sort} {value}"
-        return {"index": int(index), "window": (a, b), "values": values, "event_offsets": (start - a, end - a),
+        return {"index": int(index), "status": session.row_status(int(index)),
+                "window": (a, b), "values": values, "event_offsets": (start - a, end - a),
                 "y_range": y_range, "code": code, "label": layer.labels[code] if code >= 0 else None,
                 "dur_ms": (end - start) * 1000.0 / session.sample_rate,
                 "start_s": float(session.time_of(start)), "baseline": baseline, "extra": extra}

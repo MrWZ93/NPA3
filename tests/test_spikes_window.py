@@ -196,8 +196,8 @@ def test_active_layer_fills_the_table(loaded, imported, app):
     model = w.events.model
     assert w.events.stack.currentWidget() is w.events.table and model.rowCount() == 3
     assert [model.headerData(c, Qt.Orientation.Horizontal) for c in range(model.columnCount())] == [
-        "#", "Start (s)", "Dur (ms)", "Label", "peak_pA"]
-    assert [model.data(model.index(1, c)) for c in range(5)] == ["2", "1.5000", "20.000", "step", "12.5"]
+        "#", "Start (s)", "Dur (ms)", "Label", "Status", "peak_pA"]
+    assert [model.data(model.index(1, c)) for c in range(6)] == ["2", "1.5000", "20.000", "step", "", "12.5"]
     assert w.events.subtitle.full_text() == "test run / events · 3 events"
     assert [w.events.label_combo.itemText(i) for i in range(3)] == ["All labels", "spike  (1)", "step  (2)"]
     assert w.guide.text() == GUIDE["no_selection"]
@@ -251,10 +251,10 @@ def test_unticking_the_active_layer_clears_the_table(loaded, imported, app):
     w, layers = loaded, imported["layers"]
     click_layer(w, layers["events"], on="name")
     model, header = w.events.model, w.events.table.horizontalHeader()
-    assert model.columnCount() == 5 and header.count() == 5
+    assert model.columnCount() == 6 and header.count() == 6
     click_layer(w, layers["events"])                                        # 取消勾选活动图层
     assert w.session.active_id is None and not w.session.layer(layers["events"]).visible
-    assert model.columnCount() == 4 and header.count() == 4 and model.rowCount() == 0
+    assert model.columnCount() == 5 and header.count() == 5 and model.rowCount() == 0
     assert w.events.stack.currentWidget() is w.events.empty
     for _ in range(6):                                                      # 连续快速点击
         click_layer(w, layers["events"])
@@ -274,7 +274,7 @@ def test_table_model_never_raises_for_stale_sections(loaded, imported):
     stale = model.index(0, model.columnCount() - 1)
     w._on_visibility(layers["events"], False)
     assert model.data(stale) is None
-    assert model.headerData(4, Qt.Orientation.Horizontal) is None
+    assert model.headerData(5, Qt.Orientation.Horizontal) is None
 
 
 def test_two_quick_clicks_on_a_check_box_do_not_hide_other_layers(loaded, imported, app):
@@ -325,7 +325,8 @@ def test_selection_is_shared_by_table_trace_zoom_and_inspect(loaded, imported, a
     assert w.trace.ax_zoom.get_xlabel() == "Time from event start (ms)"
     assert w.trace.ax_zoom.get_xlim() == pytest.approx((-20.0, 40.0))
     focus = w.service.get_focus()["open_file"]
-    assert focus["selected_event"] == {"layer_id": layers["events"], "event_id": int(w.session.active.event_ids[1])}
+    assert focus["selected_event"] == {"layer_id": layers["events"], "event_id": int(w.session.active.event_ids[1]),
+                                       "start_sample": 1500, "end_sample": 1520}
 
     w.trace.event_clicked.emit(1105, 0)                                    # 在 trace 上点第一个事件
     assert w.session.selected == 0 and w.events.table.selectionModel().selectedRows()[0].row() == 0
@@ -370,15 +371,15 @@ def test_filter_and_sort(loaded, imported):
     assert w.session.selected == 1
     w.events.label_combo.setCurrentIndex(0)
     header = w.events.table.horizontalHeader()
-    header.sectionClicked.emit(4)                                         # peak_pA 升序
+    header.sectionClicked.emit(5)                                         # peak_pA 升序
     assert [w.events.model.event_of(r) for r in range(3)] == [0, 1, 2] and w.session.sort_column == "peak_pA"
-    header.sectionClicked.emit(4)                                         # 再点一次降序
+    header.sectionClicked.emit(5)                                         # 再点一次降序
     assert [w.events.model.event_of(r) for r in range(3)] == [2, 1, 0]
     assert w.events.table.selectionModel().selectedRows()[0].row() == 1   # 选中的事件跟着移动
     header.sectionClicked.emit(0)                                         # 回到时间顺序
     assert [w.events.model.event_of(r) for r in range(3)] == [0, 1, 2]
     w.events.set_columns(["flags", "peak_pA"])
-    assert w.events.model.columnCount() == 6 and w.events.model.data(w.events.model.index(2, 4)) == "low_only"
+    assert w.events.model.columnCount() == 7 and w.events.model.data(w.events.model.index(2, 5)) == "low_only"
 
 
 def test_export_button_writes_the_layer(loaded, imported, tmp_path, monkeypatch):

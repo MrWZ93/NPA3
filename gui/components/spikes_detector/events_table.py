@@ -1,4 +1,5 @@
 """Event table of the active layer: a virtual model, so tens of thousands of rows stay fast."""
+import numpy as np
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt, pyqtSignal
 from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMenu,
                              QMessageBox, QPushButton, QStackedWidget, QTableView, QVBoxLayout, QWidget)
@@ -7,8 +8,9 @@ from gui.styles import UI, button_css
 
 from .top_bar import ElidedLabel
 
-BASE_COLUMNS = ("#", "Start (s)", "Dur (ms)", "Label")
-SORT_KEYS = (None, "start", "dur", "label")
+BASE_COLUMNS = ("#", "Start (s)", "Dur (ms)", "Label", "Status")
+SORT_KEYS = (None, "start", "dur", "label", "status")
+STATUS_TEXT = {"edited": "Edited", "uncertain": "Uncertain", "removed": "Removed", "needs ruling": "Needs ruling"}
 ALL_LABELS = "All labels"
 
 
@@ -56,7 +58,7 @@ class EventsModel(QAbstractTableModel):
         if orientation != Qt.Orientation.Horizontal:
             return None
         if role == Qt.ItemDataRole.TextAlignmentRole:
-            left = section == 3
+            left = section in (3, 4)
             return int((Qt.AlignmentFlag.AlignLeft if left else Qt.AlignmentFlag.AlignRight) | Qt.AlignmentFlag.AlignVCenter)
         if role != Qt.ItemDataRole.DisplayRole or not 0 <= section < len(BASE_COLUMNS) + len(self.columns):
             return None                   # 越界时答 None：在 PyQt 里从这里抛异常会让整个程序退出
@@ -67,7 +69,7 @@ class EventsModel(QAbstractTableModel):
             return None
         column = index.column()
         if role == Qt.ItemDataRole.TextAlignmentRole:
-            left = column == 3
+            left = column in (3, 4)
             return int((Qt.AlignmentFlag.AlignLeft if left else Qt.AlignmentFlag.AlignRight) | Qt.AlignmentFlag.AlignVCenter)
         if (role != Qt.ItemDataRole.DisplayRole or not 0 <= index.row() < len(self._order)
                 or not 0 <= column < len(BASE_COLUMNS) + len(self.columns)):
@@ -83,6 +85,8 @@ class EventsModel(QAbstractTableModel):
             return f"{row['start_s']:.4f}"
         if column == 2:
             return f"{row['dur_ms']:.3f}"
+        if column == 4:
+            return self.session.row_status(event)
         return row["label"] or ""
 
     def sort_key(self, column):
@@ -109,6 +113,7 @@ class EventsPanel(QWidget):
     order_changed = pyqtSignal()
     layer_reloaded = pyqtSignal()                 # the listed layer or its data changed
     gallery_requested = pyqtSignal()
+    view_mode_requested = pyqtSignal(str)         # "corrected" | "original"
 
     def __init__(self, session, parent=None):
         super().__init__(parent)
@@ -127,13 +132,18 @@ class EventsPanel(QWidget):
         self.subtitle.setStyleSheet(f"color: {UI['muted']}; font-size: 11px;")
         self.subtitle.setMinimumWidth(60)
         self.label_combo = QComboBox()
-        self.label_combo.setMinimumWidth(150)
+        self.label_combo.setMinimumWidth(130)
         self.label_combo.setToolTip("Show only events with this label")
         self.prev_btn = QPushButton("◀")
         self.next_btn = QPushButton("▶")
         self.columns_btn = QPushButton("Columns…")
         self.export_btn = QPushButton("Export CSV…")
         self.gallery_btn = QPushButton("Gallery")
+        self.view_combo = QComboBox()
+        self.view_combo.addItem("Corrected", "corrected")
+        self.view_combo.addItem("Original", "original")
+        self.view_combo.setToolTip("Corrected: the algorithm's result with your corrections.\n"
+                                   "Original: the algorithm's result as it was pushed; nothing can be edited.")
         for button, tip in ((self.prev_btn, "Previous event (←)"), (self.next_btn, "Next event (→)"),
                             (self.gallery_btn, "Open a second window showing many events of this layer at once"),
                             (self.columns_btn, "Choose which features are shown as columns"),
@@ -144,6 +154,7 @@ class EventsPanel(QWidget):
         self.next_btn.setFixedWidth(34)
         header.addWidget(self.title)
         header.addWidget(self.subtitle, 1)
+        header.addWidget(self.view_combo)
         header.addWidget(self.label_combo)
         header.addWidget(self.prev_btn)
         header.addWidget(self.next_btn)
@@ -184,6 +195,8 @@ class EventsPanel(QWidget):
         self.columns_btn.clicked.connect(self._choose_columns)
         self.export_btn.clicked.connect(self._export)
         self.gallery_btn.clicked.connect(self.gallery_requested)
+        self.view_combo.currentIndexChanged.connect(
+            lambda index: self.view_mode_requested.emit(self.view_combo.itemData(index)))
         horizontal.sectionClicked.connect(self._on_header_clicked)
         self.table.selectionModel().selectionChanged.connect(self._on_table_selection)
         self.reload_layer()
@@ -194,15 +207,11 @@ class EventsPanel(QWidget):
         layer = self.session.active
         has = layer is not None
         for widget in (self.label_combo, self.prev_btn, self.next_btn, self.columns_btn, self.export_btn,
-                       self.gallery_btn):
+                       self.gallery_btn, self.view_combo):
             widget.setEnabled(has)
+        self._fill_filter()
         self._syncing = True
-        self.label_combo.clear()
-        self.label_combo.addItem(ALL_LABELS)
         if has:
-            counts = layer.summary.get("label_counts") or {}
-            for label in layer.labels:
-                self.label_combo.addItem(f"{label}  ({counts[label]})" if label in counts else label, label)
             self.subtitle.set_full_text(f"{layer.title} · {len(layer.starts):,} events")
             self.subtitle.setToolTip(self.subtitle.full_text())
             columns = self._column_choice.get(layer.kind) or self.session.default_columns()
@@ -219,6 +228,36 @@ class EventsPanel(QWidget):
             for column in range(self.model.columnCount()):
                 self.table.setColumnWidth(column, min(max(self.table.columnWidth(column) + 14, 64), 220))
         self.layer_reloaded.emit()
+
+    def _fill_filter(self):
+        """Rebuild the filter list: every label with its count, then the statuses that occur."""
+        layer = self.session.active
+        self._syncing = True
+        self.label_combo.clear()
+        self.label_combo.addItem(ALL_LABELS)
+        if layer is not None:
+            counts = np.bincount(layer.codes[layer.codes >= 0], minlength=len(layer.labels))
+            for code, label in enumerate(layer.labels):
+                if counts[code]:
+                    self.label_combo.addItem(f"{label}  ({counts[code]})", label)
+            statuses = self.session.status_counts()
+            if statuses:
+                self.label_combo.insertSeparator(self.label_combo.count())
+                for name, count in statuses.items():
+                    self.label_combo.addItem(f"{STATUS_TEXT[name]}  ({count})", ("status", name))
+            wanted = (("status", self.session.status_filter) if self.session.status_filter
+                      else self.session.label_filter)
+            found = next((i for i in range(self.label_combo.count()) if self.label_combo.itemData(i) == wanted), 0)
+            if wanted is not None and found == 0:                   # 筛选的那一类已经没有了
+                self.session.set_label_filter(None)
+                self.session.set_status_filter(None)
+            self.label_combo.setCurrentIndex(found)
+        self._syncing = False
+
+    def refresh_after_edit(self):
+        """Corrections changed: same layer, same columns, new rows and counts."""
+        self._fill_filter()
+        self.reload_rows()
 
     def reload_rows(self, columns=None):
         self._syncing = True
@@ -247,7 +286,13 @@ class EventsPanel(QWidget):
     def _on_label_changed(self, index):
         if self._syncing or self.session.active is None:
             return
-        self.session.set_label_filter(self.label_combo.itemData(index) if index > 0 else None)
+        chosen = self.label_combo.itemData(index) if index > 0 else None
+        if isinstance(chosen, tuple):
+            self.session.set_label_filter(None)
+            self.session.set_status_filter(chosen[1])
+        else:
+            self.session.set_label_filter(chosen)
+            self.session.set_status_filter(None)
         self.reload_rows()
         self.order_changed.emit()
 

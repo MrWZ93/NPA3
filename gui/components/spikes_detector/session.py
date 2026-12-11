@@ -4,12 +4,14 @@ No Qt and no Matplotlib here, so everything can be tested without a display. The
 panels only render this state and forward user actions to it.
 """
 import csv
+import getpass
 from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
 
-from core.analysis import intervals
+from api.service import ApiError, Service
+from core.analysis import corrections, intervals, matching, review
 from core.analysis.lda_file import TimeBase
 
 # 图层横带的颜色：不含曲线用的蓝、橙（与 gui.styles.COMPARE_PALETTE 一致，另补三种）
@@ -20,6 +22,13 @@ MAX_DEFAULT_FEATURE_COLUMNS = 6
 # 事件表默认显示的特征列：先取这些常用量里有的，再按顺序补其他数值列；编号类的列不默认显示
 PREFERRED_COLUMNS = ("peak_pA", "mean_pA", "peak_pS", "mean_pS", "charge_fC", "voltage_mV", "depth", "max_dev", "snr")
 BOOKKEEPING_COLUMNS = frozenset({"epoch", "event", "seg", "sub", "id", "dur_ms", "dwell_s", "start_s", "end_s"})
+CORRECTED, ORIGINAL = "corrected", "original"          # 显示"算法结果 + 修正"还是只显示算法结果
+SOURCE_CODES = {corrections.ALGORITHM: 0, corrections.RELABELLED: 1, corrections.CORRECTED: 2}
+STATUSES = ("edited", "uncertain", "removed", "needs ruling")
+
+
+class EditFailed(Exception):
+    """An edit the user asked for could not be made; the message says why."""
 
 
 @dataclass
@@ -55,6 +64,20 @@ class LayerView:
     features: Optional[list] = None
     source_keys: Optional[list] = None
     feature_names: list = field(default_factory=list)
+    # the algorithm's own events as stored: (starts, ends, labels list, event ids); the arrays above
+    # are what is displayed (with the user's corrections, or without: Session.view_mode)
+    algorithm: Optional[tuple] = None
+    algorithm_features: Optional[list] = None
+    algorithm_keys: Optional[list] = None
+    row_index: Optional[np.ndarray] = None         # displayed event -> its algorithm event (-1: none)
+    sources: Optional[np.ndarray] = None           # 0 algorithm, 1 relabelled, 2 corrected geometry
+    correction_ids: Optional[np.ndarray] = None    # -1: not the product of a correction
+    uncertain: Optional[np.ndarray] = None
+    excluded: Optional[np.ndarray] = None
+    needs_ruling: Optional[np.ndarray] = None
+    removed: Optional[np.ndarray] = None           # original view only: hidden by a correction
+    hidden_starts: Optional[np.ndarray] = None     # corrected view: algorithm events the corrections hide
+    hidden_ends: Optional[np.ndarray] = None
     # array data, loaded when first shown
     segments: Optional[list] = None
 
@@ -109,6 +132,10 @@ def sort_indices(layer, index, column, descending=False):
         keys, missing = layer.starts[index].astype(float), None
     elif column == "dur":
         keys, missing = (layer.ends[index] - layer.starts[index]).astype(float), None
+    elif column == "status":
+        rank = np.where(layer.needs_ruling, 0, np.where(layer.removed, 1, np.where(layer.uncertain, 2,
+                        np.where(layer.sources > 0, 3, 4))))
+        keys, missing = rank[index].astype(float), None
     else:
         raw = ([layer.labels[c] if c >= 0 else None for c in layer.codes[index]] if column == "label"
                else [layer.features[i].get(column) for i in index])
@@ -129,8 +156,12 @@ def sort_indices(layer, index, column, descending=False):
 
 
 class Session:
-    def __init__(self, library):
+    def __init__(self, library, service=None, user_name=None):
         self.library = library
+        self.service = service if service is not None else Service(library)
+        self.user_name = user_name or getpass.getuser() or "user"
+        self.view_mode = CORRECTED
+        self.undo_stack = []           # steps; a step is a list of ("made", correction id) / ("retired", log id)
         self.dataset = None
         self.path = None
         self.channel_key = None
@@ -144,6 +175,7 @@ class Session:
         self.active_id = None
         self.selected = None           # index into the active layer's events
         self.label_filter = None
+        self.status_filter = None      # None or one of STATUSES
         self.sort_column = None        # None = time order; else "start", "dur", "label" or a feature name
         self.sort_descending = False
         self._order = None
@@ -207,7 +239,7 @@ class Session:
         self.channel_key, self.values = channel_key, values
 
     def close(self):
-        self.__init__(self.library)
+        self.__init__(self.library, self.service, self.user_name)
 
     # ------------------------------------------------------------ coordinates
     def time_of(self, samples):
@@ -288,9 +320,261 @@ class Session:
 
     def _load(self, layer):
         if layer.storage == "interval" and layer.starts is None:
-            layer.starts, layer.ends, layer.codes, layer.labels, layer.event_ids = self.library.layer_intervals(layer.id)
+            starts, ends, codes, table, ids = self.library.layer_intervals(layer.id)
+            layer.algorithm = (starts, ends, [table[c] if c >= 0 else None for c in codes], ids, list(table))
+            self._rebuild(layer)
         elif layer.storage == "array" and layer.segments is None:
             layer.segments = self.library.layer_array(layer.id)
+
+    # ------------------------------------------------------------ corrections: what is displayed
+    def _rebuild(self, layer):
+        """Recompute the displayed events of a loaded interval layer from its algorithm events and
+        the active corrections of its kind (phase-2 design doc 3.4)."""
+        starts, ends, labels, ids, table = layer.algorithm
+        active = review.assertions(self.library, self.dataset.id, layer.kind) if self.dataset is not None else []
+        result = corrections.effective_events(starts, ends, labels, active, self.sample_rate)
+        table = list(table)
+
+        def code_of(label):
+            if label is None:
+                return -1
+            if label not in table:
+                table.append(label)
+            return table.index(label)
+
+        hidden = np.array([i for i, _ in result.hidden], dtype=np.int64)
+        if self.view_mode == ORIGINAL:
+            n = len(starts)
+            layer.starts, layer.ends, layer.event_ids = starts, ends, ids
+            layer.codes = np.array([code_of(label) for label in labels], dtype=np.int32)
+            layer.row_index = np.arange(n, dtype=np.int64)
+            layer.sources = np.zeros(n, dtype=np.int8)
+            layer.correction_ids = np.full(n, -1, dtype=np.int64)
+            layer.uncertain, layer.excluded = np.zeros(n, dtype=bool), np.zeros(n, dtype=bool)
+            layer.needs_ruling, layer.removed = np.zeros(n, dtype=bool), np.zeros(n, dtype=bool)
+            layer.removed[hidden] = True
+            for row in result.rows:
+                if row.index is None:
+                    continue
+                layer.uncertain[row.index], layer.excluded[row.index] = row.uncertain, row.excluded
+                layer.needs_ruling[row.index] = row.needs_ruling
+                if row.correction_id is not None:
+                    layer.sources[row.index] = SOURCE_CODES[corrections.RELABELLED]
+                    layer.correction_ids[row.index] = row.correction_id
+            for i, correction_id in result.hidden:
+                layer.correction_ids[i] = correction_id
+            layer.hidden_starts = layer.hidden_ends = np.empty(0, dtype=np.int64)
+        else:
+            rows = result.rows
+            n = len(rows)
+            layer.starts = np.fromiter((row.start for row in rows), dtype=np.int64, count=n)
+            layer.ends = np.fromiter((row.end for row in rows), dtype=np.int64, count=n)
+            layer.codes = np.array([code_of(row.label) for row in rows], dtype=np.int32)
+            layer.row_index = np.array([-1 if row.index is None else row.index for row in rows], dtype=np.int64)
+            layer.event_ids = np.where(layer.row_index >= 0, ids[np.maximum(layer.row_index, 0)], -1) if len(ids) else layer.row_index.copy()
+            layer.sources = np.array([SOURCE_CODES[row.source] for row in rows], dtype=np.int8)
+            layer.correction_ids = np.array([-1 if row.correction_id is None else row.correction_id for row in rows],
+                                            dtype=np.int64)
+            layer.uncertain = np.array([row.uncertain for row in rows], dtype=bool)
+            layer.excluded = np.array([row.excluded for row in rows], dtype=bool)
+            layer.needs_ruling = np.array([row.needs_ruling for row in rows], dtype=bool)
+            layer.removed = np.zeros(n, dtype=bool)
+            layer.hidden_starts, layer.hidden_ends = starts[hidden], ends[hidden]
+        layer.labels = table
+        self._fill_features(layer)
+        if layer.id == self.active_id:
+            self._order = None
+
+    @staticmethod
+    def _fill_features(layer):
+        if layer.algorithm_features is None:
+            return
+        layer.features = [layer.algorithm_features[i] if i >= 0 else {} for i in layer.row_index]
+        layer.source_keys = [layer.algorithm_keys[i] if i >= 0 else None for i in layer.row_index]
+
+    def _rebuild_kind(self, kind):
+        """Corrections of one kind changed (or the view mode): rebuild every loaded layer of that kind,
+        keeping the selected event selected when it still exists."""
+        span = self.selected_span()
+        for layer in self.all_layers():
+            if layer.storage == "interval" and layer.algorithm is not None and (kind is None or layer.kind == kind):
+                self._rebuild(layer)
+        self._reselect(span)
+
+    def _reselect(self, span):
+        layer = self.active
+        self.selected = None
+        if layer is None or span is None or len(layer.starts) == 0:
+            return
+        near = intervals.visible(layer.starts, layer.ends, span[0], span[1])
+        exact = [int(i) for i in near if (int(layer.starts[i]), int(layer.ends[i])) == span]
+        same = [int(i) for i in near if matching.is_same(int(layer.starts[i]), int(layer.ends[i]), *span)]
+        if exact or same:
+            self.selected = (exact or same)[0]
+
+    def set_view_mode(self, mode):
+        """CORRECTED: algorithm results with the user's corrections. ORIGINAL: algorithm results only."""
+        if mode not in (CORRECTED, ORIGINAL) or mode == self.view_mode:
+            return
+        span = self.selected_span()
+        self.view_mode = mode
+        for layer in self.all_layers():
+            if layer.storage == "interval" and layer.algorithm is not None:
+                self._rebuild(layer)
+        self._reselect(span)
+
+    def row_status(self, index):
+        """One word for the table and the Gallery: "", "edited", "uncertain", "removed" or "needs ruling"."""
+        layer = self.active
+        if layer is None or not 0 <= index < len(layer.starts):
+            return ""
+        if layer.needs_ruling[index]:
+            return "needs ruling"
+        if layer.removed[index]:
+            return "removed"
+        if layer.uncertain[index]:
+            return "uncertain"
+        return "edited" if layer.sources[index] else ""
+
+    def status_counts(self):
+        layer = self.active
+        if layer is None or layer.starts is None:
+            return {}
+        counts = {"edited": int((layer.sources > 0).sum()), "uncertain": int(layer.uncertain.sum()),
+                  "removed": int(layer.removed.sum()), "needs ruling": int(layer.needs_ruling.sum())}
+        return {name: n for name, n in counts.items() if n}
+
+    def edit_info(self, index):
+        """What the user did to this event: {"action", "actor", "when", "reason", "was": [labels], "notes": [...]}."""
+        layer = self.active
+        if layer is None or not 0 <= index < len(layer.starts):
+            return None
+        span = (int(layer.starts[index]), int(layer.ends[index]))
+        info = {"action": None, "notes": [], "uncertain": bool(layer.uncertain[index])}
+        if layer.correction_ids[index] >= 0:
+            row = self.library.get_correction(int(layer.correction_ids[index]))
+            if row is not None:
+                info.update(action=row["action"], actor=row["actor_name"], when=row["created_at"], reason=row["reason"],
+                            was=[e.get("label") for e in row["before"].get("events", [])])
+        for mark in review.marks_at(self.library, layer.id, *span):
+            if mark["action"] == "comment" and mark["reason"]:
+                info["notes"].append(mark["reason"])
+            elif mark["action"] == "uncertain" and mark["reason"]:
+                info["notes"].append(mark["reason"])
+        return info
+
+    # ------------------------------------------------------------ corrections: editing
+    @property
+    def can_edit(self):
+        layer = self.active
+        return (layer is not None and self.view_mode == CORRECTED
+                and layer.kind not in ("voltage_epoch", "exclusion"))
+
+    def _spans(self, indices):
+        layer = self.active
+        if layer is None:
+            raise EditFailed("No layer is listed")
+        if self.view_mode != CORRECTED:
+            raise EditFailed("Switch to the corrected view to change events")
+        return layer, [(int(layer.starts[i]), int(layer.ends[i]), layer.labels[layer.codes[i]] if layer.codes[i] >= 0 else None)
+                       for i in sorted({int(i) for i in indices}) if 0 <= i < len(layer.starts)]
+
+    def _commit(self, layer, step):
+        if step:
+            self.undo_stack.append(step)
+        self._rebuild_kind(layer.kind)
+        return len(step)
+
+    def _call(self, method, *args, **kwargs):
+        try:
+            return method(*args, actor_kind="user", actor_name=self.user_name, **kwargs)
+        except ApiError as error:
+            raise EditFailed(error.message) from None
+
+    def relabel(self, indices, label):
+        """Give these events of the active layer another label. Returns how many changed."""
+        label = (label or "").strip()
+        if not label:
+            raise EditFailed("The label is empty")
+        layer, spans = self._spans(indices)
+        step = []
+        try:
+            for start, end, old in spans:
+                if old != label:
+                    step.append(("made", self._call(self.service.apply_edit, layer.id, "relabel",
+                                                    remove=[(start, end)], add=[(start, end, label)])))
+        finally:
+            self._commit(layer, step)
+        return len(step)
+
+    def mark_not_event(self, indices):
+        """These events are false detections. Returns how many were removed."""
+        layer, spans = self._spans(indices)
+        step = []
+        try:
+            for start, end, _ in spans:
+                step.append(("made", self._call(self.service.apply_edit, layer.id, "delete", remove=[(start, end)])))
+        finally:
+            self._commit(layer, step)
+        return len(step)
+
+    def toggle_uncertain(self, indices):
+        """Mark these events as uncertain, or take the mark off when all of them already have it."""
+        layer, spans = self._spans(indices)
+        chosen = sorted({int(i) for i in indices if 0 <= i < len(layer.starts)})
+        turn_on = not all(layer.uncertain[i] for i in chosen)
+        step = []
+        try:
+            for (start, end, _), index in zip(spans, chosen):
+                if turn_on and not layer.uncertain[index]:
+                    step.append(("made", self._call(self.service.add_mark, layer.id, "uncertain", start, end)))
+                elif not turn_on:
+                    for mark in review.marks_at(self.library, layer.id, start, end, "uncertain"):
+                        step.append(("retired", self._call(self.service.remove_mark, mark["id"])))
+        finally:
+            self._commit(layer, step)
+        return turn_on
+
+    def add_note(self, index, text):
+        text = (text or "").strip()
+        if not text:
+            raise EditFailed("The note is empty")
+        layer, spans = self._spans([index])
+        start, end, _ = spans[0]
+        step = [("made", self._call(self.service.add_mark, layer.id, "comment", start, end, reason=text))]
+        return self._commit(layer, step)
+
+    def restore(self, indices):
+        """Back to the algorithm's result for these events (works in both views)."""
+        layer = self.active
+        if layer is None:
+            raise EditFailed("No layer is listed")
+        step = []
+        try:
+            for i in sorted({int(i) for i in indices if 0 <= i < len(layer.starts)}):
+                logs = self._call(self.service.restore_original, layer.id, int(layer.starts[i]), int(layer.ends[i]))
+                step.extend(("retired", log) for log in logs)
+        finally:
+            self._commit(layer, step)
+        return len(step)
+
+    def undo(self):
+        """Take back the latest step made in this session. Returns how many records it undid (0: nothing to undo)."""
+        if not self.undo_stack:
+            return 0
+        step = self.undo_stack.pop()
+        kinds = set()
+        for what, record in reversed(step):
+            row = self.library.get_correction(record)
+            if row is not None:
+                kinds.add(row["layer_kind"])
+            if what == "made":
+                self._call(self.service.undo_correction, record)
+            else:
+                self._call(self.service.revive_correction, record)
+        for kind in kinds:
+            self._rebuild_kind(kind)
+        return len(step)
 
     def set_visible(self, layer_id, visible):
         layer = self._layers[layer_id]
@@ -342,15 +626,17 @@ class Session:
             return False
         if layer_id != self.active_id:
             self.selected, self.label_filter, self.sort_column, self.sort_descending = None, None, None, False
+            self.status_filter = None
         self.set_visible(layer_id, True)
-        if layer.features is None:
-            layer.features, layer.source_keys = self.library.layer_features(layer.id)
+        if layer.algorithm_features is None:
+            layer.algorithm_features, layer.algorithm_keys = self.library.layer_features(layer.id)
             names = []
-            for row in layer.features[:200]:
+            for row in layer.algorithm_features[:200]:
                 for name in row:
                     if name not in names:
                         names.append(name)
             layer.feature_names = names
+            self._fill_features(layer)
         self.active_id, self._order = layer_id, None
         return True
 
@@ -376,6 +662,10 @@ class Session:
     def set_label_filter(self, label):
         self.label_filter, self._order = label, None
 
+    def set_status_filter(self, status):
+        """Show only events with this status (one of STATUSES), or None for all."""
+        self.status_filter, self._order = (status if status in STATUSES else None), None
+
     def set_sort(self, column, descending=False):
         self.sort_column, self.sort_descending, self._order = column, bool(descending), None
 
@@ -390,6 +680,10 @@ class Session:
         if self.label_filter is not None:
             code = layer.labels.index(self.label_filter) if self.label_filter in layer.labels else -2
             index = index[layer.codes == code]
+        if self.status_filter is not None:
+            flags = {"edited": layer.sources > 0, "uncertain": layer.uncertain, "removed": layer.removed,
+                     "needs ruling": layer.needs_ruling}[self.status_filter]
+            index = index[flags[index]]
         if self.sort_column is not None:
             index = sort_indices(layer, index, self.sort_column, self.sort_descending)
         elif self.sort_descending:
@@ -495,7 +789,10 @@ class Session:
             t0, t1 = (float(v) for v in self.time_of([start, end]))
             out["view"] = {"start_sample": start, "end_sample": end, "start_s": round(t0, 6), "end_s": round(t1, 6)}
         if self.active is not None and self.selected is not None:
-            out["selected_event"] = {"layer_id": self.active_id, "event_id": int(self.active.event_ids[self.selected])}
+            event_id = int(self.active.event_ids[self.selected])       # −1：用户修正出来的事件，库里没有对应的算法事件
+            out["selected_event"] = {"layer_id": self.active_id, "event_id": event_id if event_id >= 0 else None,
+                                     "start_sample": int(self.active.starts[self.selected]),
+                                     "end_sample": int(self.active.ends[self.selected])}
         return out
 
     def guide_state(self):

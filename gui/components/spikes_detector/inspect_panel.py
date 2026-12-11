@@ -1,7 +1,7 @@
 """Inspect tool: everything stored about the selected event."""
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import (QAbstractItemView, QHeaderView, QLabel, QPushButton, QStackedWidget, QTableWidget,
-                             QTableWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QAbstractItemView, QGridLayout, QHeaderView, QLabel, QMenu, QPushButton,
+                             QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from gui.styles import UI, button_css
 
@@ -33,6 +33,12 @@ def rationale_text(rationale):
 class InspectPanel(QWidget):
     zoom_requested = pyqtSignal()
     goto_event = pyqtSignal(int)             # event id (parent or child)
+    relabel_requested = pyqtSignal(str)      # an existing label
+    new_label_requested = pyqtSignal()
+    not_event_requested = pyqtSignal()
+    uncertain_requested = pyqtSignal()
+    note_requested = pyqtSignal()
+    restore_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -97,6 +103,41 @@ class InspectPanel(QWidget):
         self.related.linkActivated.connect(self._on_link)
         layout.addWidget(self.related)
 
+        layout.addWidget(_section("Edit"))
+        grid = QGridLayout()
+        grid.setSpacing(4)
+        self.relabel_btn = QPushButton("Relabel ▾")
+        self.not_event_btn = QPushButton("Not an event")
+        self.uncertain_btn = QPushButton("Uncertain")
+        self.uncertain_btn.setCheckable(True)
+        self.note_btn = QPushButton("Note…")
+        self.restore_btn = QPushButton("Restore original")
+        for button, tip in ((self.relabel_btn, "Give this event another label (keys 1–9 for the first nine)"),
+                            (self.not_event_btn, "This is not an event: remove it (Delete)"),
+                            (self.uncertain_btn, "Mark as uncertain: it is left out of comparisons (U)"),
+                            (self.note_btn, "Attach a note to this event"),
+                            (self.restore_btn, "Drop your corrections here and show the algorithm's result again")):
+            button.setStyleSheet(button_css("normal"))
+            button.setToolTip(tip)
+        grid.addWidget(self.relabel_btn, 0, 0)
+        grid.addWidget(self.not_event_btn, 0, 1)
+        grid.addWidget(self.uncertain_btn, 1, 0)
+        grid.addWidget(self.note_btn, 1, 1)
+        layout.addLayout(grid)
+        self.edit_info = QLabel("")
+        self.edit_info.setWordWrap(True)
+        self.edit_info.setStyleSheet(f"font-size: 11px; color: {UI['muted']};")
+        layout.addWidget(self.edit_info)
+        layout.addWidget(self.restore_btn)
+        self.label_menu = QMenu(self)
+        self.relabel_btn.clicked.connect(self._show_label_menu)
+        self.not_event_btn.clicked.connect(self.not_event_requested)
+        self.uncertain_btn.clicked.connect(self.uncertain_requested)
+        self.note_btn.clicked.connect(self.note_requested)
+        self.restore_btn.clicked.connect(self.restore_requested)
+        self._labels, self._current = [], None
+        self.set_edit(None)
+
         self.zoom_btn = QPushButton("Zoom to event")
         self.zoom_btn.setStyleSheet(button_css("normal"))
         self.zoom_btn.setToolTip("Fit the trace view to this event (F)")
@@ -129,6 +170,52 @@ class InspectPanel(QWidget):
         self.rationale.setStyleSheet(f"font-size: 12px; color: {UI['text'] if detail.get('rationale') else UI['muted']};")
         self.related.setText(self._related_html(detail, names))
         self.stack.setCurrentIndex(1)
+
+    def set_edit(self, state):
+        """state: None, or {"can_edit", "labels", "current", "status", "info"} for the selected event."""
+        state = state or {"can_edit": False, "labels": [], "current": None, "status": "", "info": None}
+        can = bool(state["can_edit"])
+        info = state.get("info") or {}
+        self._labels, self._current = list(state["labels"]), state.get("current")
+        for button in (self.relabel_btn, self.not_event_btn, self.uncertain_btn, self.note_btn):
+            button.setEnabled(can)
+        self.uncertain_btn.setChecked(bool(info.get("uncertain")))
+        edited = info.get("action") is not None or state.get("status") == "removed"
+        self.restore_btn.setVisible(edited)
+        lines = []
+        if state.get("status") == "removed":
+            lines.append("Removed by you: not an event." if info.get("action") == "delete" else "Replaced by your correction.")
+        elif info.get("action"):
+            who = f"{info.get('actor') or 'you'} · {(info.get('when') or '')[:16].replace('T', ' ')}"
+            lines.append(f"Edited ({info['action'].replace('_', ' ')}) · {who}")
+            was = [label or "(no label)" for label in info.get("was") or []]
+            if was:
+                lines.append("was: " + ", ".join(was))
+            if info.get("reason"):
+                lines.append(f"reason: {info['reason']}")
+        if info.get("uncertain"):
+            lines.append("Marked uncertain.")
+        lines.extend(f"note: {text}" for text in info.get("notes") or [])
+        if not can and state.get("hint"):
+            lines.append(state["hint"])
+        self.edit_info.setText("\n".join(lines))
+        self.edit_info.setVisible(bool(lines))
+
+    def _show_label_menu(self):
+        menu = self.label_menu
+        menu.clear()
+        for number, label in enumerate(self._labels, start=1):        # 编号固定，和 Gallery 的类别按钮一致
+            action = menu.addAction(f"{number}  {label}" if number <= 9 else label)
+            action.setEnabled(label != self._current)
+            action.triggered.connect(lambda checked=False, text=label: self.relabel_requested.emit(text))
+        if self._labels:
+            menu.addSeparator()
+        menu.addAction("New label…").triggered.connect(lambda checked=False: self.new_label_requested.emit())
+        menu.exec(self.relabel_btn.mapToGlobal(self.relabel_btn.rect().bottomLeft()))
+
+    def relabel_choices(self):
+        """Labels in menu order; the number keys 1–9 pick the first nine (the same numbers as in the Gallery)."""
+        return list(self._labels)
 
     @staticmethod
     def _related_html(detail, names):

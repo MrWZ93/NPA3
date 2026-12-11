@@ -32,6 +32,21 @@ _ZH = _CSS + """
 它的结果不进分析库，也不显示在这里。</td></tr>
 </table>
 
+<h3>修改识别结果</h3>
+<p>选中一个事件后，右栏 Edit 里的按钮和下面的键可以直接改。改动立即生效，存成你的修正，不会被新一版算法覆盖；
+算法原来的结果始终保留。</p>
+<table>
+<tr><th>1–9 / Relabel</th><td>改类别。数字对应 Relabel 菜单里（和 Gallery 类别按钮上）的编号；New label… 新建类别。</td></tr>
+<tr><th>Delete / Not an event</th><td>这不是事件（误检），从结果里去掉。</td></tr>
+<tr><th>U / Uncertain</th><td>标为不确定；再按一次取消。</td></tr>
+<tr><th>Note…</th><td>给这个事件写一句批注。</td></tr>
+<tr><th>⌘Z / Ctrl+Z</th><td>撤销最近一步，可以连续撤。</td></tr>
+<tr><th>Restore original</th><td>放弃对这个事件的修正，回到算法的结果。</td></tr>
+<tr><th>Corrected / Original</th><td>事件表上方的切换：看修正后的结果，还是算法原样的结果（此时不能修改）。</td></tr>
+<tr><th>标记</th><td>横带下面的细线 = 改过；空心灰条 = 被去掉的事件；表格 Status 一列可排序，筛选框里可以只看改过的。</td></tr>
+</table>
+<p class="muted">修正对同一文件的所有运行都生效：换一版算法后，你改过的地方仍然按你的修正显示。只有你能改，AI 不能。</p>
+
 <h3>Gallery 窗口</h3>
 <p>一次看很多个事件，每个事件一小格。跟着主窗口当前列出的图层。</p>
 <table>
@@ -44,6 +59,8 @@ _ZH = _CSS + """
 <tr><th>双击 / 回车</th><td>回到主窗口并放大到这个事件。</td></tr>
 <tr><th>空格</th><td>浮出带刻度的放大图；再按空格、Esc 或点一下收起。</td></tr>
 <tr><th>Follow in main window</th><td>打开时两个窗口的选中同步；关掉后各选各的。</td></tr>
+<tr><th>修改</th><td>选中一个或多个格子后：1–9 改类别，L 新类别，Delete 误检，U 不确定，⌘Z 撤销；上方有同样的按钮。
+改过的格子右上角有三角标记，不确定的有"?"。</td></tr>
 </table>
 
 <h3>鼠标和键盘</h3>
@@ -91,6 +108,26 @@ CUSUM detection, level analysis and manual selection live there. Its results are
 and are not shown here.</td></tr>
 </table>
 
+<h3>Changing results</h3>
+<p>With an event selected, the Edit buttons on the right and the keys below change it directly. A change takes
+effect at once and is stored as your correction: a new version of the algorithm does not overwrite it, and the
+algorithm's own result is always kept.</p>
+<table>
+<tr><th>1–9 / Relabel</th><td>Another label. The numbers are those in the Relabel menu (and on the Gallery's label
+buttons); New label… makes a new one.</td></tr>
+<tr><th>Delete / Not an event</th><td>Not an event (a false detection): removed from the result.</td></tr>
+<tr><th>U / Uncertain</th><td>Mark as uncertain; press again to take the mark off.</td></tr>
+<tr><th>Note…</th><td>Attach a note to the event.</td></tr>
+<tr><th>⌘Z / Ctrl+Z</th><td>Undo the latest step; repeat to go further back.</td></tr>
+<tr><th>Restore original</th><td>Drop your corrections of this event and go back to the algorithm's result.</td></tr>
+<tr><th>Corrected / Original</th><td>The switch above the table: the corrected result, or the algorithm's result as
+it was (nothing can be edited then).</td></tr>
+<tr><th>Marks</th><td>A thin line under a lane bar = edited; a hollow grey bar = removed; the Status column can be
+sorted, and the filter box can show only edited events.</td></tr>
+</table>
+<p class="muted">Corrections apply to every run of the same file: after a new version of the algorithm, the places
+you corrected are still shown your way. Only you can make them; an AI cannot.</p>
+
 <h3>Gallery window</h3>
 <p>Many events at once, one small cell each. It follows the layer listed in the main window.</p>
 <table>
@@ -107,6 +144,8 @@ durations can be compared.</td></tr>
 <tr><th>Double-click / Enter</th><td>Back to the main window, zoomed to this event.</td></tr>
 <tr><th>Space</th><td>A larger view with axes; Space, Esc or a click closes it.</td></tr>
 <tr><th>Follow in main window</th><td>On: the two windows share the selection. Off: each keeps its own.</td></tr>
+<tr><th>Editing</th><td>With one or more cells selected: 1–9 relabel, L new label, Delete not an event, U uncertain,
+⌘Z undo; the same as buttons above the grid. Edited cells have a corner mark, uncertain ones a "?".</td></tr>
 </table>
 
 <h3>Mouse and keyboard</h3>

@@ -5,10 +5,11 @@ compared here. Detect, Levels and Manual still live in the classic window until 
 """
 import os
 
+import numpy as np
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QDialog, QFileDialog, QFrame, QLabel, QMessageBox, QPushButton, QSplitter,
-                             QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QDialog, QFileDialog, QFrame, QInputDialog, QLabel, QMessageBox, QPushButton,
+                             QSplitter, QVBoxLayout, QWidget)
 
 from api.http_bridge import Bridge
 from api.service import ApiError, Service
@@ -21,7 +22,7 @@ from .events_table import EventsPanel
 from .inspect_panel import InspectPanel
 from .modules.help_dialog import help_button
 from .results_panel import ResultsPanel
-from .session import Session
+from .session import EditFailed, Session
 from .top_bar import TopBar
 from .trace_panel import TracePanel
 from .workbench_help import WORKBENCH_HELP
@@ -93,9 +94,9 @@ class SpikesWorkbench(QDialog):
 
         self.library = library if library is not None else Library()
         self.config = config                # ConfigManager or None (None: nothing is remembered)
-        self.session = Session(self.library)
-        self.gallery = None                 # the Gallery window, created when first opened
         self.service = Service(self.library, npa_version=APP_VERSION)
+        self.session = Session(self.library, self.service)
+        self.gallery = None                 # the Gallery window, created when first opened
         self.bridge = (Bridge(self.service, config_dir=bridge_config_dir) if bridge_port is None
                        else Bridge(self.service, config_dir=bridge_config_dir, port=bridge_port))
         self.service.navigate_handler = self._navigate.emit
@@ -201,6 +202,21 @@ class SpikesWorkbench(QDialog):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
             shortcut.activated.connect(slot)
+        # 修改（第 2 期 2B）：对选中的事件
+        edits = [(Qt.Key.Key_Delete, self.edit_not_event), (Qt.Key.Key_Backspace, self.edit_not_event),
+                 (Qt.Key.Key_U, self.edit_uncertain), (QKeySequence.StandardKey.Undo, self.edit_undo)]
+        edits += [(getattr(Qt.Key, f"Key_{n}"), lambda n=n: self.edit_relabel_number(n)) for n in range(1, 10)]
+        for key, slot in edits:
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(slot)
+        self.inspect.relabel_requested.connect(lambda label: self.edit_relabel(label))
+        self.inspect.new_label_requested.connect(lambda: self.edit_relabel(self.ask_new_label(self)))
+        self.inspect.not_event_requested.connect(self.edit_not_event)
+        self.inspect.uncertain_requested.connect(self.edit_uncertain)
+        self.inspect.note_requested.connect(self.edit_note)
+        self.inspect.restore_requested.connect(self.edit_restore)
+        self.events.view_mode_requested.connect(self.set_view_mode)
 
     # ------------------------------------------------------------ opening data
     def open_file(self, path, wait=False):
@@ -342,19 +358,36 @@ class SpikesWorkbench(QDialog):
         if self.session.active_id != event.layer_id:
             self.set_active_layer(event.layer_id)
         self.session.set_label_filter(None)
+        self.session.set_status_filter(None)
         self.events.reload_layer()
-        self.select_event(event.ordinal)
+        layer = self.session.active
+        rows = np.flatnonzero(layer.event_ids == event.id)          # 显示的是修正后的结果，序号不一定等于库里的序号
+        if len(rows) == 0:
+            rows = np.flatnonzero((layer.starts < event.end_sample) & (layer.ends > event.start_sample))
+        self.select_event(int(rows[0]) if len(rows) else None)
         return True
 
     def _after_selection(self):
         """Refresh everything that depends on the selection: Inspect, guide line, focus snapshot."""
         session = self.session
-        detail = None
+        detail, edit = None, None
         if session.active is not None and session.selected is not None:
-            try:
-                detail = self.service.get_event({"event_id": int(session.active.event_ids[session.selected])})
-            except ApiError:
-                detail = None
+            row = session.event_row(session.selected)
+            if row["event_id"] >= 0:
+                try:
+                    detail = self.service.get_event({"event_id": row["event_id"]})
+                except ApiError:
+                    detail = None
+            if detail is None:                           # 用户修正出来的事件：库里没有对应的算法事件
+                detail = {"event_id": None, "layer_id": session.active_id, "source_key": None, "features": {},
+                          "rationale": None, "parent": None, "children": []}
+            detail.update(label=row["label"], start_sample=row["start_sample"], end_sample=row["end_sample"],
+                          start_s=row["start_s"], duration_ms=row["dur_ms"])
+            layer = session.active
+            edit = {"can_edit": session.can_edit, "labels": list(layer.labels), "current": row["label"],
+                    "status": session.row_status(session.selected), "info": session.edit_info(session.selected),
+                    "hint": "" if session.can_edit else "Switch Show to Corrected to edit."}
+        self.inspect.set_edit(edit)
         position = ""
         if detail is not None:
             order = session.order()
@@ -365,6 +398,119 @@ class SpikesWorkbench(QDialog):
         self._publish_focus()
         if self.gallery is not None:
             self.gallery.sync_selection()
+
+    # ------------------------------------------------------------ editing (phase 2)
+    def _targets(self, indices):
+        if indices is not None:
+            return list(indices)
+        return [] if self.session.selected is None else [self.session.selected]
+
+    def _run_edit(self, call, done):
+        """Run one edit on the session, refresh both windows and say what happened. Returns its result or None."""
+        session = self.session
+        order = session.order()
+        rows = np.flatnonzero(order == session.selected) if session.selected is not None else []
+        try:
+            result = call()
+        except EditFailed as error:
+            self.notify(str(error))
+            self.after_edit()
+            return None
+        if session.selected is None and len(rows):                # 选中的事件没了：选中表格里同一位置上的那个
+            order = session.order()
+            if len(order):
+                session.select(int(order[min(int(rows[0]), len(order) - 1)]))
+        self.after_edit()
+        text = done(result) if callable(done) else done
+        if text:
+            self.notify(f"{text} · Undo with ⌘Z / Ctrl+Z")
+        return result
+
+    def after_edit(self):
+        """Corrections changed: redraw lanes, table, Inspect and the Gallery without resetting filters."""
+        self.results.sync()
+        self.events.refresh_after_edit()
+        self.trace.refresh_layers()
+        self.trace.ensure_selected_visible()
+        self._after_selection()
+        if self.gallery is not None:
+            self.gallery.after_edit()
+
+    def ask_new_label(self, parent):
+        text, ok = QInputDialog.getText(parent, "New label", "Label for the selected event(s):")
+        return text.strip() if ok and text.strip() else None
+
+    def edit_relabel(self, label, indices=None):
+        targets = self._targets(indices)
+        if not label or not targets:
+            return None
+        return self._run_edit(lambda: self.session.relabel(targets, label),
+                              lambda n: f"{n} event{'s' if n != 1 else ''} relabelled {label}" if n else "")
+
+    def edit_relabel_number(self, number, indices=None):
+        """Number keys: the n-th label of the layer, as numbered in the Relabel menu and on the Gallery's buttons."""
+        layer = self.session.active
+        if layer is None or not self._targets(indices):
+            return None
+        if 1 <= number <= len(layer.labels):
+            return self.edit_relabel(layer.labels[number - 1], indices)
+        return None
+
+    def edit_not_event(self, indices=None):
+        targets = self._targets(indices)
+        if not targets:
+            return None
+        return self._run_edit(lambda: self.session.mark_not_event(targets),
+                              lambda n: f"{n} event{'s' if n != 1 else ''} removed as not an event")
+
+    def edit_uncertain(self, indices=None):
+        targets = self._targets(indices)
+        if not targets:
+            return None
+        return self._run_edit(lambda: self.session.toggle_uncertain(targets),
+                              lambda on: "Marked uncertain" if on else "Uncertain mark removed")
+
+    def edit_note(self, text=None):
+        if self.session.selected is None:
+            return None
+        if not text:
+            text, ok = QInputDialog.getText(self, "Note", "Note for this event:")
+            if not ok or not text.strip():
+                return None
+        return self._run_edit(lambda: self.session.add_note(self.session.selected, text), "Note added")
+
+    def edit_restore(self, indices=None):
+        targets = self._targets(indices)
+        if not targets:
+            return None
+        return self._run_edit(lambda: self.session.restore(targets), lambda n: "Original result restored" if n else "")
+
+    def edit_undo(self):
+        if not self.session.undo_stack:
+            self.notify("Nothing to undo")
+            return 0
+        try:
+            count = self.session.undo()
+        except EditFailed as error:
+            self.notify(str(error))
+            count = 0
+        self.after_edit()
+        if count:
+            self.notify("Undone")
+        return count
+
+    def set_view_mode(self, mode):
+        """Show the corrected result or the algorithm's original result."""
+        if mode == self.session.view_mode:
+            return
+        self.session.set_view_mode(mode)
+        self.events.view_combo.blockSignals(True)
+        self.events.view_combo.setCurrentIndex(self.events.view_combo.findData(mode))
+        self.events.view_combo.blockSignals(False)
+        self.results.sync()
+        self.events.reload_layer()                                 # 也会让 Gallery 重新载入
+        self.trace.refresh_layers()
+        self._after_selection()
 
     # ------------------------------------------------------------ gallery
     def open_gallery(self):

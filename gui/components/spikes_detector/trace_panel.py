@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from core.plot_decimation import DecimatedLine, MinMaxDecimator
 from gui.styles import MAIN_PLOT_GRID_COLOR, UI, trace_color
 
-from .layer_artists import LaneCollection, lanes_fraction
+from .layer_artists import LaneCollection, lane_decorations, lanes_fraction
 from .modules.trace_interaction import TraceInteractionController, TraceView, padded_ylim
 
 SELECTED_COLOR = "#d0794a"          # 与旧版 Event Detection 的事件色相同
@@ -215,6 +215,9 @@ class TracePanel(QWidget):
                                     transform=ax.get_xaxis_transform())
             ax.add_collection(artist, autolim=False)
             self._layer_artists.append(artist)
+            for extra in lane_decorations(layer, lane, session.time_of, session.sample_of, ax.get_xaxis_transform()):
+                ax.add_collection(extra, autolim=False)
+                self._layer_artists.append(extra)
         start, end = self._slice
         for layer in session.visible_array_layers():
             style = dict(color=layer.color, linewidth=1.0, zorder=2.5)

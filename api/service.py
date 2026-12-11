@@ -380,6 +380,14 @@ class Service:
         self._user(actor_kind)
         return self._edit(review.restore_original, self.library, layer_id, start, end, actor_name)
 
+    def remove_mark(self, correction_id, actor_kind="user", actor_name="user"):
+        self._user(actor_kind)
+        return self._edit(review.remove_mark, self.library, correction_id, actor_name)
+
+    def revive_correction(self, log_id, actor_kind="user", actor_name="user"):
+        self._user(actor_kind)
+        return self._edit(review.revive, self.library, log_id, actor_name)
+
     def check_run_for_ui(self, run_id, tolerance=review.DEFAULT_TOLERANCE):
         return self._edit(review.check_run, self.library, run_id, tolerance)
 

@@ -98,13 +98,41 @@ def undo(library, correction_id, actor_name):
 
 
 def restore_original(library, layer_id, start, end, actor_name):
-    """Drop every active assertion overlapping [start, end): back to the algorithm's result there."""
+    """Drop every active assertion overlapping [start, end): back to the algorithm's result there.
+
+    Returns the ids of the log entries (one per retired assertion); revive() takes one back.
+    """
     layer, dataset, *_ = layer_events(library, layer_id)
     retired = []
     for row in library.list_corrections(dataset.id, layer.kind, start, end):
         if row["events"] is not None:
             retired.append(library.retire_correction(row["id"], "restore", actor_name))
     return retired
+
+
+def remove_mark(library, correction_id, actor_name):
+    """Take a mark (uncertain, note, excluded range) off again. Returns the log entry's id."""
+    row = library.get_correction(correction_id)
+    if row is None or row["action"] not in corrections.MARK_ACTIONS:
+        raise EditError("Not a mark")
+    return library.retire_correction(correction_id, "restore", actor_name)
+
+
+def revive(library, log_id, actor_name):
+    """Undo a restore_original() or remove_mark() step."""
+    return library.revive_correction(log_id, actor_name)
+
+
+def marks_at(library, layer_id, start, end, action=None):
+    """Active marks of the layer's kind that are on the event [start, end)."""
+    layer, dataset, *_ = layer_events(library, layer_id)
+    out = []
+    for row in library.list_corrections(dataset.id, layer.kind, start, end):
+        if row["events"] is None and row["action"] in corrections.MARK_ACTIONS and (action is None or row["action"] == action):
+            same = matching.is_same(start, end, row["start_sample"], row["end_sample"])
+            if same or row["action"] == "exclude":
+                out.append(row)
+    return out
 
 
 def check_run(library, run_id, tolerance=DEFAULT_TOLERANCE):

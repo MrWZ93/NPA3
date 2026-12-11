@@ -1372,7 +1372,34 @@ class FileExplorerApp(QMainWindow):
         if not hasattr(self.visualizer, 'data') or self.visualizer.data is None:
             QMessageBox.warning(self, "Error", "Please load data first")
             return
-            
+
+        # NPA4：LDA TDMS 文件用新窗口（一条 trace + 图层，结果进分析库）；
+        # 其他格式和处理后的数据在 1E 完成前仍用旧窗口。
+        path = getattr(self, 'current_file_path', None)
+        try:
+            from core.analysis import lda_file
+            use_workbench = bool(path) and lda_file.is_lda_tdms(path)
+        except Exception:
+            use_workbench = False
+        if use_workbench:
+            self._open_spikes_workbench(path)
+            return
+        self._open_classic_spikes_detector()
+
+    def _open_spikes_workbench(self, path):
+        """打开 NPA4 的新 Spikes Detector 窗口并载入当前文件"""
+        from gui.components.spikes_detector import SpikesWorkbench
+
+        if getattr(self, 'spikes_workbench', None) is None:
+            self.spikes_workbench = SpikesWorkbench(self, config=self.config_manager)
+            self.spikes_workbench.classic_requested.connect(self._open_classic_spikes_detector)
+        self.spikes_workbench.show()
+        self.spikes_workbench.raise_()
+        self.spikes_workbench.activateWindow()
+        self.spikes_workbench.open_file(path)
+
+    def _open_classic_spikes_detector(self):
+        """打开旧版四标签页的峰值检测器（用主窗口内存里的数据）"""
         # 导入峰值检测器组件
         from gui.components.spikes_detector import SpikesDetectorDialog
         

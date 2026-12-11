@@ -153,3 +153,29 @@ def test_adapter_runs_as_a_stdio_subprocess(bridge, tmp_path, imported):
     assert tuple(names) == TOOL_NAMES
     assert focus.structured_content["api_version"] == 1 and focus.structured_content["open_file"] is None
     assert runs.structured_content["runs"][0]["run_id"] == imported["result"]["run_id"]
+
+
+def test_launcher_script_works_from_any_directory(bridge, tmp_path, imported):
+    """AI 客户端按文件路径启动：python /…/NPA3/npa_mcp.py，工作目录不在项目里。"""
+    pytest.importorskip("mcp")
+    import os
+    import sys
+
+    from mcp import Client, StdioServerParameters
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    environment = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    parameters = StdioServerParameters(
+        command=sys.executable, args=[os.path.join(root, "npa_mcp.py")], cwd=str(elsewhere),
+        env={**environment, "NPA_CONFIG_DIR": str(tmp_path / "config")})
+
+    async def session():
+        async with Client(parameters) as client:
+            tools = await client.list_tools()
+            focus = await client.call_tool("npa_get_focus", {})
+            return [t.name for t in tools.tools], focus
+
+    names, focus = asyncio.run(asyncio.wait_for(session(), timeout=60))
+    assert tuple(names) == TOOL_NAMES and focus.structured_content["api_version"] == 1

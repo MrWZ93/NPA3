@@ -125,3 +125,32 @@ def test_render_trace_png():
     drawn = {item["layer_id"]: item for item in meta["layers_drawn"]}
     assert drawn["L_a"]["n_events"] == 5_000 and drawn["L_b"]["n_events"] == 1 and drawn["L_c"]["n_events"] == 0
     assert drawn["L_base"]["n_points"] == 2_400
+
+
+def _lane_columns(png, color):
+    """Pixel columns that contain the lane colour, from a PNG rendered by render_trace_png."""
+    import io
+
+    from matplotlib.image import imread
+
+    image = imread(io.BytesIO(png))[..., :3]
+    image = image[:image.shape[0] // 5]                          # 横带在坐标区顶部
+    target = np.array([int(color[i:i + 2], 16) for i in (1, 3, 5)]) / 255.0
+    close = np.abs(image - target).sum(axis=2) < 0.3
+    return np.flatnonzero(close.any(axis=0))
+
+
+def test_render_draws_every_sparse_short_event():
+    """Events far narrower than one pixel must still show up in the lane (fewer than MAX_EXACT of them)."""
+    n, rate, width = 1_500_000, 50_000.0, 1200
+    values = np.zeros(n)
+    starts = np.arange(50_000, n, 100_000)                      # 15 events, 50 samples each = 0.04 px
+    ends = starts + 50
+    png, meta = trace_tools.render_trace_png(
+        [{"key": "Raw/Current", "unit": "pA", "values": values}], 0, rate,
+        interval_layers=[{"layer_id": "L_1", "name": "events", "channel": "Raw/Current",
+                          "starts": starts, "ends": ends}], width_px=width)
+    assert meta["layers_drawn"][0]["n_events"] == len(starts)
+    columns = _lane_columns(png, trace_tools.LANE_COLORS[0])
+    groups = np.split(columns, np.flatnonzero(np.diff(columns) > 3) + 1) if len(columns) else []
+    assert len(groups) == len(starts)

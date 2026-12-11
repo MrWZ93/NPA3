@@ -129,3 +129,18 @@ def test_code_snapshot_is_stored_but_run_is_not_reproducible(real):
     assert "ala_stage1.py" in " ".join(code["files"]) and len(code["files"]) == 12
     assert run.reproducible is False and run.execution_mode == "imported" and run.status == "draft"
     assert run.params["ala_stage1.P"]["trim_s"] == 0.2
+
+
+def test_capacitive_transients_are_measured(real):
+    """每次变压后跳过的长度在合理范围内；跳过之后，段内不再有饱和值（第 1 期设计文档 7.6）。"""
+    from core.analysis import settle
+
+    tdms = DATA[0]
+    epochs = lda_file.command_epochs(tdms)
+    current = lda_file.read_slice(tdms, I_KEY, 0, epochs[-1][1])
+    skipped = settle.epoch_settles(epochs, lambda a, b: current[a:b], 50_000.0)
+    assert skipped[0] == 0
+    for (start, end, level), n in zip(epochs[1:], skipped[1:]):
+        assert 20 <= n * 1000 / 50_000.0 <= 200, (level, n)
+        assert np.abs(current[start:start + n]).max() > 5_000                # 跳过的部分里确实有瞬变
+        assert np.abs(current[start + n:start + n + 5_000]).max() < 200

@@ -477,6 +477,12 @@ class Library:
                 label_code, table,
                 np.fromiter((r["id"] for r in rows), dtype=np.int64, count=len(rows)))
 
+    def layer_features(self, layer_id):
+        """(feature dicts, source keys) of every event of an interval layer, by ordinal."""
+        rows = self._conn().execute(
+            "SELECT features_json, source_key FROM event WHERE layer_id = ? ORDER BY ordinal", (layer_id,)).fetchall()
+        return [_loads(row["features_json"], {}) for row in rows], [row["source_key"] for row in rows]
+
     def layer_array(self, layer_id):
         """[(start_sample, step, values), ...] segments of an array layer."""
         layer = self.get_layer(layer_id)

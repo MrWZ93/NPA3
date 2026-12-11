@@ -16,6 +16,7 @@ from gui.styles import app_style, light_palette, StyleHelper
 # from gui.themes import apply_theme
 from utils.config_manager import ConfigManager
 from gui.main_window_extension import extend_main_window
+from gui.error_guard import install_error_guard
 # 删除主题切换功能
 # from gui.integrate_theme_switcher import apply_patches
 
@@ -62,6 +63,8 @@ if __name__ == "__main__":
     # 固定浅色调色板：不随 macOS 深色模式变化（否则未被样式表覆盖的部分会变成黑底）
     app.setPalette(light_palette())
     app.setApplicationName("NPA Data Visualizer")
+    # 界面回调里未处理的异常：写日志并提示，程序不退出（PyQt6 默认会直接结束整个进程）
+    error_guard = install_error_guard()
     
     # 应用全局样式表
     app.setStyleSheet(app_style())

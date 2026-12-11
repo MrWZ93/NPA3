@@ -163,6 +163,8 @@ def render_trace_png(traces, start_sample, sample_rate_hz, time_base=None, inter
         if len(a):
             ta = base.time(np.round(a).astype(np.int64), sample_rate_hz)
             tb = base.time(np.round(b).astype(np.int64), sample_rate_hz)
+            # 不足一个像素的矩形会被 Agg 对齐到像素后画没；保证每条至少约 1.5 像素宽
+            tb = np.maximum(tb, ta + 1.5 * (t1 - t0) / width_px)
             targets = [ax for ax, trace in zip(axes, traces) if trace["key"] == layer.get("channel")] or list(axes)
             for ax in targets:
                 bars = ax.broken_barh(list(zip(ta, tb - ta)), (1 - (lane + 1) * lane_height, lane_height * 0.8),

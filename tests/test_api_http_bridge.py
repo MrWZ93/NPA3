@@ -122,8 +122,21 @@ def test_actor_headers(bridge, make_package):
 
 
 def test_oversized_body_is_413(bridge):
-    status, payload = request(bridge, body=b" " * ((1 << 20) + 1))
-    assert (status, payload["error"]["code"]) == (413, "too_large")
+    """The size is refused from Content-Length alone; the server does not read the body.
+
+    Only the headers are sent: writing 1 MB into a connection the server has already answered and
+    closed sometimes fails on the client side with BrokenPipeError, which made this test flaky.
+    """
+    connection = http.client.HTTPConnection("127.0.0.1", bridge.port, timeout=30)
+    connection.putrequest("POST", "/v1/get_focus")
+    connection.putheader("Authorization", f"Bearer {bridge.token}")
+    connection.putheader("Content-Type", "application/json")
+    connection.putheader("Content-Length", str((1 << 20) + 1))
+    connection.endheaders()
+    response = connection.getresponse()
+    payload = json.loads(response.read().decode("utf-8"))
+    connection.close()
+    assert (response.status, payload["error"]["code"]) == (413, "too_large")
 
 
 def test_internal_errors_do_not_leak_tracebacks(bridge):

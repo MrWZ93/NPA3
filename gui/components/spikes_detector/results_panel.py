@@ -1,12 +1,16 @@
 """Left panel: runs and their layers. Tick a layer to show it; click an event layer to make it active."""
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QFont, QIcon, QPixmap
-from PyQt6.QtWidgets import (QHeaderView, QLabel, QPushButton, QStackedWidget, QStyle, QStyleOptionViewItem,
-                             QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton, QStackedWidget, QStyle,
+                             QStyleOptionViewItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from gui.styles import UI, button_css
 
 LAYER_ROLE = Qt.ItemDataRole.UserRole
+RUN_ROLE = Qt.ItemDataRole.UserRole + 1
+ARCHIVED_TEXT = "Every run of this recording is archived.\n\nMore ▾ → Show archived runs brings them back into view."
+RUN_ACTIONS = {"confirm": "Confirm run…", "unconfirm": "Remove confirmation", "archive": "Archive run",
+               "unarchive": "Bring back from archive"}
 EMPTY_TEXT = ("No results yet.\n\nImport a run package below, or turn on AI link "
               "and let your AI push one.")
 
@@ -57,12 +61,16 @@ class ResultsPanel(QWidget):
     active_requested = pyqtSignal(str)
     show_only_requested = pyqtSignal(str)
     import_requested = pyqtSignal()
+    run_action_requested = pyqtSignal(str, str)      # run id, one of RUN_ACTIONS
+    show_archived_toggled = pyqtSignal(bool)
+    export_records_requested = pyqtSignal()
+    import_records_requested = pyqtSignal()
 
     def __init__(self, session, parent=None):
         super().__init__(parent)
         self.session = session
         self._building = False
-        self._items = {}
+        self._items, self._subs = {}, {}
         self.setMinimumWidth(210)
 
         layout = QVBoxLayout(self)
@@ -95,10 +103,31 @@ class ResultsPanel(QWidget):
         self.stack.addWidget(self.tree)
         layout.addWidget(self.stack, 1)
 
+        bottom = QHBoxLayout()
+        bottom.setSpacing(4)
         self.import_btn = QPushButton("Import run…")
         self.import_btn.setStyleSheet(button_css("normal"))
         self.import_btn.setToolTip("Choose a run package folder (manifest.json + layer files) to add to the library")
-        layout.addWidget(self.import_btn)
+        bottom.addWidget(self.import_btn, 1)
+        self.more_btn = QPushButton("More")
+        self.more_btn.setStyleSheet(button_css("normal"))
+        self.more_btn.setToolTip("Archived runs; export or import your corrections and reviews")
+        self.more_menu = QMenu(self.more_btn)
+        self.archived_action = self.more_menu.addAction("Show archived runs")
+        self.archived_action.setCheckable(True)
+        self.more_menu.addSeparator()
+        self.export_action = self.more_menu.addAction("Export records…")
+        self.export_action.setToolTip("Corrections, reviews and run confirmations of the recordings in a folder → one file")
+        self.import_action = self.more_menu.addAction("Import records…")
+        self.more_menu.setToolTipsVisible(True)
+        self.more_btn.setMenu(self.more_menu)
+        bottom.addWidget(self.more_btn)
+        layout.addLayout(bottom)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._on_context_menu)
+        self.archived_action.toggled.connect(self.show_archived_toggled)
+        self.export_action.triggered.connect(lambda *_: self.export_records_requested.emit())
+        self.import_action.triggered.connect(lambda *_: self.import_records_requested.emit())
 
         self.tree.itemChanged.connect(self._on_item_changed)
         self.tree.itemClicked.connect(self._on_item_clicked)
@@ -110,20 +139,25 @@ class ResultsPanel(QWidget):
         """Rebuild the tree from the session (newest run first)."""
         self._building = True
         self.tree.clear()
-        self._items = {}
+        self._items, self._subs = {}, {}
         for run in reversed(self.session.runs):
             head = QTreeWidgetItem(self.tree)
             head.setFirstColumnSpanned(True)
             head.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            head.setText(0, run.title)
-            head.setToolTip(0, run.tooltip())
+            head.setText(0, run.display_title)
+            head.setData(0, RUN_ROLE, run.id)
+            head.setToolTip(0, run.tooltip() + "\nRight-click: confirm or archive this run")
             font = QFont(self.tree.font())
             font.setBold(True)
             head.setFont(0, font)
+            if run.archived:
+                head.setForeground(0, QBrush(QColor(UI["muted"])))
             sub = QTreeWidgetItem(head)
+            sub.setData(0, RUN_ROLE, run.id)
             sub.setFirstColumnSpanned(True)
             sub.setFlags(Qt.ItemFlag.ItemIsEnabled)
             sub.setText(0, run.subtitle)
+            self._subs[run.id] = sub
             sub.setToolTip(0, run.tooltip())
             sub.setForeground(0, QBrush(QColor(UI["muted"])))
             small = QFont(self.tree.font())
@@ -149,13 +183,50 @@ class ResultsPanel(QWidget):
                 item.setForeground(1, QBrush(QColor(UI["muted"])))
                 self._items[layer.id] = item
             head.setExpanded(True)
+        self.empty.setText(ARCHIVED_TEXT if self.session.archived_count and not self.session.runs else EMPTY_TEXT)
         self.stack.setCurrentIndex(1 if self.session.runs else 0)
+        count = self.session.archived_count
+        self.archived_action.blockSignals(True)
+        self.archived_action.setChecked(self.session.show_archived)
+        self.archived_action.setText(f"Show archived runs ({count})" if count else "Show archived runs")
+        self.archived_action.setEnabled(bool(count) or self.session.show_archived)
+        self.archived_action.blockSignals(False)
         self._building = False
         self.sync()
+
+    # ------------------------------------------------------------ run menu (confirm, archive)
+    def run_actions(self, run_id):
+        """The actions the right-click menu offers for a run, in order."""
+        run = next((run for run in self.session.runs if run.id == run_id), None)
+        if run is None:
+            return []
+        if run.archived:
+            return ["unarchive"]
+        return ["unconfirm" if run.confirmed_by else "confirm", "archive"]
+
+    def run_menu(self, run_id):
+        menu = QMenu(self)
+        for action in self.run_actions(run_id):
+            menu.addAction(RUN_ACTIONS[action]).triggered.connect(
+                lambda *_, action=action: self.run_action_requested.emit(run_id, action))
+        return menu
+
+    def _on_context_menu(self, position):
+        item = self.tree.itemAt(position)
+        while item is not None and item.data(0, RUN_ROLE) is None:
+            item = item.parent()
+        if item is not None:
+            menu = self.run_menu(item.data(0, RUN_ROLE))
+            if menu.actions():
+                menu.exec(self.tree.viewport().mapToGlobal(position))
 
     def sync(self):
         """Update check marks and the active-layer highlight without rebuilding."""
         self._building = True
+        for run in self.session.runs:                    # 与修正比对的小结跟在副标题后面
+            sub = self._subs.get(run.id)
+            if sub is not None:
+                sub.setText(0, run.subtitle + (f"\n{run.check_text}" if run.check_text else ""))
         for layer_id, item in self._items.items():
             layer = self.session.layer(layer_id)
             if layer is None:

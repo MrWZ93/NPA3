@@ -76,7 +76,9 @@ def test_server_exposes_exactly_the_ten_tools(client):
     pytest.importorskip("mcp")
     server = build_server(client)
     tools = {tool.name: tool for tool in run(server.list_tools())}
-    assert tuple(tools) == TOOL_NAMES and len(tools) == 10
+    assert tuple(tools) == TOOL_NAMES and len(tools) == 14                 # 第 2 期加了四个只读工具
+    for name in ("npa_list_corrections", "npa_check_run", "npa_compare_layers", "npa_list_review_regions"):
+        assert tools[name].annotations.read_only_hint is True
     for name in ("npa_get_focus", "npa_get_trace", "npa_query_events", "npa_get_event"):
         assert tools[name].annotations.read_only_hint is True
     assert tools["npa_push_run"].annotations.read_only_hint is False
@@ -84,7 +86,14 @@ def test_server_exposes_exactly_the_ten_tools(client):
     schema = tools["npa_get_trace"].input_schema
     assert set(schema["required"]) == {"dataset", "channels", "start_sample", "end_sample"}
     assert set(tools["npa_navigate"].input_schema.get("required", [])) == set()
-    assert not any(word in name for name in tools for word in ("confirm", "delete", "correct", "review"))
+    # 第 2 期：AI 可以读修正（list / check / compare），仍然没有任何写修正、确认、删除的工具
+    for name in ("npa_list_corrections", "npa_check_run", "npa_compare_layers"):
+        assert tools[name].annotations.read_only_hint is True
+    writers = [name for name in tools if tools[name].annotations.read_only_hint is not True]
+    assert sorted(writers) == ["npa_navigate", "npa_push_run"]
+    writing = [name for name in tools if name != "npa_list_review_regions"]       # 读审核区间可以，写不行
+    assert not any(word in name for name in writing
+                   for word in ("confirm", "delete", "review", "edit", "undo", "mark", "archive", "retract", "records"))
 
 
 def test_tools_forward_to_npa(client, imported, make_package):

@@ -43,7 +43,50 @@ _ZH = _CSS + """
 <tr><th>⌘Z / Ctrl+Z</th><td>撤销最近一步，可以连续撤。</td></tr>
 <tr><th>Restore original</th><td>放弃对这个事件的修正，回到算法的结果。</td></tr>
 <tr><th>Corrected / Original</th><td>事件表上方的切换：看修正后的结果，还是算法原样的结果（此时不能修改）。</td></tr>
+<tr><th>Boundaries</th><td>改起止边界：下面的放大图里出现两条线，拖到位后按回车（或再点一次按钮）；Esc 放弃。</td></tr>
+<tr><th>Split / Merge ▾</th><td>拆分：在放大图里点一下，从那里切开。合并：与前一个或后一个事件并成一个。</td></tr>
+<tr><th>Add event</th><td>补漏检：点按钮后在 trace 上拖过那个事件，再选类别。</td></tr>
+<tr><th>Exclude range</th><td>排除一段（伪迹、坏数据）：在 trace 上拖过它。这一段画成灰色斜纹，不参加比对。</td></tr>
 <tr><th>标记</th><td>横带下面的细线 = 改过；空心灰条 = 被去掉的事件；表格 Status 一列可排序，筛选框里可以只看改过的。</td></tr>
+</table>
+
+<h3>Check：新结果与你的修正</h3>
+<p>右栏的 Check 页列出某一次运行自己的结果与你的修正是否一致；左栏每次运行下面有一行小结。</p>
+<table>
+<tr><th>agrees</th><td>这次运行在这里做对了。</td></tr>
+<tr><th>label differs</th><td>位置对，类别不同。</td></tr>
+<tr><th>differs</th><td>漏检、仍然误检、个数不对，或者你确定过边界而它的边界差得太多。</td></tr>
+<tr><th>needs ruling</th><td>这次运行在这里给了一个更长的事件，跨出了你修正的范围。选 Keep my correction（我的修正算数）
+或 Accept this result（这次是对的）。</td></tr>
+<tr><th>容差</th><td>只用于你自己确定过边界的修正：取毫秒数和事件时长百分比中较大的。</td></tr>
+</table>
+
+<h3>两套结果对比</h3>
+<table>
+<tr><th>点横带</th><td>点哪一排横带上的事件，就选中那一套的事件，表格也换过去。</td></tr>
+<tr><th>Other layers here</th><td>详情里列出其他已显示的同类图层在同一位置的事件和边界差，点一下跳过去。</td></tr>
+<tr><th>筛选框</th><td>同时显示两套同类结果时，多出 Only here / In both / Split / merged 三项：只有这套有、两套都有、
+一套的一个对应另一套的几个。Gallery 跟着这个筛选。</td></tr>
+</table>
+
+<h3>Reviewed：记下看过哪一段</h3>
+<table>
+<tr><th>Mark reviewed…</th><td>顶栏 Range 右边。记下你把哪一段看过了：范围（当前 Range 或屏幕上这一段）、
+看了其中的什么（全部 / 按规则抽 / 挑可疑处）、查了什么（只看识别出的事件 / 连事件之间的空白一起看）。
+针对的是表格里列着的那套结果，不带到别的运行上。</td></tr>
+<tr><th>confirmed</th><td>在"全部"看过的范围里、你没改过也没标不确定的事件，Status 一列显示 confirmed。
+不单独存，随审核范围和修改现算。</td></tr>
+<tr><th>细带</th><td>trace 下沿：绿色 = 全部看过，土黄 = 只看了一部分。</td></tr>
+<tr><th>Reviewed 页</th><td>右栏第三页，列出看过的范围；点一行跳过去；Retract 撤回（库里留着，标为已撤回）。</td></tr>
+</table>
+
+<h3>运行：确认、归档；记录：导出、导入</h3>
+<table>
+<tr><th>右键运行</th><td>Confirm run…：这套结果你认可了，记下你的名字和时间，标题前出现 ✓；可以取消。
+Archive run：从列表里收起来，不删除，不参加比对。只有你能做，AI 不能。</td></tr>
+<tr><th>More</th><td>左栏底部。Show archived runs 把归档的运行显示出来（再右键可取回）。
+Export records… 选一个文件夹，把里面各个记录文件的修正、审核范围、运行确认状态写成一个文件；
+Import records… 读回来，已有的跳过。运行本身不导出，从运行包重新导入。</td></tr>
 </table>
 <p class="muted">修正对同一文件的所有运行都生效：换一版算法后，你改过的地方仍然按你的修正显示。只有你能改，AI 不能。</p>
 
@@ -122,8 +165,61 @@ buttons); New label… makes a new one.</td></tr>
 <tr><th>Restore original</th><td>Drop your corrections of this event and go back to the algorithm's result.</td></tr>
 <tr><th>Corrected / Original</th><td>The switch above the table: the corrected result, or the algorithm's result as
 it was (nothing can be edited then).</td></tr>
+<tr><th>Boundaries</th><td>Move the start and end: two lines appear in the lower plot; drag them, then press Enter
+(or click the button again); Esc cancels.</td></tr>
+<tr><th>Split / Merge ▾</th><td>Split: click in the lower plot to cut the event there. Merge: join it with the event
+before or after.</td></tr>
+<tr><th>Add event</th><td>A missed event: click the button, drag across the event on the trace, choose a label.</td></tr>
+<tr><th>Exclude range</th><td>Leave a stretch out (an artefact, bad data): drag across it on the trace. It is hatched
+in grey and not compared.</td></tr>
 <tr><th>Marks</th><td>A thin line under a lane bar = edited; a hollow grey bar = removed; the Status column can be
 sorted, and the filter box can show only edited events.</td></tr>
+</table>
+
+<h3>Check: a new result against your corrections</h3>
+<p>The Check page on the right lists how one run's own result agrees with your corrections; each run on the left
+has a one-line summary.</p>
+<table>
+<tr><th>agrees</th><td>The run got it right here.</td></tr>
+<tr><th>label differs</th><td>Right place, another label.</td></tr>
+<tr><th>differs</th><td>Missed, still detected, the wrong number of events, or boundaries too far off where you
+stated them.</td></tr>
+<tr><th>needs ruling</th><td>The run has a longer event here that reaches beyond your correction. Choose Keep my
+correction or Accept this result.</td></tr>
+<tr><th>Tolerance</th><td>Only for corrections where you stated the boundaries: the larger of the time and the share
+of the event's duration.</td></tr>
+</table>
+
+<h3>Comparing two results</h3>
+<table>
+<tr><th>Click a lane</th><td>Clicking an event on any lane selects that result's event and lists that layer.</td></tr>
+<tr><th>Other layers here</th><td>Inspect lists the same event in the other shown layers of that kind, with the
+boundary differences; click to go there.</td></tr>
+<tr><th>Filter box</th><td>With two results of the same kind shown it offers Only here / In both / Split / merged.
+The Gallery follows this filter.</td></tr>
+</table>
+
+<h3>Reviewed: what you have gone through</h3>
+<table>
+<tr><th>Mark reviewed…</th><td>Right of Range in the top bar. Records the stretch you went through: the range
+(the current Range or what is on screen), what you looked at in it (everything / a sample by a rule / suspicious
+places) and what you checked (the detected events / the stretches between them too). It is about the result
+listed in the table and does not carry over to another run.</td></tr>
+<tr><th>confirmed</th><td>Events in a completely reviewed range that you neither changed nor marked uncertain show
+“confirmed” in the Status column. Nothing is stored for this; it follows the reviews and your edits.</td></tr>
+<tr><th>Band</th><td>Along the bottom of the trace: green = reviewed completely, ochre = partly.</td></tr>
+<tr><th>Reviewed page</th><td>Third page on the right: the reviewed ranges; click a row to go there; Retract takes
+one back (it stays in the library, marked as retracted).</td></tr>
+</table>
+
+<h3>Runs: confirm, archive. Records: export, import</h3>
+<table>
+<tr><th>Right-click a run</th><td>Confirm run…: you accept this result; your name and the time are recorded and a ✓
+appears before the title; it can be taken back. Archive run: put it away; nothing is deleted, and it is left out of
+comparisons. Only you can do this, an AI cannot.</td></tr>
+<tr><th>More</th><td>Bottom left. Show archived runs brings archived runs into view (right-click to bring one back).
+Export records… writes the corrections, reviews and run confirmations of the recordings in a folder to one file;
+Import records… reads it back and skips what is already there. Runs are not exported: import their run packages.</td></tr>
 </table>
 <p class="muted">Corrections apply to every run of the same file: after a new version of the algorithm, the places
 you corrected are still shown your way. Only you can make them; an AI cannot.</p>

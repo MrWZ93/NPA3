@@ -42,8 +42,10 @@ class TraceView:
 class TraceInteractionController(PlotInteractionController):
     """只响应 trace 子图内的鼠标事件。"""
 
+    suspended = False            # True：暂时不响应（正在 trace 上拖选一段，见 edit_tools.py）
+
     def _ours(self, event):
-        return event.inaxes is not None and event.inaxes in self.visualizer.axes
+        return not self.suspended and event.inaxes is not None and event.inaxes in self.visualizer.axes
 
     def on_scroll(self, event):
         if self._ours(event):
@@ -55,7 +57,7 @@ class TraceInteractionController(PlotInteractionController):
 
     def on_motion_notify(self, event):
         # 拖拽进行中时即使移出子图也交给父类处理；否则只在 trace 子图内显示准星
-        if self.is_panning or self.is_rect_zooming or self._ours(event):
+        if (not self.suspended and (self.is_panning or self.is_rect_zooming)) or self._ours(event):
             super().on_motion_notify(event)
         elif any(line.get_visible() for line in self.crosshair_lines.values()):
             self.on_leave(event)

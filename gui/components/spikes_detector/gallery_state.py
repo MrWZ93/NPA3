@@ -43,6 +43,11 @@ class GalleryState:
 
     def invalidate(self):
         self._cache = {}
+        self._compare_seen = self.session.compare_filter
+
+    def indices_key(self):
+        """The table's comparison filter that the shown cells were computed for."""
+        return getattr(self, "_compare_seen", None)
 
     def label_counts(self):
         """[(label or None, count)] in the layer's label order; unlabelled events last."""
@@ -72,12 +77,17 @@ class GalleryState:
         layer = self.layer
         if layer is None:
             return np.empty(0, dtype=np.int64)
-        key = ("indices", frozenset(self.labels), frozenset(self.statuses), self.sort, self.descending, self.group)
+        compare = self.session.compare_filter
+        key = ("indices", frozenset(self.labels), frozenset(self.statuses), self.sort, self.descending, self.group,
+               compare)
         if key not in self._cache:
             index = np.arange(len(layer.starts), dtype=np.int64)
+            if compare is not None:                              # 主窗口表格选了"与另一套对比"的筛选：这里跟着
+                flags = self.session.compare_flags(compare[0]).get(compare[1])
+                if flags is not None:
+                    index = index[flags[index]]
             if self.statuses:
-                flags = {"edited": layer.sources > 0, "uncertain": layer.uncertain, "removed": layer.removed,
-                         "needs ruling": layer.needs_ruling}
+                flags = self.session.status_flags(layer)
                 keep = np.zeros(len(layer.starts), dtype=bool)
                 for name in self.statuses:
                     keep |= flags.get(name, keep)
@@ -173,4 +183,7 @@ class GalleryState:
             text += f" · {shown:,} shown"
         if n_selected:
             text += f" · {n_selected:,} selected"
+        compare = self.session.compare_filter
+        if compare is not None and self.session.layer(compare[0]) is not None:
+            text = f"{compare[1]} vs {self.session.layer(compare[0]).run_title} · " + text
         return text

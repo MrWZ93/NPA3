@@ -1,15 +1,16 @@
 """The NPA4 Spikes Detector window: one trace, every result a layer (phase-1 design, section 4).
 
-Step 1C: results from the analysis library (imported or pushed by an AI) are shown, browsed and
-compared here. Detect, Levels and Manual still live in the classic window until steps 1E / 1F.
+Results from the analysis library (imported or pushed by an AI) are shown, browsed, compared,
+corrected and reviewed here (phase 2). The built-in Threshold / CUSUM detection, Levels and Manual
+selection stay in the classic window (phase-1 design 7.9).
 """
 import os
 
 import numpy as np
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QDialog, QFileDialog, QFrame, QInputDialog, QLabel, QMessageBox, QPushButton,
-                             QSplitter, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QButtonGroup, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
+                             QMessageBox, QPushButton, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
 from api.http_bridge import Bridge
 from api.service import ApiError, Service
@@ -18,10 +19,12 @@ from core.analysis.store import Library
 from gui import APP_VERSION
 from gui.styles import UI, button_css, dialog_style
 
+from .check_panel import CheckPanel
 from .events_table import EventsPanel
 from .inspect_panel import InspectPanel
 from .modules.help_dialog import help_button
 from .results_panel import ResultsPanel
+from .review_panel import ReviewDialog, ReviewPanel
 from .session import EditFailed, Session
 from .top_bar import TopBar
 from .trace_panel import TracePanel
@@ -41,6 +44,8 @@ CLASSIC_TIP = ("Open the previous Spikes Detector window with the current data:\
                "built-in Threshold / CUSUM detection, level analysis and manual selection.\n"
                "Its results are not stored in the analysis library and are not shown here.")
 CONFIG_AI_LINK = "ai_bridge_enabled"
+PAGES = ("Inspect", "Check", "Reviewed")
+RECORDS_FILTER = "NPA records (*.json)"
 
 
 def load_dataset(library, path, channel_key=None):
@@ -139,12 +144,44 @@ class SpikesWorkbench(QDialog):
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(8, 8, 10, 8)
         right_layout.setSpacing(8)
-        title = QLabel("Inspect")
-        title.setStyleSheet(f"font-weight: 600; font-size: 12px; color: {UI['text']};")
-        right_layout.addWidget(title)
+        # 右栏三页：Inspect（选中的事件）、Check（一次运行与修正的比对，第 2 期设计文档 4.3）、
+        # Reviewed（审核区间，4.5）
+        switch = QHBoxLayout()
+        switch.setSpacing(0)
+        self.page_group = QButtonGroup(self)
+        self.page_buttons = {}
+        for index, name in enumerate(PAGES):
+            button = QPushButton(name)
+            button.setCheckable(True)
+            button.setStyleSheet(button_css("normal"))
+            self.page_group.addButton(button, index)
+            self.page_buttons[name] = button
+            switch.addWidget(button)
+        self.page_buttons["Inspect"].setChecked(True)
+        self.page_buttons["Check"].setToolTip("How each run's own result agrees with your corrections")
+        self.page_buttons["Reviewed"].setToolTip("The ranges you have marked as reviewed")
+        right_layout.addLayout(switch)
         self.inspect = InspectPanel()
-        right_layout.addWidget(self.inspect, 1)
+        self.check = CheckPanel(self.session)
+        self.review = ReviewPanel(self.session)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self.inspect)
+        self.pages.addWidget(self.check)
+        self.pages.addWidget(self.review)
+        right_layout.addWidget(self.pages, 1)
+        self.page_group.idClicked.connect(self._show_page)
         # 内置检测、台阶识别、手动标记留在旧窗口里（第 1 期设计文档 7.9）
+        # 没有选中事件也能用的两个修改工具（第 2 期 2D）
+        tools_row = QHBoxLayout()
+        tools_row.setSpacing(4)
+        self.add_btn = QPushButton("Add event")
+        self.exclude_btn = QPushButton("Exclude range")
+        for button, tip in ((self.add_btn, "A missed event: drag across it on the trace"),
+                            (self.exclude_btn, "Leave a range out (an artefact, a bad stretch): drag across it on the trace")):
+            button.setStyleSheet(button_css("normal"))
+            button.setToolTip(tip)
+            tools_row.addWidget(button)
+        right_layout.addLayout(tools_row)
         self.classic_btn = QPushButton("Classic Spikes Detector…")
         self.classic_btn.setStyleSheet(button_css("normal"))
         self.classic_btn.setToolTip(CLASSIC_TIP)
@@ -188,7 +225,7 @@ class SpikesWorkbench(QDialog):
         self._view_timer.timeout.connect(self._publish_focus)
         self.events.selection_requested.connect(self.select_event)
         self.events.step_requested.connect(self.step)
-        self.events.order_changed.connect(self._after_selection)
+        self.events.order_changed.connect(self._on_table_order)
         self.events.layer_reloaded.connect(self._on_layer_reloaded)
         self.events.gallery_requested.connect(self.open_gallery)
         self.inspect.zoom_requested.connect(self.trace.zoom_to_selected)
@@ -197,7 +234,8 @@ class SpikesWorkbench(QDialog):
         self._run_added.connect(self._on_run_added)
         self._notice_timer.timeout.connect(self._clear_notice)
         for key, slot in ((Qt.Key.Key_Left, lambda: self.step(-1)), (Qt.Key.Key_Right, lambda: self.step(+1)),
-                          (Qt.Key.Key_F, self.trace.zoom_to_selected), (Qt.Key.Key_Escape, lambda: self.select_event(None)),
+                          (Qt.Key.Key_F, self.trace.zoom_to_selected), (Qt.Key.Key_Escape, self._escape),
+                          (Qt.Key.Key_Return, self.trace.tools.commit), (Qt.Key.Key_Enter, self.trace.tools.commit),
                           (Qt.Key.Key_Home, self.trace.reset_view)):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
@@ -216,7 +254,29 @@ class SpikesWorkbench(QDialog):
         self.inspect.uncertain_requested.connect(self.edit_uncertain)
         self.inspect.note_requested.connect(self.edit_note)
         self.inspect.restore_requested.connect(self.edit_restore)
+        self.inspect.goto_other.connect(self.goto_other)
+        self.inspect.boundaries_requested.connect(self.edit_boundaries)
+        self.inspect.split_requested.connect(self.edit_split)
+        self.inspect.merge_requested.connect(self.edit_merge)
+        self.add_btn.clicked.connect(lambda: self._start_tool("add"))
+        self.exclude_btn.clicked.connect(lambda: self._start_tool("exclude"))
+        tools = self.trace.tools
+        tools.boundaries_picked.connect(self._on_boundaries)
+        tools.split_picked.connect(self._on_split)
+        tools.span_picked.connect(self._on_span)
+        tools.mode_changed.connect(self._on_tool_mode)
+        self.trace.lane_clicked.connect(self._on_lane_click)
+        self.check.goto_requested.connect(self._goto_check_item)
+        self.check.rule_requested.connect(self._rule)
         self.events.view_mode_requested.connect(self.set_view_mode)
+        # 2E：审核区间、确认和归档运行、导出和导入记录
+        self.top.review_requested.connect(self.mark_reviewed)
+        self.review.goto_requested.connect(self._goto_range)
+        self.review.retract_requested.connect(self.retract_review)
+        self.results.run_action_requested.connect(self.run_action)
+        self.results.show_archived_toggled.connect(self.set_show_archived)
+        self.results.export_records_requested.connect(self.export_records)
+        self.results.import_records_requested.connect(self.import_records)
 
     # ------------------------------------------------------------ opening data
     def open_file(self, path, wait=False):
@@ -302,6 +362,8 @@ class SpikesWorkbench(QDialog):
                 self.set_active_layer(fallback)                 # 刷新左栏、表格、trace、详情
                 return
             self.events.reload_layer()
+        else:
+            self.events.refresh_after_edit()             # 可对比的图层变了：筛选框里的"与另一套对比"跟着变
         self.results.sync()
         self.trace.refresh_layers()
         self._after_selection()
@@ -350,6 +412,78 @@ class SpikesWorkbench(QDialog):
         if index is not None:
             self.select_event(index)
 
+    def _on_table_order(self):
+        """The table's filter or sort changed. The Gallery follows the "compared with another layer" filter."""
+        self._after_selection()
+        if self.gallery is not None and self.gallery.state.indices_key() != self.session.compare_filter:
+            self.gallery.after_edit()
+
+    def _on_lane_click(self, layer_id, sample, tolerance):
+        """A click on one layer's lane: list that layer and select its event there (design doc 4.4)."""
+        if layer_id != self.session.active_id:
+            self.set_active_layer(layer_id)
+        self._on_trace_click(sample, tolerance)
+
+    def goto_other(self, layer_id, index):
+        """Inspect's "Other layers here": switch to that layer and select the same event there."""
+        if self.session.layer(layer_id) is None:
+            return
+        self.set_active_layer(layer_id)
+        self.select_event(index)
+
+    # ------------------------------------------------------------ check (runs against corrections)
+    def _show_page(self, index):
+        self.pages.setCurrentIndex(index)
+        self.page_buttons[PAGES[index]].setChecked(True)
+        if index == 1:
+            self.check.reload_runs(self.session.active.run_id if self.session.active is not None else None)
+        elif index == 2:
+            self.review.reload()
+
+    def show_check(self, run_id=None):
+        self._show_page(1)
+        if run_id:
+            self.check.show_run(run_id)
+
+    def _goto_check_item(self, item):
+        """A row of the Check list was chosen: show that place with the run's own events."""
+        correction = item.get("correction")
+        if correction is None:
+            return
+        layer_id = item.get("layer_id")
+        if layer_id and self.session.layer(layer_id) is not None and layer_id != self.session.active_id:
+            self.set_active_layer(layer_id)
+        start, end = correction["start_sample"], correction["end_sample"]
+        for s, e, _ in item.get("found") or []:
+            start, end = min(start, s), max(end, e)
+        margin = max(2 * (end - start), int(0.002 * self.session.sample_rate))
+        layer = self.session.active
+        hit = None
+        if layer is not None and len(layer.starts):
+            near = np.flatnonzero((layer.starts < end) & (layer.ends > start))
+            hit = int(near[0]) if len(near) else None
+        self.session.select(hit)
+        span = (max(0, start - margin), min(self.session.n_samples, end + margin))
+        if not (self.session.range.start <= span[0] and span[1] <= self.session.range.end):
+            self.session.set_range(self.session.range_containing(start, end))
+            self.top.set_range_index(self.session.range_index)
+            self.trace.rebuild()
+        self.events.sync_selection()
+        self.trace.refresh_selection(draw=False)
+        self.trace.set_view_samples(*span)
+        self._publish_focus()
+
+    def _rule(self, item, accept):
+        if item.get("layer_id") is None or item.get("correction") is None:
+            return
+        try:
+            self.session.rule(item["layer_id"], item["correction"]["id"], accept)
+        except EditFailed as error:
+            self.notify(str(error))
+            return
+        self.after_edit()
+        self.notify(("This run's result accepted" if accept else "Your correction kept") + " · Undo with ⌘Z / Ctrl+Z")
+
     def goto_event_id(self, event_id):
         """Select a stored event by id (used by Inspect links and by navigate)."""
         event = self.library.get_event(int(event_id))
@@ -384,9 +518,12 @@ class SpikesWorkbench(QDialog):
             detail.update(label=row["label"], start_sample=row["start_sample"], end_sample=row["end_sample"],
                           start_s=row["start_s"], duration_ms=row["dur_ms"])
             layer = session.active
+            self.inspect.set_others(session.others_at(session.selected) if session.comparable_layers() else None)
             edit = {"can_edit": session.can_edit, "labels": list(layer.labels), "current": row["label"],
                     "status": session.row_status(session.selected), "info": session.edit_info(session.selected),
                     "hint": "" if session.can_edit else "Switch Show to Corrected to edit."}
+        if edit is None:
+            self.inspect.set_others(None)
         self.inspect.set_edit(edit)
         position = ""
         if detail is not None:
@@ -433,6 +570,10 @@ class SpikesWorkbench(QDialog):
         self.trace.refresh_layers()
         self.trace.ensure_selected_visible()
         self._after_selection()
+        if self.pages.currentIndex() == 1:
+            self.check.refresh()
+        elif self.pages.currentIndex() == 2:
+            self.review.reload()
         if self.gallery is not None:
             self.gallery.after_edit()
 
@@ -485,6 +626,67 @@ class SpikesWorkbench(QDialog):
             return None
         return self._run_edit(lambda: self.session.restore(targets), lambda n: "Original result restored" if n else "")
 
+    # ------------------------------------------------------------ editing with the mouse (step 2D)
+    def _escape(self):
+        if self.trace.tools.mode:
+            self.trace.tools.cancel()
+        else:
+            self.select_event(None)
+
+    def _start_tool(self, mode):
+        if not self.session.can_edit and mode != "exclude":
+            self.notify("Switch Show to Corrected to edit.")
+            return False
+        if self.session.active is None:
+            self.notify("Tick an event layer first.")
+            return False
+        limits = self.session.neighbours(self.session.selected) if mode == "boundaries" else None
+        return self.trace.tools.start(mode, limits)
+
+    def _on_tool_mode(self, mode):
+        from .edit_tools import HINTS
+
+        self.inspect.boundaries_btn.setChecked(mode == "boundaries")
+        if mode:
+            self.notify(HINTS[mode], 600000)
+        elif self._notice in HINTS.values():
+            self._clear_notice()
+
+    def edit_boundaries(self):
+        """Inspect's Boundaries button: start moving the two lines, or apply them when already moving."""
+        if self.trace.tools.mode == "boundaries":
+            self.trace.tools.commit()
+        elif self.session.selected is None or not self._start_tool("boundaries"):
+            self.inspect.boundaries_btn.setChecked(False)
+
+    def _on_boundaries(self, start, end):
+        if self.session.selected is not None:
+            self._run_edit(lambda: self.session.move_boundary(self.session.selected, start, end),
+                           lambda n: "Boundaries changed" if n else "")
+
+    def edit_split(self):
+        if self.session.selected is not None:
+            self._start_tool("split")
+
+    def _on_split(self, sample):
+        if self.session.selected is not None:
+            self._run_edit(lambda: self.session.split(self.session.selected, sample), "Event split in two")
+
+    def edit_merge(self, direction):
+        selected = self.session.selected
+        if selected is None:
+            return None
+        return self._run_edit(lambda: self.session.merge([selected, selected + direction]), "Events merged")
+
+    def _on_span(self, mode, start, end):
+        if mode == "exclude":
+            self._run_edit(lambda: self.session.exclude(start, end), "Range excluded")
+            return
+        layer = self.session.active
+        label, ok = QInputDialog.getItem(self, "Add event", "Label of the new event:", list(layer.labels) or [""], 0, True)
+        if ok:
+            self._run_edit(lambda: self.session.add_event(start, end, label), "Event added")
+
     def edit_undo(self):
         if not self.session.undo_stack:
             self.notify("Nothing to undo")
@@ -498,6 +700,165 @@ class SpikesWorkbench(QDialog):
         if count:
             self.notify("Undone")
         return count
+
+    # ------------------------------------------------------------ review regions (2E)
+    def review_choices(self):
+        """[(caption, start, end)] offered by "Mark reviewed…": the current Range first, then the current view."""
+        session = self.session
+        current = session.range
+        choices = [(f"Current range · {current.label}", current.start, current.end)]
+        view = self.trace.view_samples()
+        if view is not None and (int(view[0]), int(view[1])) != (current.start, current.end):
+            t0, t1 = (float(v) for v in session.time_of([int(view[0]), int(view[1])]))
+            choices.append((f"What is on screen · {t0:.3f} – {t1:.3f} s", int(view[0]), int(view[1])))
+        return choices
+
+    def mark_reviewed(self, values=None):
+        """Ask what was reviewed (or take `values` = (start, end, selection, scope)) and record it."""
+        layer = self.session.active
+        if layer is None:
+            self.notify("List a result first (click a layer on the left): a review is about one run's result.")
+            return None
+        if values is None:
+            dialog = ReviewDialog(layer.title, self.review_choices(), self)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return None
+            values = dialog.values()
+        try:
+            region = self.session.mark_reviewed(*values)
+        except EditFailed as error:
+            self.notify(str(error))
+            return None
+        self.after_edit()
+        confirmed = int(layer.confirmed.sum()) if values[2] == "complete" else 0
+        text = "Marked as reviewed"
+        if values[2] == "complete":
+            text += f" · {confirmed:,} event{'s' if confirmed != 1 else ''} of this result now count as confirmed"
+        self.notify(text + " · Undo with ⌘Z / Ctrl+Z")
+        return region
+
+    def retract_review(self, region_id):
+        try:
+            self.session.retract_review(region_id)
+        except EditFailed as error:
+            self.notify(str(error))
+            return
+        self.after_edit()
+        self.notify("Review retracted · Undo with ⌘Z / Ctrl+Z")
+
+    def _goto_range(self, start, end):
+        """Show [start, end) of the recording, switching the Range when it lies outside the current one."""
+        session = self.session
+        if not session.linked:
+            return
+        if not (session.range.start <= start and end <= session.range.end):
+            session.set_range(session.range_containing(start, end))
+            self.top.set_range_index(session.range_index)
+            self.trace.rebuild()
+        self.trace.set_view_samples(max(start, session.range.start), min(end, session.range.end))
+        self._publish_focus()
+
+    # ------------------------------------------------------------ runs: confirm, archive (2E)
+    def run_action(self, run_id, action, ask=True):
+        run = next((run for run in self.session.runs if run.id == run_id), None)
+        if run is None:
+            return False
+        if action == "confirm" and ask:
+            answer = QMessageBox.question(
+                self, "Confirm run",
+                f"Confirm “{run.title}” as the result you accept for this recording?\n\n"
+                f"It is recorded with your name ({self.session.user_name}) and the time, and can be taken back.")
+            if answer != QMessageBox.StandardButton.Yes:
+                return False
+        try:
+            self.session.set_run_state(run_id, action)
+        except EditFailed as error:
+            self.notify(str(error))
+            return False
+        self._runs_changed()
+        self.notify({"confirm": f"Confirmed: {run.title}", "unconfirm": f"Confirmation removed: {run.title}",
+                     "archive": f"Archived: {run.title} — More ▾ → Show archived runs brings it back into view",
+                     "unarchive": f"Back from the archive: {run.title}"}[action])
+        return True
+
+    def set_show_archived(self, on):
+        self.session.show_archived = bool(on)
+        self.session.refresh_runs()
+        self._runs_changed()
+
+    def _runs_changed(self):
+        """The run list changed (the session is already up to date): redraw everything that shows runs."""
+        if self.session.active_id is None:
+            fallback = self.session.default_active()
+            if fallback is not None:
+                self.session.set_active(fallback)
+        self.results.reload()
+        self.events.reload_layer()
+        self.trace.refresh_layers()
+        self._after_selection()
+        self.check.reload_runs()
+        self.review.reload()
+
+    # ------------------------------------------------------------ records: export, import (2E)
+    def export_records(self, folder=None, path=None):
+        """Write the corrections, reviews and run confirmations of the recordings in a folder to one file."""
+        start = os.path.dirname(self.session.path) if self.session.path else ""
+        if folder is None:
+            folder = QFileDialog.getExistingDirectory(
+                self, "Export records: choose the folder whose recordings to include", start)
+            if not folder:
+                return None
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(self, "Export records: save as",
+                                                  os.path.join(folder, "npa-records.json"), RECORDS_FILTER)
+            if not path:
+                return None
+        try:
+            summary = self.service.export_records(folder, path, actor_kind="user", actor_name=self.session.user_name)
+        except ApiError as error:
+            QMessageBox.warning(self, "Export records", error.message)
+            return None
+        if not summary["datasets"]:
+            self.notify("Nothing to export: no recording in that folder has corrections, reviews or confirmed runs. "
+                        "An empty file was written.", 12000)
+        else:
+            self.notify(f"Exported {summary['corrections']:,} corrections, {summary['review_regions']:,} reviewed "
+                        f"ranges and {summary['runs']:,} run states of {summary['datasets']:,} recording"
+                        f"{'s' if summary['datasets'] != 1 else ''} → {path}", 15000)
+        return summary
+
+    def import_records(self, path=None):
+        """Read an exported records file into the library; what is already there is skipped."""
+        if path is None:
+            start = os.path.dirname(self.session.path) if self.session.path else ""
+            path, _ = QFileDialog.getOpenFileName(self, "Import records", start, RECORDS_FILTER)
+            if not path:
+                return None
+        try:
+            summary = self.service.import_records(path, actor_kind="user", actor_name=self.session.user_name)
+        except ApiError as error:
+            QMessageBox.warning(self, "Import records", error.message)
+            return None
+        if self.session.linked:
+            self.session.refresh_runs()
+            self.session._rebuild_kind(None)
+            self._runs_changed()
+        lines = [f"Corrections: {summary['corrections_added']:,} added, {summary['corrections_existing']:,} "
+                 f"already here", f"Reviewed ranges: {summary['regions_added']:,} added, "
+                 f"{summary['regions_existing']:,} already here", f"Run states updated: {summary['runs_updated']:,}"]
+        if summary["corrections_conflicts"]:
+            lines.append(f"{summary['corrections_conflicts']:,} corrections disagree with ones you already have here; "
+                         "yours were kept, the imported ones are stored as superseded.")
+        if summary["regions_skipped"] or summary["runs_missing"]:
+            lines.append(f"{summary['regions_skipped']:,} reviewed ranges and {summary['runs_missing']:,} run states "
+                         "refer to runs that are not in this library. Import those run packages, then import this "
+                         "file again.")
+        if summary["datasets_unknown"]:
+            names = ", ".join(summary["datasets_unknown"][:5]) + (" …" if len(summary["datasets_unknown"]) > 5 else "")
+            lines.append(f"{len(summary['datasets_unknown']):,} recordings are not known to this library yet "
+                         f"({names}). Open them once in the Spikes Detector, then import this file again.")
+        QMessageBox.information(self, "Import records", "\n".join(lines))
+        return summary
 
     def set_view_mode(self, mode):
         """Show the corrected result or the algorithm's original result."""
@@ -581,9 +942,14 @@ class SpikesWorkbench(QDialog):
     def _on_run_added(self, result):
         if self.session.linked and result.get("dataset") == self.session.dataset.fingerprint:
             new = self.refresh_runs()
-            titles = [run.title for run in self.session.runs if run.id in new]
-            if titles:
-                self.notify(f"New run: {titles[-1]} — tick its layers on the left to show them.", 12000)
+            added = [run for run in self.session.runs if run.id in new]
+            if added:
+                text = f"New run: {added[-1].title} — tick its layers on the left to show them."
+                if added[-1].check_text:                 # 与已有修正的比对小结
+                    text += f" Against your corrections: {added[-1].check_text} (see Check)."
+                self.notify(text, 15000)
+            self.check.reload_runs()
+            self.review.reload()
 
     def set_ai_link(self, on):
         try:

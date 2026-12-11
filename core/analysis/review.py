@@ -167,3 +167,86 @@ def check_run(library, run_id, tolerance=DEFAULT_TOLERANCE):
                     "counts": counts, "results": results})
     return {"run_id": run_id, "counts": total, "layers": out,
             "tolerance": {"ms": tolerance[0], "fraction": tolerance[1]}}
+
+
+def rule(library, layer_id, correction_id, accept, actor_name, tolerance=DEFAULT_TOLERANCE):
+    """Settle a correction that an event of this layer reaches beyond (design doc 4.3).
+
+    accept=True: this layer's events there become the new assertion ("the new result is right").
+    accept=False: the earlier assertion is kept, widened to cover the event that stuck out
+    ("my correction stands; that longer event is wrong"). Either way the old row is superseded.
+    """
+    layer, dataset, starts, ends, labels, ids = layer_events(library, layer_id)
+    row = library.get_correction(correction_id)
+    if row is None or row["status"] != "active" or row["events"] is None or row["layer_kind"] != layer.kind:
+        raise EditError("Not an active correction of this layer's kind")
+    inside, crossing = corrections._classify(starts, ends, (row["start_sample"], row["end_sample"]),
+                                             dataset.sample_rate_hz, tolerance)
+    if not crossing:
+        raise EditError("Nothing needs a ruling here")
+    involved = inside + crossing
+    start = min(row["start_sample"], int(starts[involved].min()))
+    end = max(row["end_sample"], int(ends[involved].max()))
+    swallowed = [r for r in library.list_corrections(dataset.id, layer.kind, start, end) if r["events"] is not None]
+    start = min([start] + [r["start_sample"] for r in swallowed])
+    end = max([end] + [r["end_sample"] for r in swallowed])
+    if accept:
+        keep = np.flatnonzero((starts >= start) & (ends <= end))
+        events = [(int(starts[i]), int(ends[i]), labels[i], False) for i in keep]
+        reason = "accepted this run's result"
+    else:
+        events = sorted(event for r in swallowed for event in r["events"])
+        reason = "kept the earlier correction"
+    context = {"layer": layer, "starts": starts, "ends": ends, "labels": labels, "event_ids": ids}
+    return library.add_correction(dataset.id, layer.kind, start, end, "rule", actor_name, events=events,
+                                  before=_before(context, start, end), target_run_id=layer.run_id, reason=reason,
+                                  replaces=[r["id"] for r in swallowed])
+
+
+# ------------------------------------------------------------ review regions (design rule 7, doc 3.7)
+def add_review_region(library, layer_id, start, end, selection, scope, actor_name):
+    """The user has looked at [start, end) of this layer's run. Returns the region's id."""
+    layer, dataset, *_ = layer_events(library, layer_id)
+    start, end = max(0, int(start)), min(dataset.n_samples, int(end))
+    if end <= start:
+        raise EditError("The range is empty")
+    try:
+        return library.add_review_region(dataset.id, layer.kind, start, end, selection, scope, layer.run_id, actor_name)
+    except ValueError as error:
+        raise EditError(str(error)) from None
+
+
+def set_review_region(library, region_id, active):
+    """Retract a review region (active=False) or take the retraction back (active=True)."""
+    try:
+        library.set_review_region_status(region_id, active)
+    except ValueError as error:
+        raise EditError(str(error)) from None
+
+
+def reviewed_mask(starts, ends, regions, run_id):
+    """Events lying wholly inside a completely reviewed region that was made on this run.
+
+    An event is "confirmed" when this holds and it is neither corrected nor marked uncertain;
+    the caller knows those. Nothing is stored, and nothing carries over to another run.
+    """
+    mask = np.zeros(len(starts), dtype=bool)
+    for region in regions:
+        if region["status"] == "active" and region["selection"] == "complete" and region["target_run_id"] == run_id:
+            mask |= (starts >= region["start_sample"]) & (ends <= region["end_sample"])
+    return mask
+
+
+def set_run_confirmed(library, run_id, actor_name):
+    run = library.get_run(run_id)
+    if run is None:
+        raise EditError(f"Unknown run: {run_id}")
+    if run.status == "archived":
+        raise EditError("Bring the run back from the archive first")
+    library.set_run_confirmed(run_id, actor_name)
+
+
+def set_run_archived(library, run_id, archived):
+    if library.get_run(run_id) is None:
+        raise EditError(f"Unknown run: {run_id}")
+    library.set_run_archived(run_id, archived)

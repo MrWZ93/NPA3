@@ -30,19 +30,27 @@ def error_of(service, method, **params):
 # ------------------------------------------------------------------ 权限
 def test_only_the_ten_methods_exist(service):
     assert Service.METHODS == ("get_focus", "get_dataset_info", "get_trace", "get_trace_image", "get_stats",
-                               "list_runs", "query_events", "get_event", "push_run", "navigate")
+                               "list_runs", "query_events", "get_event", "push_run", "navigate",
+                               "list_corrections", "check_run", "compare_layers", "list_review_regions")
     for forbidden in ("confirm_run", "delete_run", "delete_layer", "add_correction", "add_review_region",
+                      "retract_review_region", "restore_review_region", "unconfirm_run", "archive_run",
+                      "unarchive_run", "export_records", "import_records",
                       "apply_edit", "add_mark", "undo_correction", "restore_original", "effective_layer",
-                      "remove_mark", "revive_correction",
+                      "remove_mark", "revive_correction", "rule_correction",
                       "check_run_for_ui", "import_package_from_ui", "_import", "library", "focus", "__init__"):
         error = error_of(service, forbidden)
         assert (error.code, error.http_status, error.details) == ("not_found", 404, {"what": "method"})
     # 第 2 期起服务层有"只有界面能调"的修改方法：它们不在 METHODS 里，并且拒绝用户以外的操作者
     public = {name for name, _ in inspect.getmembers(Service, inspect.isfunction) if not name.startswith("_")}
-    writers = {n for n in public if any(w in n for w in ("confirm", "delete", "remove", "correct", "review", "freeze",
-                                                          "edit", "mark", "undo", "restore", "revive", "archive"))}
+    readers = {"list_corrections", "check_run", "check_run_for_ui", "compare_layers",      # 只读，名字里带 correct / check
+               "list_review_regions"}
+    writers = {n for n in public - readers if any(w in n for w in ("confirm", "delete", "remove", "correct", "review", "freeze",
+                                                          "edit", "mark", "undo", "restore", "revive", "archive", "rule",
+                                                          "retract", "records"))}
     assert writers == {"apply_edit", "add_mark", "remove_mark", "undo_correction", "restore_original",
-                       "revive_correction"}
+                       "revive_correction", "rule_correction", "add_review_region", "retract_review_region",
+                       "restore_review_region", "confirm_run", "unconfirm_run", "archive_run", "unarchive_run",
+                       "export_records", "import_records"}
     assert not writers & set(Service.METHODS)
     for name in writers:
         parameters = inspect.signature(getattr(Service, name)).parameters

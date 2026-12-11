@@ -47,6 +47,7 @@ class TopBar(QFrame):
     range_changed = pyqtSignal(int)
     range_step = pyqtSignal(int)
     ai_link_toggled = pyqtSignal(bool)
+    review_requested = pyqtSignal()
 
     def __init__(self, help_button=None, parent=None):
         super().__init__(parent)
@@ -91,6 +92,11 @@ class TopBar(QFrame):
             button.setStyleSheet(button_css("normal"))
             button.setToolTip(tip)
             layout.addWidget(button)
+        self.review_btn = QPushButton("Mark reviewed…")
+        self.review_btn.setStyleSheet(button_css("normal"))
+        self.review_btn.setToolTip("Record that you have gone through this range of the listed result.\n"
+                                   "Events in a completely reviewed range that you left as they are count as confirmed.")
+        layout.addWidget(self.review_btn)
         layout.addStretch(2)
 
         self.ai_btn = QPushButton("AI link: Off")
@@ -107,11 +113,12 @@ class TopBar(QFrame):
         self.prev_btn.clicked.connect(lambda: self.range_step.emit(-1))
         self.next_btn.clicked.connect(lambda: self.range_step.emit(+1))
         self.ai_btn.toggled.connect(self.ai_link_toggled)
+        self.review_btn.clicked.connect(lambda *_: self.review_requested.emit())
         self.set_status("none")
         self.set_enabled_controls(False)
 
     def set_enabled_controls(self, enabled):
-        for widget in (self.channel_combo, self.range_combo, self.prev_btn, self.next_btn):
+        for widget in (self.channel_combo, self.range_combo, self.prev_btn, self.next_btn, self.review_btn):
             widget.setEnabled(enabled)
         if enabled:
             self._update_arrows()

@@ -10,7 +10,7 @@ import threading
 
 import numpy as np
 
-from core.analysis import lda_file, review, trace_tools
+from core.analysis import corrections, lda_file, matching, records, review, trace_tools
 from core.analysis.corrections import EditError
 from core.analysis.exchange import ActorNotAllowed, PackageError, import_package
 from core.analysis.store import UnsupportedDataset
@@ -97,7 +97,8 @@ def _string_list(params, name, required=False, max_items=None):
 
 class Service:
     METHODS = ("get_focus", "get_dataset_info", "get_trace", "get_trace_image", "get_stats", "list_runs",
-               "query_events", "get_event", "push_run", "navigate")
+               "query_events", "get_event", "push_run", "navigate",
+               "list_corrections", "check_run", "compare_layers", "list_review_regions")     # 第 2 期：只读
 
     def __init__(self, library, npa_version=""):
         self.library = library
@@ -261,7 +262,14 @@ class Service:
     # ------------------------------------------------------------ results
     def list_runs(self, params, **actor):
         dataset = self._dataset(params)
-        return {"runs": [run.to_api() for run in self.library.list_runs(dataset.fingerprint)]}
+        corrected = any(row["events"] is not None for row in self.library.list_corrections(dataset.id))
+        runs = []
+        for run in self.library.list_runs(dataset.fingerprint):
+            item = run.to_api()
+            if corrected and run.status != "archived":   # 与用户修正比对的小结（第 2 期设计文档 3.5）；归档的不比
+                item["check"] = review.check_run(self.library, run.id)["counts"]
+            runs.append(item)
+        return {"runs": runs}
 
     def query_events(self, params, **actor):
         layer_id = _string(params, "layer_id")
@@ -280,6 +288,11 @@ class Service:
         if not 1 <= limit <= 1000:
             raise invalid("limit must be between 1 and 1000", parameter="limit")
         cursor = _string(params, "cursor", required=False)
+        view = params.get("view", "original")
+        if view not in ("original", "corrected"):
+            raise invalid("view must be original or corrected", parameter="view")
+        if view == "corrected" or params.get("where") or params.get("order_by"):
+            return self._query_events_filtered(layer_id, dataset, params, start, end, limit, cursor, view)
         try:
             total, events, next_cursor = self.library.query_events(
                 layer_id, start, end, _string_list(params, "labels"), _string_list(params, "fields") or [], limit, cursor)
@@ -288,6 +301,186 @@ class Service:
         return {"total_matching": total, "next_cursor": next_cursor,
                 "events": [{"event_id": e.id, "ordinal": e.ordinal, "start_sample": e.start_sample,
                             "end_sample": e.end_sample, "label": e.label, "features": e.features} for e in events]}
+
+    _OPERATORS = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b,
+                  ">=": lambda a, b: a >= b, "==": lambda a, b: a == b, "!=": lambda a, b: a != b,
+                  "in": lambda a, b: a in b}
+
+    def _query_events_filtered(self, layer_id, dataset, params, start, end, limit, cursor, view):
+        """query_events with `where`, `order_by` or the corrected view: done in memory (layers are small)."""
+        starts, ends, codes, table, ids = self.library.layer_intervals(layer_id)
+        labels = [table[c] if c >= 0 else None for c in codes]
+        features, _ = self.library.layer_features(layer_id)
+        if view == "corrected":
+            result, _ = review.effective(self.library, layer_id)
+            rows = [{"event_id": int(ids[r.index]) if r.index is not None else None, "start_sample": r.start,
+                     "end_sample": r.end, "label": r.label, "features": features[r.index] if r.index is not None else {},
+                     "source": r.source, "uncertain": r.uncertain, "excluded": r.excluded} for r in result.rows]
+        else:
+            rows = [{"event_id": int(ids[i]), "start_sample": int(starts[i]), "end_sample": int(ends[i]),
+                     "label": labels[i], "features": features[i]} for i in range(len(starts))]
+        wanted = _string_list(params, "labels")
+        if wanted:
+            rows = [row for row in rows if row["label"] in wanted]
+        if start is not None:
+            rows = [row for row in rows if row["start_sample"] < end and row["end_sample"] > start]
+        rate = dataset.sample_rate_hz
+
+        def value(row, field):
+            if field == "label":
+                return row["label"]
+            if field == "dur_ms":
+                return (row["end_sample"] - row["start_sample"]) * 1000.0 / rate
+            if field == "start_sample":
+                return row["start_sample"]
+            return row["features"].get(field)
+
+        where = params.get("where") or []
+        if not isinstance(where, list) or not all(isinstance(c, dict) for c in where):
+            raise invalid("where must be a list of {field, op, value}", parameter="where")
+        for condition in where:
+            field, op = condition.get("field"), condition.get("op")
+            if not isinstance(field, str) or op not in self._OPERATORS or "value" not in condition:
+                raise invalid("Each where item needs field, op (< <= > >= == != in) and value", parameter="where")
+            test, target = self._OPERATORS[op], condition["value"]
+            kept = []
+            for row in rows:
+                current = value(row, field)
+                try:
+                    if current is not None and test(current, target):
+                        kept.append(row)
+                except TypeError:
+                    pass                                 # 类型比不了（数和文字）：当作不满足
+            rows = kept
+        order_by = _string(params, "order_by", required=False)
+        if order_by:
+            present = [row for row in rows if value(row, order_by) is not None]
+            missing = [row for row in rows if value(row, order_by) is None]
+            try:
+                present.sort(key=lambda row: value(row, order_by), reverse=bool(params.get("descending", False)))
+            except TypeError:
+                raise invalid(f"{order_by} cannot be sorted (mixed types)", parameter="order_by") from None
+            rows = present + missing
+        try:
+            offset = int(base64.urlsafe_b64decode(cursor.encode()).decode().split(":", 1)[1]) if cursor else 0
+        except Exception:
+            raise invalid("Invalid cursor", parameter="cursor") from None
+        page = rows[offset:offset + limit]
+        fields = _string_list(params, "fields") or []
+        for row in page:
+            row["features"] = {name: row["features"].get(name) for name in fields}
+        more = offset + limit < len(rows)
+        return {"total_matching": len(rows), "view": view, "events": page,
+                "next_cursor": base64.urlsafe_b64encode(f"p:{offset + limit}".encode()).decode() if more else None}
+
+    # ------------------------------------------------------------ corrections: read-only for the AI
+    def _correction_to_api(self, row, dataset):
+        events = None if row["events"] is None else [
+            {"start_sample": s, "end_sample": e, "label": label, "boundaries_asserted": exact}
+            for s, e, label, exact in row["events"]]
+        return {"correction_id": row["id"], "layer_kind": row["layer_kind"], "start_sample": row["start_sample"],
+                "end_sample": row["end_sample"], "start_s": float(self._times(dataset, [row["start_sample"]])[0]),
+                "action": row["action"], "asserted_events": events,
+                "algorithm_result_then": [{k: e.get(k) for k in ("start_sample", "end_sample", "label")}
+                                          for e in row["before"].get("events", [])],
+                "made_on_run": row["target_run_id"], "reason": row["reason"], "actor_name": row["actor_name"],
+                "created_at": row["created_at"], "status": row["status"]}
+
+    def list_corrections(self, params, **actor):
+        """The user's corrections of a dataset: what the right answer is, where the user stated it."""
+        dataset = self._dataset(params)
+        start = _integer(params, "start_sample", required=False)
+        end = _integer(params, "end_sample", required=False)
+        rows = self.library.list_corrections(dataset.id, _string(params, "layer_kind", required=False), start, end,
+                                             active_only=not params.get("include_superseded", False))
+        rows = [row for row in rows if row["status"] != "log"]
+        return {"corrections": [self._correction_to_api(row, dataset) for row in rows], "total": len(rows)}
+
+    def list_review_regions(self, params, **actor):
+        """What the user has reviewed: where, how the range was chosen, what was checked, on which run."""
+        dataset = self._dataset(params)
+        rows = self.library.list_review_regions(
+            dataset.id, _string(params, "layer_kind", required=False),
+            _integer(params, "start_sample", required=False), _integer(params, "end_sample", required=False))
+        times = self._times(dataset, [sample for row in rows for sample in (row["start_sample"], row["end_sample"])])
+        return {"review_regions": [
+            {"region_id": row["id"], "layer_kind": row["layer_kind"], "start_sample": row["start_sample"],
+             "end_sample": row["end_sample"], "start_s": float(times[2 * i]), "end_s": float(times[2 * i + 1]),
+             "selection": row["selection"], "scope": row["scope"], "made_on_run": row["target_run_id"],
+             "actor_name": row["actor_name"], "created_at": row["created_at"]}
+            for i, row in enumerate(rows)], "total": len(rows)}
+
+    @staticmethod
+    def _tolerance(params):
+        ms = params.get("tolerance_ms", matching.TOLERANCE_MS)
+        fraction = params.get("tolerance_fraction", matching.TOLERANCE_FRACTION)
+        for name, number in (("tolerance_ms", ms), ("tolerance_fraction", fraction)):
+            if isinstance(number, bool) or not isinstance(number, (int, float)) or number < 0:
+                raise invalid(f"{name} must be a non-negative number", parameter=name)
+        return float(ms), float(fraction)
+
+    def check_run(self, params, **actor):
+        """How a run's own events agree with the user's corrections (counts, and the items that do not agree)."""
+        run_id = _string(params, "run_id")
+        if self.library.get_run(run_id) is None:
+            raise not_found("run", f"Unknown run: {run_id}")
+        wanted = _string_list(params, "verdicts") or [corrections.DISAGREE, corrections.LABEL_DIFFERS,
+                                                      corrections.NEEDS_RULING]
+        limit = _integer(params, "limit", required=False, default=200)
+        if not 1 <= limit <= 1000:
+            raise invalid("limit must be between 1 and 1000", parameter="limit")
+        result = review.check_run(self.library, run_id, self._tolerance(params))
+        dataset = self.library.run_dataset(run_id)
+        rows = {row["id"]: row for row in self.library.list_corrections(dataset.id)}
+        items = []
+        for layer in result["layers"]:
+            for item in layer["results"]:
+                if item["verdict"] not in wanted:
+                    continue
+                row = rows[item["id"]]
+                entry = self._correction_to_api(row, dataset)
+                entry.update(verdict=item["verdict"], detail=item["detail"], layer_id=layer["layer_id"],
+                             this_run_found=[{"start_sample": s, "end_sample": e, "label": label}
+                                             for s, e, label in item["found"]])
+                items.append(entry)
+        return {"run_id": run_id, "counts": result["counts"], "tolerance": result["tolerance"],
+                "by_layer_kind": [{"layer_kind": l["layer_kind"], "layer_id": l["layer_id"], "counts": l["counts"]}
+                                  for l in result["layers"]],
+                "items": items[:limit], "items_total": len(items)}
+
+    def compare_layers(self, params, **actor):
+        """Which events of two interval layers are the same event, and which exist in only one of them."""
+        layer_a, layer_b = self._layer(_string(params, "layer_a")), self._layer(_string(params, "layer_b"))
+        dataset = self.library.layer_dataset(layer_a.id)
+        self._layer(layer_b.id, dataset)
+        if layer_a.storage != "interval" or layer_b.storage != "interval":
+            raise invalid("Both layers must be interval layers")
+        limit = _integer(params, "limit", required=False, default=200)
+        if not 1 <= limit <= 1000:
+            raise invalid("limit must be between 1 and 1000", parameter="limit")
+        relation = _string(params, "relation", required=False) or "only_a"
+        if relation not in ("only_a", "only_b", "multi_a", "multi_b", "one_to_one"):
+            raise invalid("relation must be only_a, only_b, multi_a, multi_b or one_to_one", parameter="relation")
+        a = self.library.layer_intervals(layer_a.id)
+        b = self.library.layer_intervals(layer_b.id)
+        result = matching.compare(a[0], a[1], b[0], b[1])
+        rate = dataset.sample_rate_hz
+        side, other = (b, a) if relation.endswith("_b") else (a, b)
+        codes = {"only": matching.ONLY, "multi": matching.MULTI, "one": matching.ONE_TO_ONE}[relation.split("_")[0]]
+        chosen = np.flatnonzero(result["relation_b" if relation.endswith("_b") else "relation_a"] == codes)
+        items = []
+        for i in chosen[:limit]:
+            entry = {"event_id": int(side[4][i]), "start_sample": int(side[0][i]), "end_sample": int(side[1][i]),
+                     "label": side[3][side[2][i]] if side[2][i] >= 0 else None}
+            if relation == "one_to_one":
+                j = int(result["partner_a"][i])
+                entry.update(other_event_id=int(other[4][j]), other_label=other[3][other[2][j]] if other[2][j] >= 0 else None,
+                             start_difference_ms=round(float(result["start_difference"][i]) * 1000.0 / rate, 4),
+                             end_difference_ms=round(float(result["end_difference"][i]) * 1000.0 / rate, 4))
+            items.append(entry)
+        return {"layer_a": layer_a.id, "layer_b": layer_b.id, "counts": result["counts"], "relation": relation,
+                "items": items, "items_total": int(len(chosen)),
+                "rule": "same event = the two intervals share at least half of the shorter one"}
 
     def get_event(self, params, **actor):
         event_id = _integer(params, "event_id")
@@ -313,6 +506,9 @@ class Service:
                              "end_sample": c.end_sample, "label": c.label} for c in children]}
         if truncated:
             out["children_truncated"] = True
+        stated = self.library.list_corrections(dataset.id, layer.kind, event.start_sample, event.end_sample)
+        if stated:                                       # 用户在这个事件的位置上说过什么（第 2 期设计文档 6.2）
+            out["corrections"] = [self._correction_to_api(row, dataset) for row in stated]
         return out
 
     # ------------------------------------------------------------ write
@@ -327,6 +523,10 @@ class Service:
             raise ApiError("actor_not_allowed", str(error), 403) from None
         except UnsupportedDataset as error:
             raise ApiError("unsupported_dataset_type", str(error), 400) from None
+        if not dry_run and result.get("run_id"):         # 与用户已有的修正比对（第 2 期设计文档 3.5）
+            dataset = self.library.run_dataset(result["run_id"])
+            if any(row["events"] is not None for row in self.library.list_corrections(dataset.id)):
+                result["check"] = review.check_run(self.library, result["run_id"])["counts"]
         if not dry_run and not result["already_existed"] and self.on_run_added is not None:
             try:
                 self.on_run_added(dict(result))
@@ -388,8 +588,57 @@ class Service:
         self._user(actor_kind)
         return self._edit(review.revive, self.library, log_id, actor_name)
 
+    def rule_correction(self, layer_id, correction_id, accept, actor_kind="user", actor_name="user"):
+        self._user(actor_kind)
+        return self._edit(review.rule, self.library, layer_id, correction_id, bool(accept), actor_name)
+
     def check_run_for_ui(self, run_id, tolerance=review.DEFAULT_TOLERANCE):
         return self._edit(review.check_run, self.library, run_id, tolerance)
+
+    # 审核区间、确认和归档运行、导出和导入记录（2E）：同样只有界面能调
+    def add_review_region(self, layer_id, start, end, selection, scope, actor_kind="user", actor_name="user"):
+        self._user(actor_kind)
+        return self._edit(review.add_review_region, self.library, layer_id, start, end, selection, scope, actor_name)
+
+    def retract_review_region(self, region_id, actor_kind="user", actor_name="user"):
+        self._user(actor_kind)
+        return self._edit(review.set_review_region, self.library, region_id, False)
+
+    def restore_review_region(self, region_id, actor_kind="user", actor_name="user"):
+        self._user(actor_kind)
+        return self._edit(review.set_review_region, self.library, region_id, True)
+
+    def confirm_run(self, run_id, actor_kind="user", actor_name="user"):
+        self._user(actor_kind)
+        return self._edit(review.set_run_confirmed, self.library, run_id, actor_name)
+
+    def unconfirm_run(self, run_id, actor_kind="user", actor_name="user"):
+        self._user(actor_kind)
+        return self._edit(review.set_run_confirmed, self.library, run_id, None)
+
+    def archive_run(self, run_id, actor_kind="user", actor_name="user"):
+        self._user(actor_kind)
+        return self._edit(review.set_run_archived, self.library, run_id, True)
+
+    def unarchive_run(self, run_id, actor_kind="user", actor_name="user"):
+        self._user(actor_kind)
+        return self._edit(review.set_run_archived, self.library, run_id, False)
+
+    def export_records(self, folder, path, actor_kind="user", actor_name="user"):
+        """Write the records of the recordings below `folder` to the JSON file `path`. Returns counts."""
+        self._user(actor_kind)
+        try:
+            return records.write_records(self.library, folder, path)
+        except OSError as error:
+            raise invalid(f"Cannot write the file: {error}") from None
+
+    def import_records(self, path, actor_kind="user", actor_name="user"):
+        """Read an exported records file into the library; what is already there is skipped. Returns counts."""
+        self._user(actor_kind)
+        try:
+            return records.import_records(self.library, records.read_records(path))
+        except records.RecordsError as error:
+            raise invalid(str(error)) from None
 
     # ------------------------------------------------------------ interface
     def navigate(self, params, **actor):

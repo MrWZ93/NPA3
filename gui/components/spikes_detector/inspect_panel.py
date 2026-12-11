@@ -39,6 +39,10 @@ class InspectPanel(QWidget):
     uncertain_requested = pyqtSignal()
     note_requested = pyqtSignal()
     restore_requested = pyqtSignal()
+    goto_other = pyqtSignal(str, int)        # layer id, event index: the same event in another shown layer
+    boundaries_requested = pyqtSignal()      # start moving the boundaries, or apply when already moving
+    split_requested = pyqtSignal()
+    merge_requested = pyqtSignal(int)        # -1: with the previous event, +1: with the next
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -103,6 +107,16 @@ class InspectPanel(QWidget):
         self.related.linkActivated.connect(self._on_link)
         layout.addWidget(self.related)
 
+        self.others_title = _section("Other layers here")
+        layout.addWidget(self.others_title)
+        self.others = QLabel("")
+        self.others.setWordWrap(True)
+        self.others.setTextFormat(Qt.TextFormat.RichText)
+        self.others.setStyleSheet(f"font-size: 12px; color: {UI['text']};")
+        self.others.linkActivated.connect(self._on_link)
+        layout.addWidget(self.others)
+        self.set_others(None)
+
         layout.addWidget(_section("Edit"))
         grid = QGridLayout()
         grid.setSpacing(4)
@@ -123,7 +137,27 @@ class InspectPanel(QWidget):
         grid.addWidget(self.not_event_btn, 0, 1)
         grid.addWidget(self.uncertain_btn, 1, 0)
         grid.addWidget(self.note_btn, 1, 1)
+        self.boundaries_btn = QPushButton("Boundaries")
+        self.boundaries_btn.setCheckable(True)
+        self.split_btn = QPushButton("Split")
+        self.merge_btn = QPushButton("Merge ▾")
+        for button, tip in ((self.boundaries_btn, "Move the start and end: drag the two lines in the lower plot, "
+                                                  "then press Enter or click here again"),
+                            (self.split_btn, "Cut this event in two: click in the lower plot"),
+                            (self.merge_btn, "Join this event with the one before or after it")):
+            button.setStyleSheet(button_css("normal"))
+            button.setToolTip(tip)
+        grid.addWidget(self.boundaries_btn, 2, 0)
+        grid.addWidget(self.split_btn, 2, 1)
+        grid.addWidget(self.merge_btn, 3, 0)
         layout.addLayout(grid)
+        self.merge_menu = QMenu(self)
+        self.merge_menu.addAction("With the previous event").triggered.connect(lambda checked=False: self.merge_requested.emit(-1))
+        self.merge_menu.addAction("With the next event").triggered.connect(lambda checked=False: self.merge_requested.emit(+1))
+        self.boundaries_btn.clicked.connect(self.boundaries_requested)
+        self.split_btn.clicked.connect(self.split_requested)
+        self.merge_btn.clicked.connect(
+            lambda: self.merge_menu.exec(self.merge_btn.mapToGlobal(self.merge_btn.rect().bottomLeft())))
         self.edit_info = QLabel("")
         self.edit_info.setWordWrap(True)
         self.edit_info.setStyleSheet(f"font-size: 11px; color: {UI['muted']};")
@@ -177,7 +211,8 @@ class InspectPanel(QWidget):
         can = bool(state["can_edit"])
         info = state.get("info") or {}
         self._labels, self._current = list(state["labels"]), state.get("current")
-        for button in (self.relabel_btn, self.not_event_btn, self.uncertain_btn, self.note_btn):
+        for button in (self.relabel_btn, self.not_event_btn, self.uncertain_btn, self.note_btn, self.boundaries_btn,
+                       self.split_btn, self.merge_btn):
             button.setEnabled(can)
         self.uncertain_btn.setChecked(bool(info.get("uncertain")))
         edited = info.get("action") is not None or state.get("status") == "removed"
@@ -235,6 +270,26 @@ class InspectPanel(QWidget):
             parts.append(f"Contains {len(children)} in <a style='{link}' href='event:{first['event_id']}'>{name}</a>{more}")
         return "<br>".join(parts) if parts else f"<span style='color:{UI['muted']}'>None</span>"
 
+    def set_others(self, items):
+        """items: None (no other layer of this kind is shown) or the list of Session.others_at()."""
+        self.others_title.setVisible(items is not None)
+        self.others.setVisible(items is not None)
+        if items is None:
+            return
+        if not items:
+            self.others.setText(f"<span style='color:{UI['muted']}'>Nothing here in the other shown layers.</span>")
+            return
+        link = f"color: {UI['accent_text']}; text-decoration: none;"
+        lines = []
+        for item in items:
+            shift = f"start {item['start_ms']:+.2f} ms, end {item['end_ms']:+.2f} ms"
+            lines.append(f"<a style='{link}' href='other:{item['layer_id']}:{item['index']}'>{item['title']}</a>: "
+                         f"{item['label'] or '(no label)'} <span style='color:{UI['muted']}'>({shift})</span>")
+        self.others.setText("<br>".join(lines))
+
     def _on_link(self, href):
         if href.startswith("event:"):
             self.goto_event.emit(int(href.split(":", 1)[1]))
+        elif href.startswith("other:"):
+            _, layer_id, index = href.split(":")
+            self.goto_other.emit(layer_id, int(index))

@@ -6,6 +6,7 @@ import secrets
 import shutil
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import numpy as np
@@ -16,6 +17,9 @@ from .model import Dataset, Event, Layer, Run
 
 SCHEMA_VERSION = 2
 DEFAULT_DIRECTORY = os.path.join("~", ".npa", "analysis")
+REVIEW_SELECTIONS = ("exploratory", "systematic", "complete")     # 挑可疑处 / 按规则抽 / 全部（设计规则 7）
+REVIEW_SCOPES = ("events_only", "including_gaps")                 # 只看已识别的事件 / 连空白处一起看
+RUN_STATUSES = ("draft", "confirmed", "archived")
 
 _SCHEMA_V1 = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -657,3 +661,101 @@ class Library:
                 raise
         return cursor.lastrowid
 
+    # ------------------------------------------------------------ review regions (phase 2, 2E)
+    @staticmethod
+    def _review_region(row):
+        return {key: row[key] for key in ("id", "dataset_id", "layer_kind", "start_sample", "end_sample", "selection",
+                                          "scope", "target_run_id", "actor_name", "created_at", "status", "retracted_at")}
+
+    def add_review_region(self, dataset_id, layer_kind, start, end, selection, scope, target_run_id, actor_name):
+        """Record "I have looked at [start, end) of this run" (design rule 7). Returns the region's id."""
+        if not 0 <= int(start) < int(end):
+            raise ValueError("A review region needs start < end")
+        if selection not in REVIEW_SELECTIONS or scope not in REVIEW_SCOPES:
+            raise ValueError("Unknown selection or scope")
+        with self._write_lock:
+            cursor = self._conn().execute(
+                "INSERT INTO review_region (dataset_id, layer_kind, start_sample, end_sample, selection, scope,"
+                " target_run_id, actor_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (dataset_id, layer_kind, int(start), int(end), selection, scope, target_run_id, actor_name, now_iso()))
+        return cursor.lastrowid
+
+    def get_review_region(self, region_id):
+        row = self._conn().execute("SELECT * FROM review_region WHERE id = ?", (region_id,)).fetchone()
+        return self._review_region(row) if row else None
+
+    def list_review_regions(self, dataset_id, layer_kind=None, start=None, end=None, active_only=True):
+        """Review regions of a dataset in position order; `start`/`end` keep those overlapping [start, end)."""
+        clause, args = "dataset_id = ?", [dataset_id]
+        if layer_kind is not None:
+            clause += " AND layer_kind = ?"
+            args.append(layer_kind)
+        if active_only:
+            clause += " AND status = 'active'"
+        if start is not None:
+            clause += " AND end_sample > ?"
+            args.append(int(start))
+        if end is not None:
+            clause += " AND start_sample < ?"
+            args.append(int(end))
+        rows = self._conn().execute(
+            f"SELECT * FROM review_region WHERE {clause} ORDER BY start_sample, end_sample, id", args).fetchall()
+        return [self._review_region(row) for row in rows]
+
+    def set_review_region_status(self, region_id, active):
+        """Retract a review region (kept, marked) or, to undo that, make it active again."""
+        row = self.get_review_region(region_id)
+        if row is None or (row["status"] == "active") == bool(active):
+            raise ValueError(f"Review region {region_id} cannot be {'restored' if active else 'retracted'}")
+        with self._write_lock:
+            self._conn().execute("UPDATE review_region SET status = ?, retracted_at = ? WHERE id = ?",
+                                 ("active" if active else "retracted", None if active else now_iso(), region_id))
+
+    # ------------------------------------------------------------ run status (phase 2, 2E)
+    def set_run_confirmed(self, run_id, actor_name=None):
+        """actor_name: who confirms the run; None takes the confirmation back. Archived runs stay archived."""
+        run = self.get_run(run_id)
+        if run is None:
+            raise ValueError(f"Unknown run: {run_id}")
+        status = run.status if run.status == "archived" else ("confirmed" if actor_name else "draft")
+        with self._write_lock:
+            self._conn().execute("UPDATE run SET status = ?, confirmed_by = ?, confirmed_at = ? WHERE id = ?",
+                                 (status, actor_name, now_iso() if actor_name else None, run_id))
+
+    def set_run_archived(self, run_id, archived):
+        """Archived: hidden from the run list and left out of comparisons; nothing is deleted."""
+        run = self.get_run(run_id)
+        if run is None:
+            raise ValueError(f"Unknown run: {run_id}")
+        status = "archived" if archived else ("confirmed" if run.confirmed_by else "draft")
+        with self._write_lock:
+            self._conn().execute("UPDATE run SET status = ? WHERE id = ?", (status, run_id))
+
+    # ------------------------------------------------------------ records (export / import, see records.py)
+    def datasets_under(self, folder):
+        """Datasets whose most recent path lies in `folder` (or below): [(Dataset, path)], by path."""
+        root = os.path.join(os.path.abspath(folder), "")
+        found = []
+        for row in self._conn().execute("SELECT fingerprint FROM dataset ORDER BY id"):
+            path = self.last_known_path(row["fingerprint"])
+            if path and os.path.abspath(path).startswith(root):
+                found.append((self.get_dataset(row["fingerprint"]), path))
+        return sorted(found, key=lambda item: item[1])
+
+    def raw_corrections(self, dataset_id):
+        """Every correction row of a dataset as stored (all statuses), in id order."""
+        rows = self._conn().execute("SELECT * FROM correction WHERE dataset_id = ? ORDER BY id", (dataset_id,))
+        return [dict(row) for row in rows]
+
+    @contextmanager
+    def transaction(self):
+        """One write transaction on this thread's connection: `with library.transaction() as conn: ...`."""
+        conn = self._conn()
+        with self._write_lock:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield conn
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise

@@ -27,7 +27,8 @@ HINT = ("Click to select · Shift / ⌘ click for several · drag for a block ·
         "main window · Space for a larger view")
 EMPTY = "Tick an event layer in the main window to see its events here."
 EDIT_HINT = "1–9 relabel · L new label · Delete not an event · U uncertain · ⌘Z / Ctrl+Z undo"
-STATUS_TEXT = {"edited": "Edited", "uncertain": "Uncertain", "removed": "Removed", "needs ruling": "Needs ruling"}
+STATUS_TEXT = {"edited": "Edited", "uncertain": "Uncertain", "removed": "Removed", "needs ruling": "Needs ruling",
+               "confirmed": "Confirmed"}
 CHIP_CSS = f"""
     QPushButton {{ border: 1px solid {UI['border_strong']}; border-radius: 11px; padding: 2px 10px;
                   background: {UI['surface']}; color: {UI['text']}; font-size: 11px; }}
@@ -157,6 +158,9 @@ class CellDelegate(QStyledItemDelegate):
             font.setBold(True)
             painter.setFont(font)
             painter.drawText(QRect(rect.right() - 16, rect.top() + 1, 14, 14), int(Qt.AlignmentFlag.AlignCenter), "?")
+        elif status == "confirmed":                              # 已确认：绿色的勾
+            painter.setPen(QColor("#1c7d57"))
+            painter.drawText(QRect(rect.right() - 16, rect.top() + 1, 14, 14), int(Qt.AlignmentFlag.AlignCenter), "✓")
         elif status:
             colour = {"edited": UI["accent"], "removed": "#8a929c", "needs ruling": "#c0392b"}.get(status, UI["accent"])
             painter.setPen(Qt.PenStyle.NoPen)

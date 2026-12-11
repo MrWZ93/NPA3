@@ -258,3 +258,105 @@ def test_service_lets_only_the_user_edit(imported, events):
     with pytest.raises(ApiError) as info:                                         # 做不了的修改变成清楚的错误
         service.apply_edit(events, "add", add=[(1105, 1300, "x")])
     assert info.value.code == "invalid_argument" and "overlaps another event" in info.value.message
+
+
+# ------------------------------------------------------------------ 2C：AI 的只读接口
+def api(service, method, **params):
+    return service.call(method, params, actor_kind="ai", actor_name="Claude")
+
+
+def test_ai_reads_corrections_and_run_checks_but_cannot_write(imported, events, make_package):
+    library = imported["library"]
+    service = Service(library)
+    dataset = imported["result"]["dataset"]
+    assert api(service, "list_corrections", dataset=dataset) == {"corrections": [], "total": 0}
+    assert "check" not in api(service, "list_runs", dataset=dataset)["runs"][0]              # 还没有修正：不带小结
+    service.apply_edit(events, "relabel", remove=[(1100, 1110)], add=[(1100, 1110, "step")], reason="plateau", actor_name="Zhe")
+    service.apply_edit(events, "delete", remove=[(1500, 1520)], actor_name="Zhe")
+    service.add_mark(events, "uncertain", 3200, 3290, actor_name="Zhe")
+    undone = service.apply_edit(events, "delete", remove=[(3200, 3290)], actor_name="Zhe")
+    service.undo_correction(undone, actor_name="Zhe")
+
+    listed = api(service, "list_corrections", dataset=dataset)
+    assert listed["total"] == 3 and [c["action"] for c in listed["corrections"]] == ["relabel", "delete", "uncertain"]
+    first = listed["corrections"][0]
+    assert first["asserted_events"] == [{"start_sample": 1100, "end_sample": 1110, "label": "step", "boundaries_asserted": False}]
+    assert first["algorithm_result_then"] == [{"start_sample": 1100, "end_sample": 1110, "label": "spike"}]
+    assert (first["reason"], first["actor_name"], first["made_on_run"], first["start_s"]) == (
+        "plateau", "Zhe", imported["result"]["run_id"], pytest.approx(1.1))
+    assert listed["corrections"][1]["asserted_events"] == [] and listed["corrections"][2]["asserted_events"] is None
+    assert api(service, "list_corrections", dataset=dataset, include_superseded=True)["total"] == 4   # 被撤销的那条；记录行不列
+    assert api(service, "list_corrections", dataset=dataset, layer_kind="subevent")["total"] == 0
+    assert api(service, "list_corrections", dataset=dataset, start_sample=1400, end_sample=1600)["total"] == 1
+
+    check = api(service, "check_run", run_id=imported["result"]["run_id"])
+    assert check["counts"]["label_differs"] == 1 and check["counts"]["disagree"] == 1 and check["items_total"] == 2
+    item = check["items"][1]
+    assert (item["verdict"], item["detail"], item["action"]) == ("disagree", "still detected (1 event)", "delete")
+    assert item["this_run_found"] == [{"start_sample": 1500, "end_sample": 1520, "label": "step"}]
+    assert api(service, "check_run", run_id=imported["result"]["run_id"], verdicts=["agree"])["items"] == []
+    assert api(service, "list_runs", dataset=dataset)["runs"][0]["check"]["disagree"] == 1
+
+    # 新一版：类别改对了，误检去掉了 → 推送的返回里直接带比对小结
+    package, _ = make_package(title="v2", events=[[1100, 1110, "ep1/ev2", "ep1", "step", 7, "", ""],
+                                                  [3200, 3290, "ep2/ev1", "ep2", "step", 1e3, "", ""]])
+    pushed = api(service, "push_run", package_path=package)
+    assert pushed["check"]["agree"] == 2 and pushed["check"]["disagree"] == 0 and pushed["check"]["skipped"] == 0
+    assert "check" not in api(service, "push_run", package_path=package, dry_run=True)
+
+    for method in ("apply_edit", "add_mark", "undo_correction", "restore_original", "remove_mark", "revive_correction"):
+        with pytest.raises(ApiError) as info:
+            api(service, method, layer_id=events)
+        assert info.value.code == "not_found"
+    for bad in ({"run_id": "R_x"}, {"run_id": imported["result"]["run_id"], "tolerance_ms": -1},
+                {"run_id": imported["result"]["run_id"], "limit": 0}):
+        with pytest.raises(ApiError):
+            api(service, "check_run", **bad)
+
+
+def test_ai_compares_two_layers(imported, events, make_package):
+    service = Service(imported["library"])
+    package, _ = make_package(title="v2", events=[[1102, 1112, "ep1/ev1", "ep1", "event", 7, "", ""],
+                                                  [1500, 1508, "ep1/ev2", "ep1", "event", 1, "", ""],
+                                                  [1510, 1520, "ep1/ev3", "ep1", "event", 1, "", ""],
+                                                  [3600, 3650, "ep2/ev1", "ep2", "weak", 5, "", ""]])
+    other = {i["name"]: i["layer_id"] for i in api(service, "push_run", package_path=package)["layers"]}["events"]
+    result = api(service, "compare_layers", layer_a=events, layer_b=other)
+    assert result["counts"] == {"one_to_one": 1, "multi_a": 1, "multi_b": 2, "only_a": 1, "only_b": 1}
+    assert [(i["start_sample"], i["label"]) for i in result["items"]] == [(3200, "step")] and result["relation"] == "only_a"
+    only_b = api(service, "compare_layers", layer_a=events, layer_b=other, relation="only_b")
+    assert [(i["start_sample"], i["label"]) for i in only_b["items"]] == [(3600, "weak")]
+    paired = api(service, "compare_layers", layer_a=events, layer_b=other, relation="one_to_one")["items"][0]
+    assert (paired["start_difference_ms"], paired["end_difference_ms"], paired["other_label"]) == (2.0, 2.0, "event")
+    assert [i["start_sample"] for i in api(service, "compare_layers", layer_a=events, layer_b=other, relation="multi_b")["items"]] == [1500, 1510]
+    with pytest.raises(ApiError):
+        api(service, "compare_layers", layer_a=events, layer_b=imported["layers"]["baseline"])
+    with pytest.raises(ApiError):
+        api(service, "compare_layers", layer_a=events, layer_b=other, relation="nonsense")
+
+
+def test_query_events_by_feature_and_in_the_corrected_view(imported, events):
+    service = Service(imported["library"])
+    big = api(service, "query_events", layer_id=events, where=[{"field": "peak_pA", "op": ">", "value": 10}],
+              order_by="peak_pA", descending=True, fields=["peak_pA"])
+    assert [(e["start_sample"], e["features"]) for e in big["events"]] == [(3200, {"peak_pA": 1000.0}), (1500, {"peak_pA": 12.5})]
+    assert big["total_matching"] == 2 and big["next_cursor"] is None
+    short = api(service, "query_events", layer_id=events, where=[{"field": "dur_ms", "op": "<=", "value": 20},
+                                                                 {"field": "label", "op": "in", "value": ["spike", "step"]}])
+    assert [e["start_sample"] for e in short["events"]] == [1100, 1500]
+    page = api(service, "query_events", layer_id=events, order_by="dur_ms", limit=2)
+    assert [e["start_sample"] for e in page["events"]] == [1100, 1500] and page["next_cursor"]
+    rest = api(service, "query_events", layer_id=events, order_by="dur_ms", limit=2, cursor=page["next_cursor"])
+    assert [e["start_sample"] for e in rest["events"]] == [3200] and rest["next_cursor"] is None
+
+    service.apply_edit(events, "relabel", remove=[(1100, 1110)], add=[(1100, 1110, "step")], actor_name="Zhe")
+    service.apply_edit(events, "delete", remove=[(1500, 1520)], actor_name="Zhe")
+    plain = api(service, "query_events", layer_id=events)
+    assert [(e["start_sample"], e["label"]) for e in plain["events"]] == [(1100, "spike"), (1500, "step"), (3200, "step")]
+    corrected = api(service, "query_events", layer_id=events, view="corrected")
+    assert [(e["start_sample"], e["label"], e["source"]) for e in corrected["events"]] == [
+        (1100, "step", "relabelled"), (3200, "step", "algorithm")] and corrected["view"] == "corrected"
+    for bad in ({"view": "x"}, {"where": "peak_pA > 3"}, {"where": [{"field": "peak_pA", "op": "~", "value": 1}]},
+                {"order_by": "peak_pA", "cursor": "zzz"}):
+        with pytest.raises(ApiError):
+            api(service, "query_events", layer_id=events, **bad)

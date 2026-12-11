@@ -44,7 +44,14 @@ Typical loop
      <layer>.npz     array layer: start_sample[K], step[K] (int64) and values_0..values_{K-1} (float32/64).
    The full specification is docs/superpowers/specs/2026-12-10-npa4-review-workbench-design.md, section 5.
 4. npa_push_run with dry_run=true to validate, then without it. The run appears in the Spikes Detector.
-5. npa_list_runs / npa_query_events / npa_get_event to read back what is stored; npa_navigate to show
+5. The user corrects results in NPA (relabels, removes false detections, fixes boundaries, adds missed
+   events). Before the next version: npa_list_corrections to read what the user stated, and npa_check_run
+   to see where a run disagrees with it. After pushing, the result of npa_push_run carries the same check
+   summary. Corrections are the user's ground truth; set "based_on_run" in the manifest when a run is a
+   revision of an earlier one. npa_compare_layers shows which events two runs share.
+   npa_list_review_regions tells which stretches the user has gone through, and how. Only the user can
+   confirm or archive a run; npa_list_runs shows each run's status (draft, confirmed, archived).
+6. npa_list_runs / npa_query_events / npa_get_event to read back what is stored; npa_navigate to show
    the user an event or a range.
 """
 
@@ -176,16 +183,24 @@ def build_server(client=None):
     @server.tool(name="npa_query_events", annotations=read_only, description=(
         "Events of an interval layer in time order. Optional filters: a sample range (events overlapping it) and "
         "labels. `fields` names the features to include (none by default). limit default 200, max 1000; pass "
-        "next_cursor back as cursor for the next page."))
+        "next_cursor back as cursor for the next page. `where` filters by features: a list of "
+        "{field, op, value} with op one of < <= > >= == != in; field is a feature name, dur_ms or label. "
+        "`order_by` sorts by a feature, dur_ms or label. view='corrected' returns the result with the user's "
+        "corrections applied (events the user removed are gone, relabelled ones carry the user's label); the "
+        "default 'original' is what the algorithm produced."))
     def npa_query_events(layer_id: str, start_sample: Optional[int] = None, end_sample: Optional[int] = None,
                          labels: Optional[list[str]] = None, fields: Optional[list[str]] = None, limit: int = 200,
-                         cursor: Optional[str] = None) -> dict[str, Any]:
+                         cursor: Optional[str] = None, where: Optional[list[dict[str, Any]]] = None,
+                         order_by: Optional[str] = None, descending: bool = False,
+                         view: str = "original") -> dict[str, Any]:
         return call("query_events", layer_id=layer_id, start_sample=start_sample, end_sample=end_sample,
-                    labels=labels, fields=fields, limit=limit, cursor=cursor)
+                    labels=labels, fields=fields, limit=limit, cursor=cursor, where=where, order_by=order_by,
+                    descending=descending, view=view)
 
     @server.tool(name="npa_get_event", annotations=read_only, description=(
         "Everything stored about one event: position, label, all features, the rationale for its label, its "
-        "parent event and child events (sub-events, fitted segments)."))
+        "parent event and child events (sub-events, fitted segments). When the user has corrected something at "
+        "this event's position, `corrections` lists what the user stated there (see npa_list_corrections)."))
     def npa_get_event(event_id: int) -> dict[str, Any]:
         return call("get_event", event_id=event_id)
 
@@ -207,11 +222,56 @@ def build_server(client=None):
         return call("navigate", event_id=event_id, dataset=dataset, start_sample=start_sample,
                     end_sample=end_sample, show_layers=show_layers)
 
+    @server.tool(name="npa_list_corrections", annotations=read_only, description=(
+        "The user's corrections of a dataset. Each one states what is right inside a sample range: "
+        "asserted_events is the complete list of events of that layer kind in [start_sample, end_sample) (an empty "
+        "list means 'no event here: a false detection'); null means a mark only (uncertain, a note, an excluded "
+        "range). boundaries_asserted=false means the user only confirmed that the event exists and its label; the "
+        "boundaries are the algorithm's. algorithm_result_then is what the run showed when the user corrected it. "
+        "Read these before changing an algorithm. Only the user can make corrections."))
+    def npa_list_corrections(dataset: str, layer_kind: Optional[str] = None, start_sample: Optional[int] = None,
+                             end_sample: Optional[int] = None, include_superseded: bool = False) -> dict[str, Any]:
+        return call("list_corrections", dataset=dataset, layer_kind=layer_kind, start_sample=start_sample,
+                    end_sample=end_sample, include_superseded=include_superseded)
+
+    @server.tool(name="npa_check_run", annotations=read_only, description=(
+        "How one run's own events agree with the user's corrections. counts: agree, label_differs (right place, "
+        "other label), disagree (missed, still detected, wrong number of events, or boundaries off where the "
+        "user stated them), needs_ruling (an event of this run extends beyond the corrected range; the user "
+        "decides), not_covered, skipped. items lists the corrections with the chosen verdicts (default: "
+        "disagree, label_differs, needs_ruling) with what was expected and what this run found. Boundary "
+        "tolerance: max(tolerance_ms, tolerance_fraction * event duration), default max(0.2 ms, 25%)."))
+    def npa_check_run(run_id: str, verdicts: Optional[list[str]] = None, limit: int = 200,
+                      tolerance_ms: float = 0.2, tolerance_fraction: float = 0.25) -> dict[str, Any]:
+        return call("check_run", run_id=run_id, verdicts=verdicts, limit=limit, tolerance_ms=tolerance_ms,
+                    tolerance_fraction=tolerance_fraction)
+
+    @server.tool(name="npa_compare_layers", annotations=read_only, description=(
+        "Compare the events of two interval layers of the same dataset (the algorithms' own results). Two events "
+        "are the same event when they share at least half of the shorter one. counts: one_to_one, multi_a / "
+        "multi_b (one event on one side corresponds to several on the other), only_a, only_b. items lists the "
+        "events of the chosen relation (default only_a); for one_to_one they include the boundary differences."))
+    def npa_compare_layers(layer_a: str, layer_b: str, relation: str = "only_a", limit: int = 200) -> dict[str, Any]:
+        return call("compare_layers", layer_a=layer_a, layer_b=layer_b, relation=relation, limit=limit)
+
+    @server.tool(name="npa_list_review_regions", annotations=read_only, description=(
+        "The stretches of a dataset the user has reviewed. selection says how the stretch was chosen: complete "
+        "(everything in it was looked at), systematic (sampled by a rule) or exploratory (picked because it "
+        "looked suspicious: biased, not for statistics). scope: events_only (the detected events were checked) "
+        "or including_gaps (the stretches between them too, so missed events would have been noticed). "
+        "made_on_run is the run that was on screen; a review says nothing about other runs. Only the user "
+        "can make or retract review regions."))
+    def npa_list_review_regions(dataset: str, layer_kind: Optional[str] = None, start_sample: Optional[int] = None,
+                                end_sample: Optional[int] = None) -> dict[str, Any]:
+        return call("list_review_regions", dataset=dataset, layer_kind=layer_kind, start_sample=start_sample,
+                    end_sample=end_sample)
+
     return server
 
 
 TOOL_NAMES = ("npa_get_focus", "npa_get_dataset_info", "npa_get_trace", "npa_get_trace_image", "npa_get_stats",
-              "npa_list_runs", "npa_query_events", "npa_get_event", "npa_push_run", "npa_navigate")
+              "npa_list_runs", "npa_query_events", "npa_get_event", "npa_push_run", "npa_navigate",
+              "npa_list_corrections", "npa_check_run", "npa_compare_layers", "npa_list_review_regions")
 
 
 def main():

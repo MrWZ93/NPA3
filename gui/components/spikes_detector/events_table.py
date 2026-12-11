@@ -10,7 +10,8 @@ from .top_bar import ElidedLabel
 
 BASE_COLUMNS = ("#", "Start (s)", "Dur (ms)", "Label", "Status")
 SORT_KEYS = (None, "start", "dur", "label", "status")
-STATUS_TEXT = {"edited": "Edited", "uncertain": "Uncertain", "removed": "Removed", "needs ruling": "Needs ruling"}
+STATUS_TEXT = {"edited": "Edited", "uncertain": "Uncertain", "removed": "Removed", "needs ruling": "Needs ruling",
+               "confirmed": "Confirmed"}
 ALL_LABELS = "All labels"
 
 
@@ -128,6 +129,8 @@ class EventsPanel(QWidget):
         header.setSpacing(6)
         self.title = QLabel("Events")
         self.title.setStyleSheet(f"font-weight: 600; font-size: 12px; color: {UI['text']};")
+        self.swatch = QLabel("")                     # 列出的是哪个图层：和它的横带同色
+        self.swatch.setFixedSize(10, 10)
         self.subtitle = ElidedLabel("")              # 放不下时中间省略，不会被右边的按钮截断
         self.subtitle.setStyleSheet(f"color: {UI['muted']}; font-size: 11px;")
         self.subtitle.setMinimumWidth(60)
@@ -153,6 +156,7 @@ class EventsPanel(QWidget):
         self.prev_btn.setFixedWidth(34)
         self.next_btn.setFixedWidth(34)
         header.addWidget(self.title)
+        header.addWidget(self.swatch)
         header.addWidget(self.subtitle, 1)
         header.addWidget(self.view_combo)
         header.addWidget(self.label_combo)
@@ -210,6 +214,7 @@ class EventsPanel(QWidget):
                        self.gallery_btn, self.view_combo):
             widget.setEnabled(has)
         self._fill_filter()
+        self.swatch.setStyleSheet(f"background: {layer.color}; border-radius: 2px;" if has else "")
         self._syncing = True
         if has:
             self.subtitle.set_full_text(f"{layer.title} · {len(layer.starts):,} events")
@@ -245,12 +250,22 @@ class EventsPanel(QWidget):
                 self.label_combo.insertSeparator(self.label_combo.count())
                 for name, count in statuses.items():
                     self.label_combo.addItem(f"{STATUS_TEXT[name]}  ({count})", ("status", name))
-            wanted = (("status", self.session.status_filter) if self.session.status_filter
-                      else self.session.label_filter)
+            for other in self.session.comparable_layers():       # 与另一套同类结果对比（设计文档 4.4）
+                self.label_combo.insertSeparator(self.label_combo.count())
+                for relation, flags in self.session.compare_flags(other.id).items():
+                    self.label_combo.addItem(f"{relation.capitalize()} vs {other.run_title}  ({int(flags.sum())})",
+                                             ("compare", other.id, relation))
+            if self.session.compare_filter:
+                wanted = ("compare",) + tuple(self.session.compare_filter)
+            elif self.session.status_filter:
+                wanted = ("status", self.session.status_filter)
+            else:
+                wanted = self.session.label_filter
             found = next((i for i in range(self.label_combo.count()) if self.label_combo.itemData(i) == wanted), 0)
             if wanted is not None and found == 0:                   # 筛选的那一类已经没有了
                 self.session.set_label_filter(None)
                 self.session.set_status_filter(None)
+                self.session.set_compare_filter(None)
             self.label_combo.setCurrentIndex(found)
         self._syncing = False
 
@@ -287,12 +302,15 @@ class EventsPanel(QWidget):
         if self._syncing or self.session.active is None:
             return
         chosen = self.label_combo.itemData(index) if index > 0 else None
-        if isinstance(chosen, tuple):
-            self.session.set_label_filter(None)
+        self.session.set_label_filter(None)
+        self.session.set_status_filter(None)
+        self.session.set_compare_filter(None)
+        if isinstance(chosen, tuple) and chosen[0] == "compare":
+            self.session.set_compare_filter(chosen[1], chosen[2])
+        elif isinstance(chosen, tuple):
             self.session.set_status_filter(chosen[1])
         else:
             self.session.set_label_filter(chosen)
-            self.session.set_status_filter(None)
         self.reload_rows()
         self.order_changed.emit()
 

@@ -10,7 +10,9 @@ from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from core.plot_decimation import DecimatedLine, MinMaxDecimator
 from gui.styles import MAIN_PLOT_GRID_COLOR, UI, trace_color
 
-from .layer_artists import LaneCollection, lane_decorations, lanes_fraction
+from .edit_tools import EditTools
+from .review_panel import REVIEW_COLORS
+from .layer_artists import LaneCollection, lane_band, lane_decorations, lanes_fraction
 from .modules.trace_interaction import TraceInteractionController, TraceView, padded_ylim
 
 SELECTED_COLOR = "#d0794a"          # 与旧版 Event Detection 的事件色相同
@@ -72,6 +74,7 @@ class _Canvas(FigureCanvas):
 
 class TracePanel(QWidget):
     event_clicked = pyqtSignal(int, int)     # file sample, tolerance in samples
+    lane_clicked = pyqtSignal(str, int, int) # layer id, file sample, tolerance: a click on one layer's lane
     view_changed = pyqtSignal()
 
     def __init__(self, session, parent=None):
@@ -111,6 +114,8 @@ class TracePanel(QWidget):
         self.controller.set_toolbar(_Readout(self.readout))
         self.canvas.mpl_connect("button_press_event", self._on_press)
         self.canvas.mpl_connect("button_release_event", self._on_release)
+        self.zoom_ms_of, self.zoom_sample_of = None, None     # 放大图横轴（毫秒）与文件采样点的换算
+        self.tools = EditTools(self)
         self._draw_empty()
 
     # ------------------------------------------------------------ drawing
@@ -218,6 +223,20 @@ class TracePanel(QWidget):
             for extra in lane_decorations(layer, lane, session.time_of, session.sample_of, ax.get_xaxis_transform()):
                 ax.add_collection(extra, autolim=False)
                 self._layer_artists.append(extra)
+        for a, b in session.excluded_ranges():           # 排除区间：灰色斜纹
+            t0, t1 = (float(v) for v in session.time_of([a, b]))
+            patch = Rectangle((t0, 0), t1 - t0, 1, transform=ax.get_xaxis_transform(), facecolor="#8a929c", alpha=0.18,
+                              edgecolor="#8a929c", hatch="///", linewidth=0, zorder=1.2)
+            patch._npa_excluded = True
+            ax.add_patch(patch)
+            self._layer_artists.append(patch)
+        for a, b, selection in session.reviewed_ranges():        # 已审核的范围：trace 下沿的细带
+            t0, t1 = (float(v) for v in session.time_of([a, b]))
+            band = Rectangle((t0, 0), t1 - t0, 0.014, transform=ax.get_xaxis_transform(), linewidth=0, zorder=3.2,
+                             facecolor=REVIEW_COLORS[selection], alpha=0.9 if selection == "complete" else 0.55)
+            band._npa_reviewed = selection
+            ax.add_patch(band)
+            self._layer_artists.append(band)
         start, end = self._slice
         for layer in session.visible_array_layers():
             style = dict(color=layer.color, linewidth=1.0, zorder=2.5)
@@ -258,6 +277,7 @@ class TracePanel(QWidget):
             self.ax_trace.add_artist(edge)
             self._selection_artists = [band, edge]
             self._draw_zoom(span)
+            self.tools.redraw_lines()
         if draw:
             self.canvas.draw_idle()
 
@@ -275,6 +295,7 @@ class TracePanel(QWidget):
         def from_ms(x):
             return session.sample_of(x / 1000.0 + origin)
 
+        self.zoom_ms_of, self.zoom_sample_of = to_ms, from_ms
         times = to_ms(np.arange(z0, z1, dtype=np.int64))
         ax.plot(times, values, color=trace_color(self._channel_label()), linewidth=0.9)
         lo, hi = float(np.nanmin(values)), float(np.nanmax(values))
@@ -399,10 +420,18 @@ class TracePanel(QWidget):
     def _on_release(self, event):
         """A left click without dragging selects the event at that position."""
         press, self._click_px = self._click_px, None
-        if press is None or event.button != 1 or event.xdata is None or self._slice is None:
+        if press is None or event.button != 1 or event.xdata is None or self._slice is None or self.tools.mode:
             return
         if abs(event.x - press[0]) > 3 or abs(event.y - press[1]) > 3:
             return
         x0, x1 = sorted(self.ax_trace.get_xlim())
         tolerance = int(abs(x1 - x0) * 0.005 * self.session.sample_rate)        # 视图宽度的 0.5% 以内算点中
-        self.event_clicked.emit(self.session.sample_of(event.xdata), tolerance)
+        sample = self.session.sample_of(event.xdata)
+        if event.inaxes is self.ax_trace:                # 点在某一排横带上：选那个图层的事件
+            height = self.ax_trace.transAxes.inverted().transform((event.x, event.y))[1]
+            for lane, layer in enumerate(self.session.visible_interval_layers()):
+                bottom, top = lane_band(lane)
+                if bottom - 0.009 <= height <= top + 0.004:
+                    self.lane_clicked.emit(layer.id, sample, tolerance)
+                    return
+        self.event_clicked.emit(sample, tolerance)

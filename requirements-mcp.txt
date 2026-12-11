@@ -1,0 +1,3 @@
+# Only for the MCP adapter (python -m api.mcp_adapter). NPA itself does not need it.
+# Checked 2026-12-10: mcp 2.3.0, requires Python >= 3.10.
+mcp>=2.3,<3

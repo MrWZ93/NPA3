@@ -280,7 +280,7 @@ NPA3/
 
 已知的衔接问题：笔记的文件 id 基于路径，不能当数据集指纹用；处理后的 H5 没有记录相对源文件的采样点偏移；Spikes Detector 内部用 nA 且丢弃电压通道。详见设计文档第 9 节。
 
-第 1 期设计文档：`docs/superpowers/specs/2026-12-10-npa4-phase1-design.md`（2026-12-10 用户已通过；1A、1B 进行中）。要点：审核工作台就是重做后的 Spikes Detector（单窗口、一条 trace、所有结果都是图层），主窗口不叠加图层；另有 Gallery 窗口成批查看信号（修改放第 2 期）；Manual Selection 原样保留不改；分 1A–1F 六步，每步有检查点。
+第 1 期设计文档：`docs/superpowers/specs/2026-12-10-npa4-phase1-design.md`（2026-12-10 用户已通过；1A、1B 的代码和测试已写完、未提交，结果见该文档 7.1；下一步 1C 新窗口）。要点：审核工作台就是重做后的 Spikes Detector（单窗口、一条 trace、所有结果都是图层），主窗口不叠加图层；另有 Gallery 窗口成批查看信号（修改放第 2 期）；Manual Selection 原样保留不改；分 1A–1F 六步，每步有检查点。
 
 第 0 步的结论（2026-12-10，用户已确认）：
 

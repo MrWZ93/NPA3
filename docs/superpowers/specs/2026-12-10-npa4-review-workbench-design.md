@@ -407,7 +407,7 @@ UTF-8，逗号分隔，第一行是列名，按 RFC 4180 加引号。
 ### 6.1 本机接口
 
 - **实现**：Python 标准库 `http.server.ThreadingHTTPServer`，跑在 NPA 进程内的后台线程，不新增依赖。只绑定 `127.0.0.1`。
-- **端口与发现**：默认端口 47231，被占用时依次往后试 20 个。启动后写 `~/.npa/bridge.json`：`{"port", "token", "pid", "api_version": 1, "started_at"}`，文件权限 0600，退出时删除。MCP 适配层和用户脚本从这个文件读端口和令牌。
+- **端口与发现**：默认端口 47231，被占用时依次往后试 20 个。启动后写 `~/.npa/bridge.json`：`{"port", "token", "pid", "api_version": 1, "started_at"}`，文件权限 0600，退出时删除（目录可用环境变量 `NPA_CONFIG_DIR` 改，测试用）。MCP 适配层和用户脚本从这个文件读端口和令牌。
 - **令牌**：每次启动随机生成（32 字节，URL 安全编码）。请求头 `Authorization: Bearer <令牌>`，不对则 401。
 - **防浏览器跨站调用**：`Host` 必须是 `127.0.0.1:<端口>` 或 `localhost:<端口>`；带 `Origin` 头的请求一律拒绝。
 - **调用方式**：`POST /v1/<方法名>`，请求体和响应体都是 JSON（UTF-8）。

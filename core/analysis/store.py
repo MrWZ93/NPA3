@@ -1,0 +1,487 @@
+"""SQLite analysis library (design doc 4.3-4.5): one file for all datasets, append-only runs."""
+import base64
+import json
+import os
+import secrets
+import shutil
+import sqlite3
+import threading
+from datetime import datetime, timezone
+
+import numpy as np
+
+from . import lda_file
+from .fingerprint import file_sha256
+from .model import Dataset, Event, Layer, Run
+
+SCHEMA_VERSION = 1
+DEFAULT_DIRECTORY = os.path.join("~", ".npa", "analysis")
+
+_SCHEMA_V1 = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE dataset (
+    id INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL UNIQUE, file_type TEXT NOT NULL,
+    byte_size INTEGER, n_samples INTEGER NOT NULL, sample_rate_hz REAL NOT NULL,
+    channels_json TEXT NOT NULL, time_base_json TEXT NOT NULL, source_fingerprint TEXT,
+    source_offset_samples INTEGER, metadata_json TEXT NOT NULL, first_seen_at TEXT);
+CREATE TABLE dataset_location (
+    id INTEGER PRIMARY KEY, dataset_id INTEGER NOT NULL REFERENCES dataset(id),
+    path TEXT NOT NULL UNIQUE, byte_size INTEGER, mtime_ns INTEGER, last_seen_at TEXT);
+CREATE TABLE code_snapshot (sha256 TEXT PRIMARY KEY, entry TEXT, files_json TEXT NOT NULL, created_at TEXT);
+CREATE TABLE code_file (sha256 TEXT PRIMARY KEY, content BLOB NOT NULL);
+CREATE TABLE run (
+    id TEXT PRIMARY KEY, dataset_id INTEGER NOT NULL REFERENCES dataset(id), title TEXT NOT NULL,
+    input_start_sample INTEGER NOT NULL, input_end_sample INTEGER NOT NULL, channels_json TEXT NOT NULL,
+    code_sha256 TEXT REFERENCES code_snapshot(sha256), params_json TEXT NOT NULL, overrides_json TEXT,
+    env_json TEXT, execution_mode TEXT NOT NULL, actor_kind TEXT NOT NULL, actor_name TEXT NOT NULL,
+    ingest_channel TEXT NOT NULL, executed_at TEXT, created_at TEXT NOT NULL,
+    based_on_run_id TEXT REFERENCES run(id), reproducible INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft', confirmed_by TEXT, confirmed_at TEXT, note_json TEXT,
+    manifest_sha256 TEXT NOT NULL, UNIQUE (dataset_id, manifest_sha256));
+CREATE TABLE layer (
+    id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES run(id), name TEXT NOT NULL,
+    storage TEXT NOT NULL, kind TEXT NOT NULL, channel TEXT, unit TEXT,
+    event_parent_layer_id TEXT REFERENCES layer(id), stale INTEGER NOT NULL DEFAULT 0,
+    array_file TEXT, array_sha256 TEXT, summary_json TEXT NOT NULL, UNIQUE (run_id, name));
+CREATE TABLE layer_dependency (
+    layer_id TEXT NOT NULL REFERENCES layer(id), depends_on_layer_id TEXT NOT NULL REFERENCES layer(id),
+    PRIMARY KEY (layer_id, depends_on_layer_id));
+CREATE TABLE event (
+    id INTEGER PRIMARY KEY, layer_id TEXT NOT NULL REFERENCES layer(id), ordinal INTEGER NOT NULL,
+    start_sample INTEGER NOT NULL, end_sample INTEGER NOT NULL, label TEXT,
+    features_json TEXT NOT NULL, rationale_json TEXT, parent_event_id INTEGER REFERENCES event(id),
+    source_key TEXT, UNIQUE (layer_id, ordinal));
+CREATE INDEX event_layer_start ON event (layer_id, start_sample);
+CREATE INDEX event_layer_end ON event (layer_id, end_sample);
+CREATE INDEX event_parent ON event (parent_event_id);
+"""
+
+
+class UnsupportedDataset(Exception):
+    """The file is not a dataset type this phase can register (only LDA TDMS)."""
+
+
+def now_iso():
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def new_id(prefix):
+    return f"{prefix}_{secrets.token_hex(8)}"
+
+
+def library_directory(directory=None):
+    return os.path.abspath(os.path.expanduser(directory or os.environ.get("NPA_LIBRARY_DIR") or DEFAULT_DIRECTORY))
+
+
+def _dumps(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _loads(text, default=None):
+    return default if text is None else json.loads(text)
+
+
+def encode_cursor(ordinal):
+    return base64.urlsafe_b64encode(f"o:{int(ordinal)}".encode()).decode()
+
+
+def decode_cursor(cursor):
+    try:
+        kind, _, value = base64.urlsafe_b64decode(str(cursor).encode()).decode().partition(":")
+        if kind != "o":
+            raise ValueError
+        return int(value)
+    except Exception:
+        raise ValueError("Invalid cursor") from None
+
+
+class Library:
+    def __init__(self, directory=None):
+        self.directory = library_directory(directory)
+        self.arrays_dir = os.path.join(self.directory, "arrays")
+        os.makedirs(self.arrays_dir, exist_ok=True)
+        self.path = os.path.join(self.directory, "library.sqlite")
+        self._local = threading.local()
+        self._write_lock = threading.RLock()
+        self._connections = []
+        self._migrate()
+
+    # ------------------------------------------------------------ connections
+    def _conn(self):
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self.path, timeout=30, isolation_level=None, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA journal_mode = WAL")
+            self._local.conn = conn
+            with self._write_lock:
+                self._connections.append(conn)
+        return conn
+
+    def close(self):
+        with self._write_lock:
+            for conn in self._connections:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+            self._connections.clear()
+        self._local = threading.local()
+
+    def _migrate(self):
+        conn = self._conn()
+        with self._write_lock:
+            has_meta = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone()
+            if not has_meta:
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    for statement in _SCHEMA_V1.split(";"):
+                        if statement.strip():
+                            conn.execute(statement)
+                    conn.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", [
+                        ("schema_version", str(SCHEMA_VERSION)), ("library_id", secrets.token_hex(16)),
+                        ("created_at", now_iso())])
+                    conn.execute("COMMIT")
+                except Exception:
+                    conn.execute("ROLLBACK")
+                    raise
+            version = int(self.meta("schema_version"))
+            if version > SCHEMA_VERSION:
+                raise RuntimeError(f"Library schema {version} is newer than this program supports ({SCHEMA_VERSION})")
+
+    def meta(self, key):
+        row = self._conn().execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    @property
+    def library_id(self):
+        return self.meta("library_id")
+
+    # ------------------------------------------------------------ datasets
+    @staticmethod
+    def _dataset(row):
+        if row is None:
+            return None
+        return Dataset(id=row["id"], fingerprint=row["fingerprint"], file_type=row["file_type"],
+                       byte_size=row["byte_size"], n_samples=row["n_samples"],
+                       sample_rate_hz=row["sample_rate_hz"], channels=_loads(row["channels_json"], []),
+                       time_base=_loads(row["time_base_json"], {}), metadata=_loads(row["metadata_json"], {}),
+                       source_fingerprint=row["source_fingerprint"],
+                       source_offset_samples=row["source_offset_samples"], first_seen_at=row["first_seen_at"])
+
+    def get_dataset(self, fingerprint):
+        return self._dataset(self._conn().execute(
+            "SELECT * FROM dataset WHERE fingerprint = ?", (fingerprint,)).fetchone())
+
+    def _dataset_by_id(self, dataset_id):
+        return self._dataset(self._conn().execute("SELECT * FROM dataset WHERE id = ?", (dataset_id,)).fetchone())
+
+    def cached_fingerprint(self, path):
+        """Fingerprint recorded for this path if its size and mtime are unchanged, else None."""
+        path = os.path.abspath(path)
+        try:
+            stat = os.stat(path)
+        except OSError:
+            return None
+        row = self._conn().execute(
+            "SELECT d.fingerprint FROM dataset_location l JOIN dataset d ON d.id = l.dataset_id "
+            "WHERE l.path = ? AND l.byte_size = ? AND l.mtime_ns = ?",
+            (path, stat.st_size, stat.st_mtime_ns)).fetchone()
+        return row["fingerprint"] if row else None
+
+    def probe(self, path):
+        """(fingerprint, info) of a file without writing anything to the library."""
+        path = os.path.abspath(path)
+        if not lda_file.is_lda_tdms(path):
+            raise UnsupportedDataset(f"Only LDA-Studio/1 TDMS recordings can be registered: {path}")
+        return self.cached_fingerprint(path) or file_sha256(path), lda_file.read_info(path)
+
+    def register_dataset(self, path):
+        """Register (or re-locate) the dataset stored in `path` and return it."""
+        path = os.path.abspath(path)
+        cached = self.cached_fingerprint(path)
+        if cached:
+            self._touch_location(path)
+            return self.get_dataset(cached)
+        fingerprint, info = self.probe(path)
+        stat = os.stat(path)
+        conn = self._conn()
+        with self._write_lock:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute("SELECT id FROM dataset WHERE fingerprint = ?", (fingerprint,)).fetchone()
+                if row is None:
+                    cursor = conn.execute(
+                        "INSERT INTO dataset (fingerprint, file_type, byte_size, n_samples, sample_rate_hz, "
+                        "channels_json, time_base_json, metadata_json, first_seen_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (fingerprint, info["file_type"], info["byte_size"], info["n_samples"],
+                         info["sample_rate_hz"], _dumps(info["channels"]), _dumps(info["time_base"]),
+                         _dumps(info["metadata"]), now_iso()))
+                    dataset_id = cursor.lastrowid
+                else:
+                    dataset_id = row["id"]
+                conn.execute(
+                    "INSERT INTO dataset_location (dataset_id, path, byte_size, mtime_ns, last_seen_at) "
+                    "VALUES (?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET dataset_id = excluded.dataset_id, "
+                    "byte_size = excluded.byte_size, mtime_ns = excluded.mtime_ns, last_seen_at = excluded.last_seen_at",
+                    (dataset_id, path, stat.st_size, stat.st_mtime_ns, now_iso()))
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        return self.get_dataset(fingerprint)
+
+    def _touch_location(self, path):
+        with self._write_lock:
+            self._conn().execute("UPDATE dataset_location SET last_seen_at = ? WHERE path = ?", (now_iso(), path))
+
+    def dataset_path(self, fingerprint):
+        """Most recently seen path whose file still exists unchanged, else None."""
+        rows = self._conn().execute(
+            "SELECT l.path, l.byte_size, l.mtime_ns FROM dataset_location l JOIN dataset d ON d.id = l.dataset_id "
+            "WHERE d.fingerprint = ? ORDER BY l.last_seen_at DESC, l.id DESC", (fingerprint,)).fetchall()
+        for row in rows:
+            try:
+                stat = os.stat(row["path"])
+            except OSError:
+                continue
+            if stat.st_size == row["byte_size"] and stat.st_mtime_ns == row["mtime_ns"]:
+                return row["path"]
+        return None
+
+    def last_known_path(self, fingerprint):
+        row = self._conn().execute(
+            "SELECT l.path FROM dataset_location l JOIN dataset d ON d.id = l.dataset_id "
+            "WHERE d.fingerprint = ? ORDER BY l.last_seen_at DESC, l.id DESC LIMIT 1", (fingerprint,)).fetchone()
+        return row["path"] if row else None
+
+    # ------------------------------------------------------------ runs and layers
+    def _layer(self, row):
+        depends = [r["depends_on_layer_id"] for r in self._conn().execute(
+            "SELECT depends_on_layer_id FROM layer_dependency WHERE layer_id = ? ORDER BY rowid", (row["id"],))]
+        return Layer(id=row["id"], run_id=row["run_id"], name=row["name"], storage=row["storage"],
+                     kind=row["kind"], channel=row["channel"], unit=row["unit"],
+                     event_parent_layer_id=row["event_parent_layer_id"], stale=bool(row["stale"]),
+                     array_file=row["array_file"], array_sha256=row["array_sha256"],
+                     summary=_loads(row["summary_json"], {}), depends_on=depends)
+
+    def _run(self, row):
+        layers = [self._layer(r) for r in self._conn().execute(
+            "SELECT * FROM layer WHERE run_id = ? ORDER BY rowid", (row["id"],))]
+        return Run(id=row["id"], dataset_id=row["dataset_id"], title=row["title"],
+                   input_start_sample=row["input_start_sample"], input_end_sample=row["input_end_sample"],
+                   channels=_loads(row["channels_json"], []), code_sha256=row["code_sha256"],
+                   params=_loads(row["params_json"], {}), overrides=_loads(row["overrides_json"]),
+                   env=_loads(row["env_json"]), execution_mode=row["execution_mode"],
+                   actor_kind=row["actor_kind"], actor_name=row["actor_name"],
+                   ingest_channel=row["ingest_channel"], executed_at=row["executed_at"],
+                   created_at=row["created_at"], based_on_run_id=row["based_on_run_id"],
+                   reproducible=bool(row["reproducible"]), status=row["status"],
+                   confirmed_by=row["confirmed_by"], confirmed_at=row["confirmed_at"],
+                   note=_loads(row["note_json"]), manifest_sha256=row["manifest_sha256"], layers=layers)
+
+    def get_run(self, run_id):
+        row = self._conn().execute("SELECT * FROM run WHERE id = ?", (run_id,)).fetchone()
+        return self._run(row) if row else None
+
+    def find_run(self, dataset_id, manifest_sha256):
+        row = self._conn().execute("SELECT * FROM run WHERE dataset_id = ? AND manifest_sha256 = ?",
+                                   (dataset_id, manifest_sha256)).fetchone()
+        return self._run(row) if row else None
+
+    def list_runs(self, fingerprint):
+        dataset = self.get_dataset(fingerprint)
+        if dataset is None:
+            return []
+        rows = self._conn().execute(
+            "SELECT * FROM run WHERE dataset_id = ? ORDER BY created_at DESC, rowid DESC", (dataset.id,)).fetchall()
+        return [self._run(row) for row in rows]
+
+    def get_layer(self, layer_id):
+        row = self._conn().execute("SELECT * FROM layer WHERE id = ?", (layer_id,)).fetchone()
+        return self._layer(row) if row else None
+
+    def layer_dataset(self, layer_id):
+        row = self._conn().execute(
+            "SELECT r.dataset_id FROM layer l JOIN run r ON r.id = l.run_id WHERE l.id = ?", (layer_id,)).fetchone()
+        return self._dataset_by_id(row["dataset_id"]) if row else None
+
+    def run_dataset(self, run_id):
+        row = self._conn().execute("SELECT dataset_id FROM run WHERE id = ?", (run_id,)).fetchone()
+        return self._dataset_by_id(row["dataset_id"]) if row else None
+
+    def get_code(self, snapshot_sha256):
+        """{"entry": ..., "files": {path: text}} of a code snapshot, or None."""
+        row = self._conn().execute("SELECT * FROM code_snapshot WHERE sha256 = ?", (snapshot_sha256,)).fetchone()
+        if row is None:
+            return None
+        files = {}
+        for item in _loads(row["files_json"], []):
+            blob = self._conn().execute("SELECT content FROM code_file WHERE sha256 = ?", (item["sha256"],)).fetchone()
+            files[item["path"]] = bytes(blob["content"]).decode("utf-8")
+        return {"entry": row["entry"], "files": files}
+
+    def add_run(self, dataset_id, run, code, layers):
+        """Insert one run with its layers and events in a single transaction.
+
+        run: dict of run columns (without id / created_at / status). code: None or
+        {"sha256", "entry", "files": [{"path", "sha256", "bytes", "content"}]}.
+        layers: list of dicts in dependency order with keys name, storage, kind, channel, unit,
+        depends_on (names), depends_on_existing (ids), event_parent (name), summary, and either
+        events (list of dicts: start_sample, end_sample, label, features, rationale, key, parent_key)
+        or array_source (path) + array_sha256.
+        Returns (run_id, {layer name: layer id}).
+        """
+        conn = self._conn()
+        run_id = new_id("R")
+        layer_ids = {layer["name"]: new_id("L") for layer in layers}
+        copied = []
+        with self._write_lock:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                code_sha = None
+                if code:
+                    code_sha = code["sha256"]
+                    conn.executemany("INSERT OR IGNORE INTO code_file (sha256, content) VALUES (?, ?)",
+                                     [(f["sha256"], f["content"]) for f in code["files"]])
+                    conn.execute(
+                        "INSERT OR IGNORE INTO code_snapshot (sha256, entry, files_json, created_at) VALUES (?,?,?,?)",
+                        (code_sha, code.get("entry"),
+                         _dumps([{"path": f["path"], "sha256": f["sha256"], "bytes": f["bytes"]} for f in code["files"]]),
+                         now_iso()))
+                conn.execute(
+                    "INSERT INTO run (id, dataset_id, title, input_start_sample, input_end_sample, channels_json, "
+                    "code_sha256, params_json, overrides_json, env_json, execution_mode, actor_kind, actor_name, "
+                    "ingest_channel, executed_at, created_at, based_on_run_id, reproducible, status, note_json, "
+                    "manifest_sha256) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,?)",
+                    (run_id, dataset_id, run["title"], run["input_start_sample"], run["input_end_sample"],
+                     _dumps(run["channels"]), code_sha, _dumps(run.get("params") or {}),
+                     None if run.get("overrides") is None else _dumps(run["overrides"]),
+                     None if run.get("env") is None else _dumps(run["env"]), run["execution_mode"],
+                     run["actor_kind"], run["actor_name"], run["ingest_channel"], run.get("executed_at"),
+                     now_iso(), run.get("based_on_run_id"), int(bool(run["reproducible"])),
+                     None if run.get("note") is None else _dumps(run["note"]), run["manifest_sha256"]))
+                key_to_event = {}
+                for layer in layers:
+                    layer_id = layer_ids[layer["name"]]
+                    array_file = None
+                    if layer["storage"] == "array":
+                        array_file = os.path.join("arrays", f"{layer_id}.npz")
+                        target = os.path.join(self.directory, array_file)
+                        shutil.copyfile(layer["array_source"], target)
+                        copied.append(target)
+                    parent_name = layer.get("event_parent")
+                    conn.execute(
+                        "INSERT INTO layer (id, run_id, name, storage, kind, channel, unit, event_parent_layer_id, "
+                        "array_file, array_sha256, summary_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        (layer_id, run_id, layer["name"], layer["storage"], layer["kind"], layer.get("channel"),
+                         layer.get("unit"), layer_ids[parent_name] if parent_name else None, array_file,
+                         layer.get("array_sha256"), _dumps(layer.get("summary") or {})))
+                    for name in layer.get("depends_on") or []:
+                        conn.execute("INSERT INTO layer_dependency VALUES (?, ?)", (layer_id, layer_ids[name]))
+                    for existing in layer.get("depends_on_existing") or []:
+                        conn.execute("INSERT OR IGNORE INTO layer_dependency VALUES (?, ?)", (layer_id, existing))
+                    if layer["storage"] != "interval":
+                        continue
+                    parents = key_to_event.get(parent_name, {}) if parent_name else {}
+                    keys = {}
+                    for ordinal, event in enumerate(layer["events"]):
+                        parent_key = event.get("parent_key")
+                        cursor = conn.execute(
+                            "INSERT INTO event (layer_id, ordinal, start_sample, end_sample, label, features_json, "
+                            "rationale_json, parent_event_id, source_key) VALUES (?,?,?,?,?,?,?,?,?)",
+                            (layer_id, ordinal, event["start_sample"], event["end_sample"], event.get("label"),
+                             _dumps(event.get("features") or {}),
+                             None if event.get("rationale") is None else _dumps(event["rationale"]),
+                             parents.get(parent_key) if parent_key else None, event.get("key")))
+                        if event.get("key"):
+                            keys[event["key"]] = cursor.lastrowid
+                    key_to_event[layer["name"]] = keys
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                for target in copied:
+                    try:
+                        os.remove(target)
+                    except OSError:
+                        pass
+                raise
+        return run_id, layer_ids
+
+    # ------------------------------------------------------------ events
+    @staticmethod
+    def _event(row, fields=None):
+        features = _loads(row["features_json"], {})
+        if fields is not None:
+            features = {name: features.get(name) for name in fields}
+        return Event(id=row["id"], layer_id=row["layer_id"], ordinal=row["ordinal"],
+                     start_sample=row["start_sample"], end_sample=row["end_sample"], label=row["label"],
+                     features=features, rationale=_loads(row["rationale_json"]),
+                     parent_event_id=row["parent_event_id"], source_key=row["source_key"])
+
+    def query_events(self, layer_id, start=None, end=None, labels=None, fields=None, limit=200, cursor=None):
+        """-> (total matching, events ordered by ordinal, next cursor or None)."""
+        where, args = ["layer_id = ?"], [layer_id]
+        if end is not None:
+            where.append("start_sample < ?")
+            args.append(int(end))
+        if start is not None:
+            where.append("end_sample > ?")
+            args.append(int(start))
+        if labels:
+            where.append("label IN (%s)" % ",".join("?" * len(labels)))
+            args += list(labels)
+        clause = " AND ".join(where)
+        conn = self._conn()
+        total = conn.execute(f"SELECT COUNT(*) AS n FROM event WHERE {clause}", args).fetchone()["n"]
+        page_args = list(args)
+        if cursor is not None:
+            clause += " AND ordinal > ?"
+            page_args.append(decode_cursor(cursor))
+        rows = conn.execute(f"SELECT * FROM event WHERE {clause} ORDER BY ordinal LIMIT ?",
+                            page_args + [int(limit) + 1]).fetchall()
+        more = len(rows) > limit
+        rows = rows[:limit]
+        events = [self._event(row, fields if fields is not None else []) for row in rows]
+        return total, events, (encode_cursor(rows[-1]["ordinal"]) if more and rows else None)
+
+    def get_event(self, event_id):
+        row = self._conn().execute("SELECT * FROM event WHERE id = ?", (event_id,)).fetchone()
+        return self._event(row) if row else None
+
+    def event_children(self, event_id, limit=200):
+        rows = self._conn().execute(
+            "SELECT * FROM event WHERE parent_event_id = ? ORDER BY layer_id, ordinal LIMIT ?",
+            (event_id, int(limit) + 1)).fetchall()
+        return [self._event(row, []) for row in rows[:limit]], len(rows) > limit
+
+    def layer_intervals(self, layer_id):
+        """(start, end, label code, label table, event id) arrays of an interval layer, by ordinal."""
+        rows = self._conn().execute(
+            "SELECT id, start_sample, end_sample, label FROM event WHERE layer_id = ? ORDER BY ordinal",
+            (layer_id,)).fetchall()
+        table, codes = [], {}
+        label_code = np.empty(len(rows), dtype=np.int32)
+        for i, row in enumerate(rows):
+            label = row["label"]
+            if label is None:
+                label_code[i] = -1
+                continue
+            if label not in codes:
+                codes[label] = len(table)
+                table.append(label)
+            label_code[i] = codes[label]
+        return (np.fromiter((r["start_sample"] for r in rows), dtype=np.int64, count=len(rows)),
+                np.fromiter((r["end_sample"] for r in rows), dtype=np.int64, count=len(rows)),
+                label_code, table,
+                np.fromiter((r["id"] for r in rows), dtype=np.int64, count=len(rows)))
+
+    def layer_array(self, layer_id):
+        """[(start_sample, step, values), ...] segments of an array layer."""
+        layer = self.get_layer(layer_id)
+        if layer is None or layer.storage != "array" or not layer.array_file:
+            return []
+        with np.load(os.path.join(self.directory, layer.array_file), allow_pickle=False) as data:
+            starts, steps = data["start_sample"], data["step"]
+            return [(int(starts[k]), int(steps[k]), np.array(data[f"values_{k}"])) for k in range(len(starts))]

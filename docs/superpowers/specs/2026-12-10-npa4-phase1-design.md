@@ -2,7 +2,7 @@
 
 **日期：** 2026-12-10  
 **分支：** `npa4`  
-**状态：** 已通过（2026-12-10，用户确认按第 10 节的建议执行）。正在做 1A、1B。  
+**状态：** 已通过（2026-12-10，用户确认按第 10 节的建议执行）。1A、1B 的代码和测试已写完（2026-12-10，见 7.1），未提交，等用户看过。  
 **依据：** 总设计文档 `2026-12-10-npa4-review-workbench-design.md`（第 0 步已通过，提交 `754b594`）。本文不重复其中第 4、5、6 节的字段和接口定义。
 
 ---
@@ -395,23 +395,28 @@ def sample_to_time(samples, sample_rate_hz: float, time_base: dict) -> np.ndarra
 
 # store.py
 class Library:
-    def __init__(self, directory: str)                     # 不存在则建库
+    def __init__(self, directory: str | None = None)       # 不存在则建库
+    def probe(self, path) -> tuple[str, dict]              # 只算指纹和文件信息，不写库（校验运行包时用）
     def register_dataset(self, path: str) -> Dataset       # 命中 (路径, 大小, mtime_ns) 缓存则不重算指纹
     def get_dataset(self, fingerprint: str) -> Dataset | None
     def dataset_path(self, fingerprint: str) -> str | None # 最近路径；文件不在或已变返回 None
+    def last_known_path(self, fingerprint: str) -> str | None
     def list_runs(self, fingerprint: str) -> list[Run]     # 含图层和摘要
+    def get_run(self, run_id) / get_layer(self, layer_id) / get_code(self, snapshot_sha256)
+    def add_run(self, dataset_id, run, code, layers) -> tuple[str, dict]   # 一个事务写入整次运行
     def query_events(self, layer_id, start=None, end=None, labels=None, fields=None,
                      limit=200, cursor=None) -> tuple[int, list[Event], str | None]
     def get_event(self, event_id: int) -> Event | None
-    def layer_intervals(self, layer_id) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]
-                                                           # start、end、类别编号、类别表（界面画横带用）
+    def event_children(self, event_id, limit=200) -> tuple[list[Event], bool]
+    def layer_intervals(self, layer_id) -> tuple[start, end, 类别编号, 类别表, 事件 id]   # 界面画横带用
     def layer_array(self, layer_id) -> list[tuple[int, int, np.ndarray]]   # (start_sample, step, values)
 
 # exchange.py
 class PackageError(Exception):  errors: list[dict]        # {file, where, message}
-def validate_package(package_dir: str, library: Library) -> ValidatedPackage
-def import_package(package_dir: str, library: Library, *, ingest_channel: str,
-                   actor_kind: str, dry_run: bool = False) -> ImportResult
+class ActorNotAllowed(Exception)                           # 经本机接口推送却自称 user
+def validate_package(package_dir: str, library: Library, *, ingest_channel="http") -> ValidatedPackage
+def import_package(package_dir: str, library: Library, *, ingest_channel="http",
+                   dry_run: bool = False) -> dict          # 总设计文档 6.2 push_run 的输出
 
 # trace_tools.py
 def bin_trace(y: np.ndarray, max_points: int) -> dict      # raw 或 binned，定义见总设计文档 6.2
@@ -420,7 +425,7 @@ def render_trace_png(channels: dict, start_sample: int, sample_rate_hz: float,
                      layers: list, width_px: int, height_px: int) -> bytes
 
 # intervals.py
-def visible(starts, ends, lo: int, hi: int) -> slice       # starts 升序；返回与 [lo, hi) 有重叠的范围
+def visible(starts, ends, lo: int, hi: int) -> np.ndarray  # starts 升序；返回与 [lo, hi) 有重叠的事件下标
 def merge_to_columns(starts, ends, lo: int, hi: int, n_columns: int) -> tuple[np.ndarray, np.ndarray]
 ```
 
@@ -434,7 +439,7 @@ def merge_to_columns(starts, ends, lo: int, hi: int, n_columns: int) -> tuple[np
 
 ### 6.3 外部转换脚本 `tools/ala_to_run_package.py`
 
-`python tools/ala_to_run_package.py <by_file/0072 目录> <0072 的 TDMS> <输出文件夹>`。按总设计文档 5.5 的对应关系生成运行包：位置取 `state.npz` 的整数采样点，特征取各 CSV，同时用 CSV 的时间核对位置，不一致就报错退出。代码快照收录 `code/` 下的全部脚本。只读取输入，不写回 T7。
+`python tools/ala_to_run_package.py <by_file/0072 目录> <0072 的 TDMS> <输出文件夹> [--recorded-path <NPA 所在电脑上的 TDMS 路径>]`。按总设计文档 5.5 的对应关系生成运行包：位置取 `state.npz` 的整数采样点，特征取各 CSV，同时用 CSV 的时间核对位置，不一致就报错退出。代码快照收录 `code/` 下的全部脚本。只读取输入，不写回 T7。
 
 ### 6.4 AI link 的开关
 
@@ -456,6 +461,15 @@ def merge_to_columns(starts, ends, lo: int, hi: int, n_columns: int) -> tuple[np
 | 1F | Manual 模式嵌入现有界面（不改它）；说明窗口加一页；删除旧对话框；更新 `Claude.md` | 窗口各模式切换不报错；全部旧测试仍通过 | 手动标记的全部功能照常可用；整体再看一遍 |
 
 估计的规模：新增和改写约 5 000–6 000 行代码，另加测试。1A、1B 没有界面，可以连续做完再一起给你看结果。
+
+### 7.1 1A、1B 的结果（2026-12-10）
+
+- 新增文件：`core/analysis/`（7 个模块）、`api/`（3 个模块）、`tools/ala_to_run_package.py`、`requirements-mcp.txt`、`tests/conftest.py` 和 10 个测试文件。现有程序代码没有改动。
+- 0072 真实数据：转换 1.1 s，导入 0.9 s；指纹等于参考值；3 个电压段、993 个事件、1 394 个子事件、8 517 个拟合段，没有警告；每个事件和子事件的位置与 `state.npz` 相等；第一个事件 `[150097, 150287)` 在原始数据上比前面的基线高 7.8 pA。库文件 5.7 MB，另有两个数组文件（基线、去工频后的电流）。
+- 这次运行入库后 `reproducible = false`：代码和参数都收进去了，但当时的 Python 和依赖版本没有记录。
+- 测试：云端工作区（Python 3.13.18，`requirements.txt` 的固定版本，`mcp` 2.3.0，无显示器模式）全部测试 259 个通过、9 个跳过（跳过的是真实数据测试，那里看不到 T7）；用户电脑的 Linux 虚拟机（Python 3.10）里新测试加现有非界面测试共 184 个通过，其中真实数据测试 9 个。
+- MCP 适配层按 AI 客户端的方式启动（`python -m api.mcp_adapter`，stdio）并用官方 SDK 的客户端调用过，十个工具都能列出、能调用。
+- 与文档的出入：本机接口的发现文件位置可以用环境变量 `NPA_CONFIG_DIR` 改（测试用）；`store.py` 的函数表按实际写法更新在 6.1。
 
 ---
 

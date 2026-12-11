@@ -1,0 +1,532 @@
+# NPA4 第 1 期设计文档：分析库、AI 接口与新的 Spikes Detector
+
+**日期：** 2026-12-10  
+**分支：** `npa4`  
+**状态：** 已通过（2026-12-10，用户确认按第 10 节的建议执行）。正在做 1A、1B。  
+**依据：** 总设计文档 `2026-12-10-npa4-review-workbench-design.md`（第 0 步已通过，提交 `754b594`）。本文不重复其中第 4、5、6 节的字段和接口定义。
+
+---
+
+## 1. 这一期交付什么
+
+### 1.1 对用户指示的理解
+
+2026-12-10 用户的指示："可以重构整个 Spikes Detector 的界面或代码以达到更好效果。最后要求输出的结果是界面优雅，引导清晰，使用方便，功能健全的 Spikes Detector。"
+
+本文按下面的理解来写（用户已确认）：
+
+- NPA4 的"信号识别与审核工作台"就是重做后的 Spikes Detector，不另开一个审核窗口，也不在主窗口上叠加图层。主窗口保持"浏览文件、处理数据"的角色不变。
+- "界面优雅、引导清晰、使用方便、功能健全"是 Spikes Detector 最终要达到的状态。第 1 期完成骨架、图层显示、Gallery 的浏览和已有的自动功能；修改识别结果（在主窗口和 Gallery 里）放在第 2 期。
+- 2026-12-10 用户补充：现有的 Manual Selection 是早期的分析方法，已经很少用，**原样保留、不改**；等分分段保留；新增 Gallery 窗口（4.12）。
+
+### 1.2 交付物
+
+1. **分析库**：`~/.npa/analysis/library.sqlite`，总设计文档 4.3 的第 1 期各表；内容指纹；LDA TDMS 数据集登记。
+2. **运行包的校验和导入**：总设计文档第 5 节的 `npa-run-package/1`。
+3. **本机接口和 MCP 适配层**：总设计文档 6.2 的十个方法。
+4. **新的 Spikes Detector**：单窗口；同一条 trace 上叠加任意多个图层；结果列表、事件表、事件放大图、事件详情；内置的事件检测和台阶识别搬进新窗口并以图层的方式显示；可以同时显示和对比两次运行。
+5. **Gallery 窗口**（浏览）：成批查看识别出来的信号，筛选、排序、分组、多选，与主窗口联动（4.12）。
+6. **0072 的现有结果转换成运行包**的外部脚本（不属于 NPA 程序）。
+
+### 1.3 这一期不做
+
+- 修正（包括在 Gallery 里成批修改）、审核区间、事件的"已确认"状态、图层的数值比对（第 2 期）。
+- 改动 Manual Selection（用户确认原样保留，见 4.6）。
+- 把内置检测的结果存进分析库（它是 NPA 内部执行，属于第 4 期；第 1 期和现在一样只在本次会话里保留，可导出 CSV）。
+- LDA TDMS 以外的格式进分析库；H5 指纹；裁剪文件溯源。
+- 主窗口的任何功能改动（只改"Spikes Detector"按钮打开的窗口）。
+
+### 1.4 验收
+
+总设计文档第 11 节的第 1 期验收："0072 的现有结果和 AI 新写的一版同时显示在 NPA 里，可切换、可对比。"具体步骤见第 9 节。
+
+---
+
+## 2. 对总设计文档的改动（已同意并已改）
+
+把工作台放进 Spikes Detector 之后，总设计文档有四处要跟着改。第 2 节的九条规则不受影响。
+
+| 位置 | 现在的写法 | 改成 |
+|---|---|---|
+| 第 3 节"建议的代码位置" | `gui/components/review/` | `gui/components/spikes_detector/`（结构见本文第 5 节） |
+| 9.4"定下的做法"第 1 条 | 图层管理器挂在 `DataVisualizer` 上，`plot_data()` 结束时重建 | 挂在 Spikes Detector 的 trace 视图上；主窗口的 `DataVisualizer` 不改。按可见范围取事件、过多时按像素列合并的画法不变 |
+| 6.2 `get_focus` / `navigate` | "打开的文件""视图范围""选中事件"指主窗口 | 指 Spikes Detector 窗口；窗口没开时 `open_file` 为 `null` |
+| 第 11 节第 1 期 | "图层叠加显示" | "新的 Spikes Detector（图层显示、内置检测并入）" |
+
+---
+
+## 3. Spikes Detector 的现状（2026-12-10 读代码）
+
+共 8 008 行（`gui/components/spikes_detector/`），算法在 `core/event_detection.py`、`core/level_analysis.py`，与界面分开，有 27 个测试。界面部分没有测试。
+
+| 现状 | 位置 | 问题 |
+|---|---|---|
+| 顶层是四个标签页：Setup / Event Detection / Manual Selection / Levels | `spikes_detector_dialog.py` | 文件、通道、采样率、分段都在 Setup 页，调参时看不到；代码里有 6 处按标签页下标判断当前页 |
+| Event Detection、Manual Selection、Levels 各有自己的画布、工具栏和交互代码 | `event_detector.py`、`manual_selector.py`、`level_analyzer.py`、`spike_plot.py` | 同一条 trace 画了三遍，缩放位置不互通；三套结果（事件字典、手动 spike、电平段）结构各不相同，各自导出 |
+| LDA 数据进来时换算成 nA，电压通道被丢掉 | `set_data()` → `LdaRecording.currents_in_na()` | 与分析库的 pA 约定不一致；不能按电压段分析 |
+| 分段是"等分成 N 段"（默认 10） | `segment_manager.py` | 与电压协议无关；每段的结果只存在内存里 |
+| 事件区间一次全部交给 `broken_barh`；事件表是 `QTableWidget` | `event_detector.py`、`level_analyzer.py` | 几千个事件可以，几万个会卡（总设计文档 9.4 的实测） |
+| Manual Selection 一个文件 3 557 行，另带列表窗口、编辑对话框、分组统计窗口、分组管理 | `manual_selector.py` | 功能多但自成一体；仓库里还有一份 163 KB 的 `manual_selector.py.backup` |
+| 用的是主窗口内存里的数据（可能已滤波、裁剪） | `main_window.open_spikes_detector()` | 结果的坐标是内存数组的下标，对不回原始文件 |
+| 窗口默认 1000 × 700；关闭时弹窗问是否清除手动标记 | `spikes_detector_dialog.py` | — |
+
+可以直接沿用的部分：两个算法模块及其测试；`trace_interaction.py`（主窗口同款的缩放平移）；`help_dialog.py`（中英文参数说明）；Event Detection 和 Levels 的参数表单。
+
+---
+
+## 4. 新 Spikes Detector 的设计
+
+### 4.1 原则
+
+1. **一条 trace，所有结果都是图层。** AI 推送的、历史导入的、内置检测刚算出来的，显示方式和操作方式完全一样。
+2. **数据和范围始终可见。** 文件、通道、分析范围放在顶栏，不再藏在 Setup 页。
+3. **中间区域固定，右侧工具可换。** trace、事件放大图、事件表三者不随工具切换而变；右侧面板在"查看 / 检测 / 台阶 / 手动"之间切换。
+4. **每个空白处都说明下一步。** 没有数据、没有结果、没有选中事件时，对应的位置显示一句该做什么。
+5. **界面文字用英文**（与程序其余部分一致），说明窗口保留中英文。
+
+### 4.2 布局
+
+默认 1280 × 820，最小 1100 × 700。左右两栏可以拖动宽度，左栏可以收起。下图里的文件名、数字和类别只作示意。
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────┐
+│ 0072-Detection … -045.tdms   ● Linked    Channel [Membrane Current (pA) ▾]                  │
+│ Range [Epoch 2 · +180 mV · 102.2–132.0 s ▾]  ◀ ▶                          AI link ○ Off  ? │
+├──────────────────┬───────────────────────────────────────────────────┬──────────────────────┤
+│ RESULTS          │ ▬▬ ▬  ▬▬▬   ▬      ▬▬  ▬   events · ala v1         │ Inspect│Detect│Levels│Manual │
+│ ▾ ala v1         │  ▬  ▬▬ ▬▬    ▬     ▬ ▬ ▬   events · claude v2      │──────────────────────│
+│   imported · AI  │ ╭╮      ╭──╮                                      │ Event 37 of 114      │
+│   ☑ events   993 │─╯╰──────╯  ╰───────────── trace + baseline ─────── │ 台阶型-L1             │
+│   ☐ subevents    │                                                   │ 102.4731 s · 3.80 ms │
+│   ☐ segments     │                                                   │                      │
+│   ☑ baseline     ├───────────────────────────────────────────────────┤ Features             │
+│ ▾ claude v2      │ Selected event                                    │  peak_pA      12.49  │
+│   external · AI  │        ╭────────╮                                 │  mean_pS      47.3   │
+│   ☑ events  1012 │ ───────╯        ╰──────                           │  …                   │
+│ ▾ This session   ├───────────────────────────────────────────────────┤ Why this label       │
+│   (not saved)    │ Events · ala v1 / events    [All labels ▾]  ◀ ▶   │  step: dur ≥ 0.5 ms, │
+│   ☑ Threshold #1 │  #   Start (s)  Dur (ms)  Label      peak_pA  …   │  plateau_frac 0.97   │
+│                  │  37  102.4731   3.80      台阶型-L1   12.49        │                      │
+│ [Import run…]    │  38  102.6120   1.90      受硬件影响   7.10         │ [Zoom to event]      │
+├──────────────────┴───────────────────────────────────────────────────┴──────────────────────┤
+│ Click an event on the trace or in the table · ← → step through events · F zoom to event      │
+└─────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 4.3 顶栏
+
+| 控件 | 行为 |
+|---|---|
+| 文件名 | 显示当前文件；悬停显示完整路径 |
+| 状态标记 | `● Linked`：LDA TDMS，指纹已算好，结果可以进分析库。`◌ Fingerprinting…`：正在算指纹。`○ Not linked`：其他格式，或用的是主窗口处理后的数据；点它显示一句解释（"结果只在本次会话保留，可导出 CSV"） |
+| Channel | 选分析哪个通道。LDA 文件默认电流通道，单位 pA |
+| Signal（只在 LDA 文件且主窗口做过处理时出现） | `Raw file` / `Main-window data (processed)`。选后者时按"未关联"对待（见 4.8） |
+| Range | 分析和显示的范围。选项：`Whole recording`；`Epoch k · 电压 · 起止时间`（LDA 文件，按命令通道的电压跳变切分，每段一项）；`N equal parts…`（原来的等分分段）；`Current view`；`Custom…`（输入起止时间）。◀ ▶ 切到上一个 / 下一个范围 |
+| Sampling rate | 只在文件本身不带采样率时显示为可编辑 |
+| AI link | 开关本机接口（见 6.4）。开着时显示端口；收到新运行时左栏出现该运行并提示一次 |
+| ? | 打开说明窗口（现有 `help_dialog`，加一页"界面与操作"） |
+
+### 4.4 左栏：结果
+
+- 一棵两层的树：运行 → 图层。运行分两组显示：分析库里的运行（标明 `imported` / `external`、操作者、是否可复现），和本次会话的内置检测结果（`This session · not saved`）。
+- 每个图层一个勾选框（是否显示）和一个色块（横带颜色）；区间型图层显示事件数。
+- 单击一个区间型图层把它设为**活动图层**：事件表列出它的事件，← → 在它的事件间移动。
+- 悬停运行显示变更说明（改了什么、为什么、测试结果）、参数摘要、入库时间。
+- `Import run…`：选一个运行包文件夹导入（与 AI 推送走同一段校验代码）。
+- 没有任何结果时显示："No results yet. Use Detect on the right, import a run package, or turn on AI link and let your AI push one."
+
+### 4.5 中间：trace、事件放大图、事件表
+
+**Trace**
+
+- 画法和交互与主窗口相同（`plot_line` 降采样 + `TraceInteractionController`）：左键拖动平移、右键拖动框选放大、右键单击撤销、双击恢复、滚轮缩放、Shift + 滚轮缩放 Y。
+- 每个勾选的区间型图层在图的顶部占一条横带，自上而下按左栏的顺序排列；两次运行的同类图层上下相邻，哪里多了、少了、边界不同一眼能看出来。
+- 数组型图层（基线、去工频后的电流）画成曲线。内置检测的基线、进入 / 退出阈值线也按数组型图层处理。
+- 单击横带上或曲线上的事件位置 → 选中活动图层里的那个事件；选中的事件画一条全高的淡色带。
+- 画法按总设计文档 9.4：只取可见范围内的事件，超过 2 000 个时按像素列合并。
+
+**Selected event**（放大图）
+
+- 显示选中事件及两侧各一倍事件长度（至少 2 ms）的原始数据，叠加经过该事件的各图层：子事件、拟合段画成台阶线，基线画成虚线。
+- 没有选中事件时显示："Select an event to see it here."
+
+**Events**（事件表）
+
+- 列出活动图层的事件：`#`、`Start (s)`、`Dur (ms)`、`Label`，后面是特征列。默认显示前 6 个数值特征，`Columns…` 里勾选要显示的列（按图层 `kind` 记住）。
+- 用 `QTableView` + 自定义模型，只画看得见的行，6 万多行也不卡。点列头排序。
+- `All labels ▾` 按类别筛选。◀ ▶ 上一个 / 下一个。`Gallery` 打开 Gallery 窗口（4.12）。
+- 表格、trace、放大图、右侧详情四处的选中状态同步。
+- 对本次会话的内置检测结果，保留现有的 `Remove`（从列表里去掉选中的事件）和 `Export CSV…`（格式不变）。对分析库里的图层没有 `Remove`（入库的结果不可改，第 2 期用修正来表达）；`Export CSV…` 导出该图层的全部事件和特征。
+
+### 4.6 右栏：四种工具
+
+**Inspect**（默认；选中事件时自动切到这里，除非正在 Detect / Levels 里操作）
+
+- 事件序号、类别、起止时间、时长、所属运行和图层。
+- 全部特征（名称、数值，单位在名称后缀里）。
+- `Why this label`：显示判定依据（`rationale`）；没有时写 "No rationale provided by this run."
+- 父事件 / 子事件的链接，点了跳过去。
+- `Zoom to event`。
+- 第 2 期在这里加"修改"的按钮。
+
+**Detect**（内置事件检测）
+
+- 现有 Event Detection 的参数表单原样搬过来（Detector / Baseline / Noise σ / Event filters，Reset、Detect Events、?）。
+- 对顶栏的 Channel 和 Range 运行。结果成为 `This session` 下的一个运行（名称如 `Threshold #1`），带三个图层：事件（区间型）、基线（数组型）、阈值线（数组型）；并自动设为活动图层。
+- 每次检测产生一个新的运行而不是覆盖上一次，所以可以把两组参数的结果上下对比；不要的在左栏右键 `Discard`。
+- 结果摘要（事件数、σ、方向、阈值、剔除计数、警告）显示在 Detect 面板底部；警告同时出现在底部引导条。
+
+**Levels**（台阶识别）
+
+- 现有 Levels 的控件搬过来：电平个数 / 自动、Fit Levels、电平表（可改、增、删）、Idealize、直方图（可收起）、电平统计、跳转矩阵、Export CSV。
+- 作用对象是 `This session` 里当前的内置检测结果（和现在一样）。理想化的结果作为该运行下的一个区间型图层（`kind = segment`，类别是电平号），画在横带上和放大图里。
+- 直方图和统计表放在右栏；trace 和放大图用中间的公共视图，不再另画一份。
+
+**Manual**（手动标记）
+
+- 这个模式下中间区域换成现有的 Manual Selection 界面，原样嵌入，功能和代码都不改（Span Select / Click Peak、幅值模式、基线校正、分组、列表窗口、编辑、分组统计、导出）。它仍用自己的画布。
+- 用户 2026-12-10 确认：这是早期的分析方法，已经很少用，保留即可，不并入新的修改工具。`manual_selector.py` 和 `spike_plot.py` 因此长期保留。
+
+### 4.7 引导
+
+- **底部引导条**：一行灰字，随状态变化，只说当前能做的下一步：
+
+  | 状态 | 文字 |
+  |---|---|
+  | 刚打开，没有结果 | Choose a range above, then run Detect — or import results. |
+  | 有结果，没勾选图层 | Tick a layer on the left to show it on the trace. |
+  | 有图层，没选事件 | Click an event on the trace or in the table. |
+  | 选中了事件 | ← → step through events · F zoom to event · Esc clear selection |
+  | 检测有警告 | ⚠ + 警告内容（点击跳到 Detect 面板的摘要） |
+  | 未关联 | Results stay in this session only. Export CSV to keep them. |
+
+- **各面板的空状态**：左栏、放大图、事件表、Inspect 在没有内容时各显示一句话（见 4.4–4.6）。
+- **悬停说明**：每个参数保留现有的 tooltip；顶栏每个控件加 tooltip。
+- **说明窗口**：现有的参数说明加一页"界面与操作"（布局、鼠标键盘、图层是什么、Linked 是什么意思）。
+
+### 4.8 两种数据来源
+
+| | 已关联（Linked） | 未关联（Not linked） |
+|---|---|---|
+| 什么时候 | 当前文件是 LDA TDMS，且 Signal 选 `Raw file` | 其他格式；或 Signal 选了主窗口处理后的数据 |
+| 数据从哪来 | Spikes Detector 自己从文件读所选通道（后台线程，pA / mV）；电压段从命令通道算一次 | 主窗口传进来的内存数据（和现在一样），单位不换算 |
+| 坐标 | 文件采样点 | 内存数组下标 |
+| 分析库里的运行和图层 | 显示 | 不显示 |
+| AI 推送、导入运行包 | 可以 | 不可以 |
+| 内置检测、台阶、手动标记、导出 CSV | 可以 | 可以 |
+
+第 1 期不做"处理后的数据也对回原始采样点"（总设计文档 9.2 的裁剪溯源还没做）。
+
+### 4.9 鼠标和键盘
+
+| 操作 | 作用 |
+|---|---|
+| Trace 上的拖动、滚轮、双击、右键 | 与主窗口相同 |
+| 单击 trace | 选中该位置的事件（活动图层） |
+| ← / → | 上一个 / 下一个事件 |
+| F | 视图对准选中的事件 |
+| Esc | 取消选中 |
+| Home | 回到当前 Range 的全图 |
+| 单击左栏图层 | 设为活动图层 |
+| 双击左栏图层 | 只显示这一个区间型图层 |
+
+### 4.10 现有功能的去向
+
+| 现有功能 | 新位置 | 期次 |
+|---|---|---|
+| Setup：Load File | 去掉。文件由主窗口打开；再次点主窗口的 Spikes Detector 按钮时换成主窗口当前的文件（和现在一样） | 1 |
+| Setup：Channel、Sampling Rate | 顶栏 | 1 |
+| Setup：等分分段、Prev / Next | 顶栏 Range 的 `N equal parts…` 和 ◀ ▶（用户确认保留） | 1 |
+| Event Detection：参数、Detect、摘要、表格、Previous / Next / Remove / Export CSV、参数说明 | Detect 面板 + 公共事件表 | 1 |
+| Levels：拟合、电平表、理想化、直方图、统计、跳转矩阵、导出 | Levels 面板 + 公共视图 | 1 |
+| Manual Selection 全部功能 | Manual 模式，原样嵌入，不改 | 1 |
+| 每段结果的保存和恢复 | 每次检测是一个独立的会话内运行，切换 Range 不丢 | 1 |
+| （新）分析库里的运行和图层、导入、AI 推送、两次运行对比、事件详情和判定依据 | 左栏、横带、Inspect | 1 |
+| （新）Gallery：成批浏览、筛选、排序、多选 | Gallery 窗口 | 1 |
+| （新）修正（主窗口和 Gallery）、审核区间、数值比对 | Inspect 和 Gallery 的修改工具 | 2 |
+
+### 4.11 外观
+
+沿用 `gui/styles.py` 现有的一套：`UI` 色板、`button_css()` 的三种按钮（主操作 / 普通 / 删除）、`dialog_style()`、白底卡片、侧栏宽度 270–300。曲线用现有的电流蓝 / 电压橙；图层横带用 `COMPARE_PALETTE`（不含蓝、橙），选中事件用现有的事件色。不引入新的配色。
+
+### 4.12 Gallery 窗口（2026-12-10 用户新增的要求）
+
+用途：一次看很多个识别出来的信号，快速发现分错类、误检和形状异常的，并成批修改。
+
+**打开方式**：事件表标题行的 `Gallery` 按钮。它是 Spikes Detector 的第二个窗口，非模态，可以放到另一块屏幕上；两个窗口看的是同一份数据、同一个活动图层、同一个选中事件。
+
+```text
+┌──────────────────────────────────────────────────────────────────────────────────────────┐
+│ Gallery · ala v1 / events        993 events · 214 shown · 3 selected                      │
+│ Labels  [All 993] [台阶型-L1 120] [台阶型-L2 94] [尖峰-L1 86] [受硬件影响 371] …             │
+│ Sort [Time ▾]   Group by label ☐   Y scale [Shared ▾]   Window [Fit event ▾]   Size ━━●━━  │
+├──────────────────────────────────────────────────────────────────────────────────────────┤
+│ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐   │
+│ │  ╭──╮  │ │   ╭╮   │ │ ╭───╮  │ │  ╭─╮   │ │   │    │ │ ╭──╮╭╮ │ │  ╭──╮  │ │   ╭╮   │   │
+│ │──╯  ╰──│ │───╯╰───│ │─╯   ╰──│ │──╯ ╰───│ │───┴────│ │─╯  ╰╯╰─│ │──╯  ╰──│ │───╯╰───│   │
+│ │#37 L1  │ │#38 hw  │ │#39 L2  │ │#40 L1  │ │#41 尖峰 │ │#42 burst│ │#43 L1  │ │#44 hw  │   │
+│ │3.80 ms │ │1.90 ms │ │6.12 ms │ │2.04 ms │ │0.16 ms │ │4.40 ms │ │3.10 ms │ │0.90 ms │   │
+│ └────────┘ └────────┘ └────────┘ └────────┘ └────────┘ └────────┘ └────────┘ └────────┘   │
+│  …                                                                                        │
+├──────────────────────────────────────────────────────────────────────────────────────────┤
+│ Click to select · Shift / ⌘ click for several · double-click to open in the main window   │
+└──────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+**每一格**：该事件的原始数据（两侧留边），基线画成虚线，可选叠加拟合段的台阶线；下面两行小字：序号 + 类别、时长。类别用颜色条区分（每个类别一种颜色，与主窗口横带按类别着色时相同）。
+
+**顶部控件**
+
+| 控件 | 作用 |
+|---|---|
+| Labels | 每个类别一个带数量的按钮，点了只看该类别，可多选 |
+| Sort | 按时间、时长、幅值或任意一个特征排序 |
+| Group by label | 勾选后按类别分成几节，每节一个标题 |
+| Y scale | `Shared`：所有格子用同一个纵轴范围，幅值可以直接比；`Per event`：每格各自撑满 |
+| Window | `Fit event`：每格显示整个事件；`Fixed…`：所有格子用同一个时间宽度，时长可以直接比 |
+| Size | 格子大小，从每屏约 40 个到约 150 个 |
+
+**操作**
+
+- 单击选中；Shift 单击选一段；⌘ / Ctrl 单击加选；拖框选一片。方向键移动。
+- 选中一个时，主窗口同步选中并把 trace 平移过去（主窗口顶上有 `Follow gallery` 开关）。
+- 双击：回到主窗口并放大到该事件。
+- 空格：把当前这一个放大到悬浮预览（带刻度），再按一次收起。
+
+**修改（第 2 期，主窗口和 Gallery 同时具备）**
+
+- 选中一个或多个后：数字键 1–9 改成对应的类别（类别与数字的对应显示在 Labels 一行）；`L` 输入一个新类别；`Delete` 标为误检；`U` 标为不确定；`⌘Z` 撤销。工具栏上有同样的按钮。
+- 改边界、合并、拆分、补漏检要看清楚波形，在主窗口的 Inspect 里做；Gallery 里双击就过去。
+- 每次修改按总设计文档的规则 6、9 存成修正：立即在两个窗口生效，原来的算法结果随时可以调出来，不会被新的运行覆盖。被改过的格子右上角有一个小标记。
+- 按规则成批改（例如"半高宽小于 90 µs 的全部改成另一类"）不在这里做，那是改算法，应该让 AI 出一版新的运行（总设计文档第 7 节）。Gallery 的成批修改指的是人挑出来的那些。
+
+**实现**
+
+- Qt 自带的 `QListView`（图标模式）+ 模型 + 自绘代理。多选、拖框、键盘移动、只画看得见的格子，这些 Qt 已经做好。
+- 缩略图用 `QPainter` 直接画折线并缓存成位图，不用 Matplotlib。实测（云端工作区，无显示器模式）：96 个缩略图、每个 300 个点共 59 ms，每个 2 000 个点共 132 ms；同样 96 个用 Matplotlib 子图要约 600 ms。每格的点数先按格子宽度做 min-max 降采样。
+- 对未关联的数据和本次会话的内置检测结果也能用（只看，加现有的 `Remove`）。
+
+### 4.13 几个概念的说明
+
+**图层是什么。** 主窗口那条可以缩放、平移的 trace 始终是 NPA 自己根据原始文件画的，AI 不传图片。AI（或内置检测、或导入的历史结果）交给 NPA 的只是一张表："第几个采样点到第几个采样点是一个事件，类别是什么，各项特征是多少"，或者一条曲线（比如基线）。NPA 把它们画在同一条 trace 上：区间画成顶部的一条横带，曲线画成叠在 trace 上的线。这样的一组结果叫一个图层。同一个文件可以有很多个图层（不同的算法版本、事件和子事件、基线），各自可以勾选显示或隐藏，互不覆盖；点任何一个事件都能看放大图和它的全部数值。
+
+**运行是什么。** 算法跑一次的全部产出：几个图层，加上这次用的代码、参数和说明。左栏按运行分组。
+
+**AI 怎么用。** NPA 里没有聊天框。在 AI 自己的应用里对话（比如 Claude 桌面端），NPA 通过 MCP 适配层成为那个 AI 可以调用的一组工具，一次配置好之后每次都能用：
+
+1. 打开 NPA，打开文件，点 Spikes Detector，打开 AI link。
+2. 在 AI 的窗口里说要做什么，例如"看一下现在打开的文件 +180 mV 这一段，把通道开放事件找出来"。
+3. AI 通过工具看文件信息、取数据片段和图片，然后在你的电脑上写代码、读原始文件、运行（规则 3：第 1 期自由代码在 NPA 之外执行）。
+4. AI 把结果推送进来，Spikes Detector 左栏出现一次新的运行，勾选就能看到。
+5. 你在 Spikes Detector 和 Gallery 里检查，在 AI 的窗口里说哪里不对（第 2 期起直接改，AI 能读到你的修正）；AI 改算法，再推送一版，新旧两版同屏对比。
+
+条件：这个 AI 应用要能连接本地 MCP 服务，并且能在你的电脑上运行代码、读到原始数据文件。只能聊天、不能运行代码的 AI 做不了第 3 步。不连 MCP 也有退路：让 AI 生成一个运行包文件夹，用 `Import run…` 导入。
+
+---
+
+## 5. 代码结构
+
+```text
+core/analysis/                 不依赖界面，Python ≥ 3.10 的语法（真实数据测试要在只有 3.10 的环境里跑）
+  fingerprint.py               file_sha256(path) → "file-sha256:…"
+  lda_file.py                  LDA TDMS 的只读访问：文件信息、按片读取并换算成物理单位、电压段
+  model.py                     Dataset / Run / Layer / Event 的数据类
+  store.py                     分析库：建库与迁移、登记数据集、写入运行、查询
+  exchange.py                  运行包：读取、校验、导入
+  trace_tools.py               分箱（最小 / 最大 / 均值）、统计与直方图、轨迹图片
+  intervals.py                 区间图层的可见范围选取与按像素列合并（纯函数）
+api/
+  service.py                   服务层：权限、操作者、焦点快照；界面和本机接口都调用它
+  http_bridge.py               本机接口
+  mcp_adapter.py               MCP 适配层（独立进程入口：python -m api.mcp_adapter）
+gui/components/spikes_detector/
+  __init__.py                  仍然导出 SpikesDetectorDialog（主窗口的调用方式不变）
+  window.py                    新窗口：顶栏、三栏布局、引导条、模式切换
+  session.py                   不依赖 Qt 的会话状态：数据来源、通道、范围、图层、活动图层、选中事件
+  top_bar.py
+  results_panel.py             左栏
+  trace_panel.py               trace + 图层横带 + 事件放大图
+  layer_artists.py             横带和选中标记的 Matplotlib 图元（调用 core/analysis/intervals.py）
+  events_table.py              QTableView + 模型
+  inspect_panel.py
+  detect_panel.py              由 modules/event_detector.py 的参数表单改成
+  levels_panel.py              由 modules/level_analyzer.py 改成
+  manual_page.py               嵌入现有 ManualSpikeSelector
+  gallery.py                   Gallery 窗口：QListView + 模型 + 自绘代理
+  thumbnails.py                缩略图的降采样、绘制和缓存
+  modules/
+    trace_interaction.py       保留
+    help_dialog.py             保留，加一页
+    manual_selector.py         保留，不改
+    spike_plot.py              保留（只剩 Manual 在用）
+    event_detector.py          1E 验收后删除
+    level_analyzer.py          1E 验收后删除
+    segment_manager.py         1E 验收后删除
+  spikes_detector_dialog.py    1F 验收后删除
+tools/
+  ala_to_run_package.py        外部转换脚本（NPA 不导入它）
+tests/
+  test_analysis_*.py、test_api_*.py、test_spikes_window.py …（见第 8 节）
+requirements-mcp.txt           只给 MCP 适配层用
+```
+
+`core/event_detection.py`、`core/level_analysis.py` 不改。主窗口只改 `open_spikes_detector()` 里传参的几行（把文件路径和"数据是否处理过"传给新窗口）。
+
+删除旧文件都放在对应步骤验收之后，一步一步删，不提前删。
+
+---
+
+## 6. 非界面部分
+
+字段、格式、接口的定义以总设计文档第 4、5、6 节为准，这里只列模块对外的函数。
+
+### 6.1 `core/analysis`
+
+```python
+# fingerprint.py
+def file_sha256(path: str, chunk_bytes: int = 8 << 20) -> str            # "file-sha256:<hex>"
+
+# lda_file.py
+def is_lda_tdms(path: str) -> bool
+def read_info(path: str) -> dict        # n_samples, sample_rate_hz, channels, time_base, metadata
+def read_slice(path: str, channel_key: str, start: int, end: int) -> np.ndarray   # 物理单位
+def command_epochs(path: str) -> list[tuple[int, int, float]]            # (start, end, 电平 mV)
+def sample_to_time(samples, sample_rate_hz: float, time_base: dict) -> np.ndarray
+
+# store.py
+class Library:
+    def __init__(self, directory: str)                     # 不存在则建库
+    def register_dataset(self, path: str) -> Dataset       # 命中 (路径, 大小, mtime_ns) 缓存则不重算指纹
+    def get_dataset(self, fingerprint: str) -> Dataset | None
+    def dataset_path(self, fingerprint: str) -> str | None # 最近路径；文件不在或已变返回 None
+    def list_runs(self, fingerprint: str) -> list[Run]     # 含图层和摘要
+    def query_events(self, layer_id, start=None, end=None, labels=None, fields=None,
+                     limit=200, cursor=None) -> tuple[int, list[Event], str | None]
+    def get_event(self, event_id: int) -> Event | None
+    def layer_intervals(self, layer_id) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]
+                                                           # start、end、类别编号、类别表（界面画横带用）
+    def layer_array(self, layer_id) -> list[tuple[int, int, np.ndarray]]   # (start_sample, step, values)
+
+# exchange.py
+class PackageError(Exception):  errors: list[dict]        # {file, where, message}
+def validate_package(package_dir: str, library: Library) -> ValidatedPackage
+def import_package(package_dir: str, library: Library, *, ingest_channel: str,
+                   actor_kind: str, dry_run: bool = False) -> ImportResult
+
+# trace_tools.py
+def bin_trace(y: np.ndarray, max_points: int) -> dict      # raw 或 binned，定义见总设计文档 6.2
+def stats(y: np.ndarray, bins: int = 100, value_range=None) -> dict
+def render_trace_png(channels: dict, start_sample: int, sample_rate_hz: float,
+                     layers: list, width_px: int, height_px: int) -> bytes
+
+# intervals.py
+def visible(starts, ends, lo: int, hi: int) -> slice       # starts 升序；返回与 [lo, hi) 有重叠的范围
+def merge_to_columns(starts, ends, lo: int, hi: int, n_columns: int) -> tuple[np.ndarray, np.ndarray]
+```
+
+`store.py` 用标准库 `sqlite3`，WAL 模式，`foreign_keys = ON`。写入由一把锁串行化；每个线程用自己的连接。库目录取环境变量 `NPA_LIBRARY_DIR`，没有则 `~/.npa/analysis/`。
+
+### 6.2 `api`
+
+- `service.py`：`Service(library)`。对本机接口暴露总设计文档 6.2 的十个方法；对界面另有 `import_package_from_ui()`。`FocusSnapshot` 由 Spikes Detector 更新、带锁；`navigate` 通过回调交给界面。操作者类别在这里强制：从本机接口进来的不可能是 `user`。
+- `http_bridge.py`：`Bridge(service).start()` / `.stop()`；端口、令牌、`~/.npa/bridge.json`、`Host` / `Origin` 检查、错误码，都按总设计文档 6.1。
+- `mcp_adapter.py`：按总设计文档 6.4。已确认（2026-12-10，PyPI）：`mcp` 2.3.0，要求 Python ≥ 3.10；`MCPServer(name, instructions=…)`、`@server.tool(name=…, description=…)`、`server.run(transport="stdio")`、`Image(data=…, format="png")`。`requirements-mcp.txt` 写 `mcp>=2.3,<3`。
+
+### 6.3 外部转换脚本 `tools/ala_to_run_package.py`
+
+`python tools/ala_to_run_package.py <by_file/0072 目录> <0072 的 TDMS> <输出文件夹>`。按总设计文档 5.5 的对应关系生成运行包：位置取 `state.npz` 的整数采样点，特征取各 CSV，同时用 CSV 的时间核对位置，不一致就报错退出。代码快照收录 `code/` 下的全部脚本。只读取输入，不写回 T7。
+
+### 6.4 AI link 的开关
+
+本机接口默认**关闭**。在 Spikes Detector 顶栏打开后才开始监听，状态记在 `~/.npa/config.json`（`ai_bridge_enabled`），下次启动沿用。理由：不让程序在用户不知情的情况下开一个端口（见 10.3）。
+
+---
+
+## 7. 分步与检查点
+
+每一步结束时测试全部通过，再请用户看；用户没通过不进下一步。提交由用户决定。
+
+| 步 | 内容 | 自动测试 | 用户在程序里看什么 |
+|---|---|---|---|
+| 1A | `core/analysis` 全部模块；`tools/ala_to_run_package.py`；把 0072 转成运行包并导入一个临时库 | 指纹、LDA 读取、建库、校验的每一种错误、导入、重复导入、查询、分箱与统计、区间选取与合并；真实数据测试（见 8.3） | 无界面。给出导入结果的数字（3 个电压段、993 个事件、1 394 个子事件、8 517 个拟合段）和指纹 |
+| 1B | `api` 三个模块 | 起一个真实的本机接口：令牌、`Host` / `Origin`、十个方法、每个错误码、权限（没有确认、删除、写修正的方法；操作者不能是 `user`） | 无界面。用 `curl` 的示例命令可以自己试 |
+| 1C | 新窗口的骨架：顶栏、左栏、trace + 横带、放大图、事件表、Inspect、引导条、Import run、AI link。此时 Detect / Levels / Manual 三个模式显示"仍在旧窗口"并提供打开旧窗口的按钮（到 1E、1F 才搬进来） | 会话状态；窗口能建起来、载入数据集、勾选图层、选中同步（无显示器模式） | **第 1 期验收**（第 9 节）：0072 的两次运行同屏对比。同时看布局、配色、引导是否顺手 |
+| 1D | Gallery 窗口（浏览）：缩略图、筛选、排序、分组、多选、与主窗口联动 | 缩略图的降采样和纵轴范围计算；窗口能建起来、筛选和排序的结果正确、两个窗口的选中同步（无显示器模式） | 用 0072 的事件图层成批看信号：滚动是否顺、格子里的信息够不够、联动是否顺手 |
+| 1E | Detect 和 Levels 搬进新窗口；Range 取代分段（保留等分选项）；LDA 数据改用 pA 并保留电压 | 同一数据、同一参数下，新窗口得到的事件和电平与旧窗口逐个相等；Range 的各种选项 | 用平时的文件做一遍检测和台阶识别，结果与旧窗口一致；验收后删除旧的三个模块 |
+| 1F | Manual 模式嵌入现有界面（不改它）；说明窗口加一页；删除旧对话框；更新 `Claude.md` | 窗口各模式切换不报错；全部旧测试仍通过 | 手动标记的全部功能照常可用；整体再看一遍 |
+
+估计的规模：新增和改写约 5 000–6 000 行代码，另加测试。1A、1B 没有界面，可以连续做完再一起给你看结果。
+
+---
+
+## 8. 测试
+
+### 8.1 在哪里跑（2026-12-10 实测）
+
+| 环境 | 能跑什么 | 说明 |
+|---|---|---|
+| 云端工作区：Python 3.13.18，可装 `requirements.txt` 里的全部固定版本（PyQt6 6.8.1 无显示器模式可用） | 全部测试，含界面测试 | 在项目的一份拷贝上跑；看不到 T7 |
+| 用户电脑上的 Linux 虚拟机：Python 3.10，numpy 2.2.6、scipy 1.15.3、nptdms 1.13 | 非界面测试、真实数据测试 | 直接对项目目录和 T7（只读）跑；PyQt6 在这里缺系统库，界面测试跑不了。现有的 `test_event_detection`、`test_level_analysis`、`test_plot_decimation` 共 37 个在这里通过 |
+| 用户的 Mac（项目 `venv`，Python 3.13） | 全部 | 最终以这里为准。命令：`QT_QPA_PLATFORM=offscreen ./venv/bin/python -m pytest --import-mode=importlib tests` |
+
+我在前两个环境里跑；Mac 上的那一遍需要你跑，或者你授权后我再想办法。
+
+### 8.2 新增的测试文件
+
+- `test_analysis_fingerprint.py`、`test_analysis_lda_file.py`（用 `TdmsWriter` 造 LDA 文件，沿用 `test_lda_recording.py` 的写法，含有缺口的文件）
+- `test_analysis_store.py`、`test_analysis_exchange.py`（每条校验规则一个用例）
+- `test_analysis_trace_tools.py`、`test_analysis_intervals.py`
+- `test_api_service.py`、`test_api_http_bridge.py`、`test_api_mcp_adapter.py`
+- `test_ala_to_run_package.py`（造一个很小的 `by_file` 目录）
+- `test_spikes_session.py`（不需要 Qt）、`test_spikes_window.py`（无显示器模式）
+- `test_spikes_gallery.py`（1D：缩略图计算；筛选、排序、选中同步）
+- `test_spikes_detect_parity.py`（1E：新旧窗口的检测和台阶结果逐个相等）
+
+### 8.3 真实数据测试
+
+`tests/test_realdata_0072.py`，T7 没挂载时自动跳过。检查：
+
+- 0072 的指纹等于总设计文档 4.2 的参考值。
+- 转换 → 导入后：电压段 3、事件 993、子事件 1 394、拟合段 8 517。
+- 第一个事件是 `[150097, 150287)`；从原始文件读这一段，均值比它前面的基线高 7–8 pA。
+- 每个事件的 `start_sample`、`end_sample` 与 `state.npz` 相等。
+
+运行包输出到临时目录，库用临时目录（`NPA_LIBRARY_DIR`），不碰 `~/.npa/analysis/`，不写 T7。
+
+---
+
+## 9. 第 1 期验收步骤（1C 结束时）
+
+| 步骤 | 谁做 |
+|---|---|
+| 1. 在项目 `venv` 里 `pip install -r requirements-mcp.txt` | 用户（一条命令；我没法在你的 Mac 上执行 pip） |
+| 2. 把 0072 的现有结果转成运行包（输出位置见 10.2） | 我 |
+| 3. 启动 NPA，打开 0072，点 Spikes Detector；`Import run…` 选这个运行包 | 用户 |
+| 4. 在 Claude 桌面端的本地 MCP 配置里加上 NPA 适配层（我给出要粘贴的那一段），重启桌面端；在 Spikes Detector 里打开 AI link | 用户 |
+| 5. 我通过 MCP 工具读 0072 的文件信息和数据片段，在外部写一版新的检测并运行，推送进来 | 我 |
+| 6. 在 Spikes Detector 里：两次运行都出现在左栏；勾选两者的事件图层，横带上下对比；切换活动图层，事件表和详情随之变化；点事件看放大图 | 用户 |
+
+第 5 步的"新一版"改什么到时候再商量；验收只要求流程走通、两次运行能同屏对比。如果第 4 步的 MCP 配置遇到问题，第 5 步可以先改成我生成运行包、你用 `Import run…` 导入，MCP 的问题单独解决。
+
+说明：我的命令在你电脑上的一个 Linux 虚拟机里运行，它访问不到你 Mac 上的 `127.0.0.1`，所以我不能直接调用本机接口，只能经过 MCP 适配层。这正是设计里 AI 的正常路径。
+
+---
+
+## 10. 用户的决定（2026-12-10：除第 7 项外按建议执行）
+
+1. **1.1 的理解对不对**：工作台 = 重做后的 Spikes Detector，主窗口不叠加图层。对应第 2 节的四处改动。
+2. **运行包输出到哪里**。建议在项目下新建 `run_packages/` 并加进 `.gitignore`（不提交）。T7 我只有只读权限；`Claude outputs/` 你说过不要动。
+3. **AI link 默认关闭**，在 Spikes Detector 里手动打开（6.4）。另一种做法是随 NPA 启动自动开。
+4. **修改功能什么时候做。** 建议按上面的顺序：第 1 期把两个窗口的浏览做扎实，第 2 期一开始就做修改（主窗口和 Gallery 共用同一套修正）。如果你想更早能改，可以把第 2 期的修正提到 1D 之后、搬 Detect / Levels（1E）之前。
+5. **`Load File` 按钮去掉**（4.10）：以后只从主窗口打开文件。
+6. **内置检测每次产生一个新的会话内运行、不覆盖上一次**（4.6）。
+7. **`manual_selector.py.backup`**（163 KB，在版本库里）要不要在 1F 一并删除——**未定**，到 1F 再问。Manual Selection 本身不动。
+8. **版本号**：`gui/__init__.py` 里现在是 `3.6`。建议这一期在分支上改成 `4.0.0a1`。
+
+---
+
+## 11. 风险
+
+- **新旧窗口结果必须一致。** Detect 和 Levels 只搬界面、不动算法，用 `test_spikes_detect_parity.py` 保证。LDA 数据从 nA 改成 pA 后，以 σ 为单位的阈值不受影响；Baseline 的 `Fixed value`、Levels 表里手填的电平值单位会从 nA 变成 pA，界面上标明单位。
+- **内存。** 已关联时 Spikes Detector 自己读一份所选通道。0072 一个通道 93 MB；该文件夹最大的文件（952 MB）一个通道约 315 MB，加上主窗口已有的两个通道。只读所选通道，命令通道算完电压段就释放。
+- **界面只能由用户验收。** 我能跑无显示器的界面测试（能建窗口、不报错、状态同步），看不到实际的样子。1C、1D 留了专门看布局和引导的检查点，这两步预计要来回改几次。

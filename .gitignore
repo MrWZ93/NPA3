@@ -4,3 +4,6 @@ __pycache__/
 # 忽略所有Python编译文件
 *.py[cod]
 *$py.class
+
+# NPA4：运行包的输出目录（不提交）
+run_packages/

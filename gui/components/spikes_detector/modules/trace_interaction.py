@@ -32,6 +32,7 @@ class TraceView:
         self.auto_y_enabled = True
         self.controller = None
         self.current_time_axis = None   # 只需要首尾两个值（恢复全图用）
+        self.original_data = None       # 控制器的读数会读取（主界面为 LdaRecording）；没有它鼠标移动时报错
 
     def is_auto_y(self, ax):
         manual = self.controller.manual_y_axes if self.controller is not None else ()

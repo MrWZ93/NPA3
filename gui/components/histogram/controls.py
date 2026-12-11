@@ -24,6 +24,9 @@ class HistogramControlPanel(QWidget):
     kde_changed = pyqtSignal(bool)
     invert_data_changed = pyqtSignal(bool)
     clear_fits_requested = pyqtSignal()  # 清除高斯拟合信号
+    region_times_edited = pyqtSignal(float, float)   # Start / End 输入框（秒）
+    zoom_to_region_requested = pyqtSignal()
+    full_view_requested = pyqtSignal()
     
     def __init__(self, parent=None):
         super(HistogramControlPanel, self).__init__(parent)
@@ -133,6 +136,49 @@ class HistogramControlPanel(QWidget):
         self.main_layout.addLayout(options_layout2)
         self.main_layout.addLayout(size_layout)
         self.main_layout.addLayout(position_layout)
+        
+        # 精确设定选区：Start / End（秒）+ Full Data 图缩放
+        from PyQt6.QtWidgets import QDoubleSpinBox, QGridLayout, QToolButton
+        region = QGridLayout()
+        region.setHorizontalSpacing(4)
+        region.setVerticalSpacing(3)
+        self.region_start_spin = QDoubleSpinBox()
+        self.region_end_spin = QDoubleSpinBox()
+        for sp in (self.region_start_spin, self.region_end_spin):
+            sp.setDecimals(4)
+            sp.setRange(0.0, 1e9)
+            sp.setSingleStep(0.001)
+            sp.setSuffix(" s")
+            sp.setKeyboardTracking(False)      # 输入完成（回车 / 失去焦点）后才生效
+            sp.setToolTip("Type the exact time and press Enter; arrow keys step by 1 ms")
+        region.addWidget(QLabel("Start:"), 0, 0)
+        region.addWidget(self.region_start_spin, 0, 1)
+        region.addWidget(QLabel("End:"), 1, 0)
+        region.addWidget(self.region_end_spin, 1, 1)
+        self.region_width_label = QLabel("")
+        self.region_width_label.setStyleSheet("color: #6b7480; font-size: 10px;")
+        region.addWidget(self.region_width_label, 2, 0, 1, 2)
+        self.main_layout.addLayout(region)
+        
+        zoom_row = QHBoxLayout()
+        zoom_row.setSpacing(4)
+        self.zoom_region_btn = QToolButton()
+        self.zoom_region_btn.setText("Zoom to region")
+        self.zoom_region_btn.setToolTip("Zoom the Full Data plot around the highlighted region")
+        self.full_view_btn = QToolButton()
+        self.full_view_btn.setText("Full view")
+        self.full_view_btn.setToolTip("Show the whole recording in the Full Data plot (or double-click it)")
+        zoom_row.addWidget(self.zoom_region_btn)
+        zoom_row.addWidget(self.full_view_btn)
+        zoom_row.addStretch(1)
+        self.main_layout.addLayout(zoom_row)
+        hint = QLabel("Same as the main window: wheel = zoom, drag = pan, right-click = undo, "
+                      "double-click = full view, Shift+wheel = Y zoom.\n"
+                      "Right-drag (or Shift+drag) = select the region — in Full Data, "
+                      "or in Highlighted Region to tighten it. Right-click the Histogram to add a cursor.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #6b7480; font-size: 10px;")
+        self.main_layout.addWidget(hint)
         self.main_layout.addStretch(1)  # 添加弹性空间，让控件靠上排列
 
     
@@ -156,6 +202,12 @@ class HistogramControlPanel(QWidget):
         
         # 数据取反选项
         self.invert_data_check.stateChanged.connect(self.on_invert_data_changed)
+        
+        # 精确选区
+        self.region_start_spin.valueChanged.connect(self._on_region_spin_changed)
+        self.region_end_spin.valueChanged.connect(self._on_region_spin_changed)
+        self.zoom_region_btn.clicked.connect(self.zoom_to_region_requested.emit)
+        self.full_view_btn.clicked.connect(self.full_view_requested.emit)
         
         # 清除高斯拟合按钮 (已移动到右侧面板)
         # self.clear_fits_btn.clicked.connect(self.on_clear_fits_clicked)
@@ -196,6 +248,22 @@ class HistogramControlPanel(QWidget):
         finally:
             self._emitting_position_signal = False
     
+    def _on_region_spin_changed(self, _value):
+        t0, t1 = self.region_start_spin.value(), self.region_end_spin.value()
+        if t1 > t0:
+            self.region_times_edited.emit(t0, t1)
+
+    def set_region_times(self, t0, t1, total=None):
+        """选区变化后同步输入框（不触发信号）"""
+        for sp, v in ((self.region_start_spin, t0), (self.region_end_spin, t1)):
+            blocked = sp.blockSignals(True)
+            if total is not None:
+                sp.setMaximum(max(total, 0.0))
+            sp.setValue(v)
+            sp.blockSignals(blocked)
+        w = t1 - t0
+        self.region_width_label.setText(f"width {w * 1e3:.2f} ms" if w < 1 else f"width {w:.4f} s")
+
     def on_log_x_changed(self, state):
         """处理X轴对数显示变化"""
         self.log_x_changed.emit(state == Qt.CheckState.Checked.value)

@@ -319,7 +319,7 @@ PLOT_STYLE = {
 }
 
 # 定义图表颜色循环（与主界面曲线颜色一致，见下方 MAIN_PLOT_PALETTE）
-PLOT_COLORS = ["#2181a8", "#d0794a", "#5a68b5", "#a8861c", "#1c7d57", "#c56d9a", "#a9423f"]
+PLOT_COLORS = ["#2370cd", "#e0601f", "#00876f", "#6a4ce2", "#d0457f", "#a8861c", "#a9423f"]
 
 # 工具类：用于创建统一的组件样式
 class StyleHelper:
@@ -382,12 +382,46 @@ UI = {
 
 # 主界面曲线线宽（只在 DataVisualizer 中使用，不改全局 PLOT_STYLE）
 MAIN_PLOT_LINEWIDTH = 0.8
-# 主界面曲线颜色：低饱和的蓝青色，白底上对比度约 4.3:1，长时间观看不刺眼。
-# MAIN_PLOT_PALETTE 是与之配套的一组颜色（已用色觉障碍可分辨性检查过相邻配色），
-# 目前所有通道都用第一个颜色；如需每个通道不同颜色，可按通道序号取用。
-MAIN_PLOT_PALETTE = ["#2181a8", "#d0794a", "#5a68b5", "#a8861c", "#1c7d57", "#c56d9a", "#a9423f"]
-MAIN_PLOT_COLOR = MAIN_PLOT_PALETTE[0]
+# ----------------------------------------------------------------------------
+# 曲线配色（全应用统一，2026-12-09）
+# 电流 = 蓝 CURRENT_COLOR，电压 = 橙 VOLTAGE_COLOR：主界面、Histogram、PSD、Curve Fit、
+# Spikes Detector、State Label、滤波对比、导出图的 "NPA" 配色都按此取色。
+# 按通道名判断用 trace_color(name)；认不出名字的单条曲线默认按电流（蓝）。
+# 色板顺序经过检查：白底对比度均 >= 3:1；相邻两色在三种色觉障碍模拟下 ΔE(OKLab×100) >= 8。
+# ----------------------------------------------------------------------------
+CURRENT_COLOR = "#2370cd"
+VOLTAGE_COLOR = "#e0601f"
+# 主界面每个通道的颜色：认出的电流/电压通道用前两色，其余通道按顺序取后面的颜色
+# （DataVisualizer._assign_colors）。颜色跟随通道而不是显示序号。
+MAIN_TRACE_PALETTE = [CURRENT_COLOR, VOLTAGE_COLOR, "#00876f", "#6a4ce2", "#d0457f", "#a8861c"]
+# 对比 / 固定 / 叠加曲线用的颜色：不含电流蓝和电压橙，避免被误认为电流或电压
+COMPARE_PALETTE = ["#00876f", "#6a4ce2", "#d0457f", "#a8861c", "#a9423f"]
+MAIN_PLOT_PALETTE = MAIN_TRACE_PALETTE + ["#a9423f"]
+MAIN_PLOT_COLOR = CURRENT_COLOR
 MAIN_PLOT_GRID_COLOR = "#e9ebef"
+
+CURRENT_KEYWORDS = ("current", "(na)", "(pa)", "(μa)", "(µa)")
+VOLTAGE_KEYWORDS = ("voltage", "(mv)", "(v)")
+
+
+def channel_kind(name):
+    """从通道名判断物理量：'current' / 'voltage' / None（认不出）"""
+    n = str(name or "").lower()
+    if any(kw in n for kw in CURRENT_KEYWORDS):
+        return "current"
+    if any(kw in n for kw in VOLTAGE_KEYWORDS):
+        return "voltage"
+    return None
+
+
+def trace_color(name, default=CURRENT_COLOR):
+    """单条曲线按通道名取色：电压 → 橙，电流 → 蓝，认不出 → default"""
+    kind = channel_kind(name)
+    if kind == "voltage":
+        return VOLTAGE_COLOR
+    if kind == "current":
+        return CURRENT_COLOR
+    return default
 
 MAIN_WINDOW_STYLE = f"""
 QWidget#npaRoot {{
@@ -709,9 +743,10 @@ QSplitter::handle:vertical {{
 }}
 
 QToolTip {{
-    background-color: {UI["text"]};
-    color: white;
-    border: none;
+    /* 浅底深字：macOS 上 border: none 时 Qt 常常不画背景色，深底白字会变成浅底白字看不清 */
+    background-color: {UI["surface"]};
+    color: {UI["text"]};
+    border: 1px solid {UI["border_strong"]};
     padding: 4px 6px;
 }}
 """
@@ -1079,3 +1114,40 @@ QScrollBar::add-page, QScrollBar::sub-page {{
 def app_style():
     """整个应用使用的样式表（main.py 和主窗口都用它）。"""
     return dialog_style() + APP_EXTRA_STYLE
+
+
+def light_palette():
+    """固定的浅色调色板（main.py 启动时设置）。
+
+    样式表按浅色界面写，但 Fusion 风格的底色取自系统：macOS 深色模式下，样式表没有覆盖到的部分
+    （滚动区域的底色、复选框的方框、matplotlib 工具栏图标的颜色等）会变成深色，出现黑底、
+    黑色方块、看不见的图标。Qt 只在启动时读取系统外观，所以切换系统外观后要重启程序才会变。
+    固定使用浅色调色板后，与系统外观无关。"""
+    from PyQt6.QtGui import QPalette, QColor
+    p = QPalette()
+    roles = {
+        QPalette.ColorRole.Window: UI["bg"],
+        QPalette.ColorRole.WindowText: UI["text"],
+        QPalette.ColorRole.Base: UI["surface"],
+        QPalette.ColorRole.AlternateBase: "#f7f8fa",
+        QPalette.ColorRole.ToolTipBase: UI["surface"],
+        QPalette.ColorRole.ToolTipText: UI["text"],
+        QPalette.ColorRole.PlaceholderText: "#9aa3ad",
+        QPalette.ColorRole.Text: UI["text"],
+        QPalette.ColorRole.Button: UI["surface"],
+        QPalette.ColorRole.ButtonText: UI["text"],
+        QPalette.ColorRole.BrightText: "#ffffff",
+        QPalette.ColorRole.Light: "#ffffff",
+        QPalette.ColorRole.Midlight: "#eceef2",
+        QPalette.ColorRole.Mid: UI["border_strong"],
+        QPalette.ColorRole.Dark: "#a0a7b1",
+        QPalette.ColorRole.Shadow: "#6b7480",
+        QPalette.ColorRole.Highlight: UI["accent"],
+        QPalette.ColorRole.HighlightedText: "#ffffff",
+        QPalette.ColorRole.Link: UI["accent"],
+    }
+    for role, color in roles.items():
+        p.setColor(role, QColor(color))
+    for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
+        p.setColor(QPalette.ColorGroup.Disabled, role, QColor("#9aa3ad"))
+    return p

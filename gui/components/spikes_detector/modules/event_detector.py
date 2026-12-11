@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleSpi
 
 from core.event_detection import DetectionParams, DetectionResult, detect_events, events_to_rows
 from core.plot_decimation import plot_line
-from gui.styles import MAIN_PLOT_COLOR, UI, button_css
+from gui.styles import UI, button_css, trace_color
 
 from .help_dialog import EVENT_DETECTION_HELP, help_button
 from .trace_interaction import (TraceInteractionController, TraceView, padded_ylim,
@@ -563,6 +563,10 @@ class EventDetector(QWidget):
         ch = getattr(self.window(), "selected_channel", None)
         return str(ch) if ch else "Current"
 
+    def _trace_color(self):
+        """曲线颜色跟随所选通道：电流蓝、电压橙（与主界面一致）"""
+        return trace_color(getattr(self.window(), "selected_channel", None))
+
     def _refresh_plot(self):
         """重画 trace（降采样）+ 基线/阈值/事件区间，并重画选中事件的放大图。
 
@@ -595,7 +599,7 @@ class EventDetector(QWidget):
 
         ax.clear()
         self._marker_artists = []
-        plot_line(ax, x, time_data=t, sampling_rate=fs, color=MAIN_PLOT_COLOR, linewidth=0.6)
+        plot_line(ax, x, time_data=t, sampling_rate=fs, color=self._trace_color(), linewidth=0.6)
         step = max(1, n // MAX_OVERLAY_POINTS)
         if self._baseline is not None and len(self._baseline) == n:
             ax.plot(t[::step], self._baseline[::step], color=BASELINE_COLOR, lw=1.0, label="baseline")
@@ -707,7 +711,7 @@ class EventDetector(QWidget):
         t_end = t[end - 1] + 1.0 / fs
         ax = canvas.ax_peak
         ax.clear()
-        ax.plot(t[a:b], x[a:b], color=MAIN_PLOT_COLOR, lw=0.8)
+        ax.plot(t[a:b], x[a:b], color=self._trace_color(), lw=0.8)
         if self._baseline is not None and len(self._baseline) == len(x):
             ax.plot(t[a:b], self._baseline[a:b], color=BASELINE_COLOR, lw=1.0)
         else:

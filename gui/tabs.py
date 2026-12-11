@@ -5,6 +5,7 @@
 """
 
 import numpy as np
+from core.lda_recording import LdaRecording, channel_unit
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, 
                             QPushButton, QLabel, QMessageBox, QGroupBox,
                             QFormLayout, QComboBox, QSpinBox, QDoubleSpinBox, 
@@ -264,6 +265,10 @@ class VisualizationControlsTab(QWidget):
         height_layout = QHBoxLayout()
         self.subplot_label = QLabel("Subplot heights")
         self.subplot_button = QPushButton("Configure…")
+        _height_tip = ("Drag the gap between two plots on the main view to resize them;\n"
+                       "double-click the gap to make all plots equal height.")
+        self.subplot_label.setToolTip(_height_tip)
+        self.subplot_button.setToolTip(_height_tip)
         
         height_layout.addWidget(self.subplot_label)
         height_layout.addWidget(self.subplot_button)
@@ -328,7 +333,7 @@ class VisualizationControlsTab(QWidget):
         self.limit_channels_check.setChecked(True)
         self.limit_channels_check.setToolTip(
             "Read only Time and the first 2 data channels (e.g. Voltage & Current) when loading files.\n"
-            "Uncheck to load all channels.")
+            "Uncheck to load all electrical channels. Recorded XE positions are always available in Channels to display.")
 
         # 添加标题和设置到布局
         sync_wrapper = QVBoxLayout()
@@ -376,25 +381,25 @@ class VisualizationControlsTab(QWidget):
         selected = previous if previous else list(channels)
         
         self.available_channels = channels
+        blocked = self.channel_list.blockSignals(True)
         self.channel_list.clear()
         
         for channel in channels:
             item = QListWidgetItem(channel)
             self.channel_list.addItem(item)
             item.setSelected(channel in selected)  # 必须在加入列表之后设置才生效
+        self.channel_list.blockSignals(blocked)
         
         # 更新选中的通道
         self.selected_channels = selected
     
     def select_all_channels(self):
         """选中所有通道"""
-        for i in range(self.channel_list.count()):
-            self.channel_list.item(i).setSelected(True)
+        self.channel_list.selectAll()
     
     def deselect_all_channels(self):
         """取消选中所有通道"""
-        for i in range(self.channel_list.count()):
-            self.channel_list.item(i).setSelected(False)
+        self.channel_list.clearSelection()
     
     def apply_channel_selection(self):
         """应用通道选择"""
@@ -972,6 +977,8 @@ class ProcessingTab(QWidget):
         
         channels = self._data_channel_names()
         saved = getattr(self, "_conductance_settings", {})
+        calibrated = isinstance(getattr(self, "_channel_data", None), LdaRecording)
+        self._conductance_lda = calibrated
         
         def keyword_match(keywords):
             for kw in keywords:
@@ -1002,8 +1009,10 @@ class ProcessingTab(QWidget):
             others = [ch for ch in channels if ch != avoid]
             return others[0] if others else (channels[0] if channels else "")
         
-        def fill_channels(combo):
+        def fill_channels(combo, units):
             for ch in channels:
+                if calibrated and channel_unit(ch) not in units:
+                    continue
                 hint = self._channel_hint(ch)
                 combo.addItem(f"{ch}   ·   {hint}" if hint else ch, ch)
                 if hint:
@@ -1015,8 +1024,9 @@ class ProcessingTab(QWidget):
                 combo.setCurrentIndex(index)
         
         # --- 电流 ---
+        current_units = {"pA": 1e-12, "nA": 1e-9, "μA": 1e-6, "mA": 1e-3, "A": 1.0}
         current_combo = QComboBox()
-        fill_channels(current_combo)
+        fill_channels(current_combo, current_units)
         default_current = choose(saved.get("current_channel"),
                                  ["current", "(na)", "(pa)", "(μa)", "(µa)"],
                                  saved.get("current_index"), 0)
@@ -1024,13 +1034,18 @@ class ProcessingTab(QWidget):
         self.params_layout.addRow("Current Channel:", current_combo)
         self.param_widgets["current_channel"] = current_combo
         
-        current_units = {"pA": 1e-12, "nA": 1e-9, "μA": 1e-6, "mA": 1e-3, "A": 1.0}
         current_unit = QComboBox()
         for unit, scale in current_units.items():
             current_unit.addItem(unit, scale)
         # 通道名里写了单位（新格式）就用它，否则沿用上次的单位
         current_unit.setCurrentText(self._guess_unit(default_current, current_units, "") or
                                     saved.get("current_unit") or "nA")
+        if calibrated:
+            def set_current_unit():
+                current_unit.setCurrentText(channel_unit(current_combo.currentData()))
+            set_current_unit()
+            current_combo.currentIndexChanged.connect(set_current_unit)
+            current_unit.setEnabled(False)
         self.params_layout.addRow("Current Unit:", current_unit)
         self.param_widgets["current_scale"] = current_unit
         
@@ -1050,8 +1065,9 @@ class ProcessingTab(QWidget):
         self.params_layout.addRow(voltage_value_label, voltage_value)
         self.param_widgets["voltage_value"] = voltage_value
         
+        voltage_units = {"mV": 1e-3, "V": 1.0}
         voltage_combo = QComboBox()
-        fill_channels(voltage_combo)
+        fill_channels(voltage_combo, voltage_units)
         default_voltage = choose(saved.get("voltage_channel"), ["voltage", "(mv)", "(v)"],
                                  saved.get("voltage_index"), 1, avoid=default_current)
         select(voltage_combo, default_voltage)
@@ -1059,7 +1075,6 @@ class ProcessingTab(QWidget):
         self.params_layout.addRow(voltage_channel_label, voltage_combo)
         self.param_widgets["voltage_channel"] = voltage_combo
         
-        voltage_units = {"mV": 1e-3, "V": 1.0}
         voltage_unit = QComboBox()
         for unit, scale in voltage_units.items():
             voltage_unit.addItem(unit, scale)
@@ -1071,7 +1086,8 @@ class ProcessingTab(QWidget):
         voltage_gain = QDoubleSpinBox()
         voltage_gain.setRange(0.0001, 100000.0)
         voltage_gain.setDecimals(4)
-        voltage_gain.setValue(get_voltage_gain())
+        voltage_gain.setValue(1.0 if calibrated else get_voltage_gain())
+        voltage_gain.setEnabled(not calibrated)
         voltage_gain.setToolTip("Actual voltage = recorded value ÷ this factor.\n"
                                 "Example: Axopatch 200B 10 Vm output → 10.\n"
                                 "Shared with the Curve Fit window.")
@@ -1118,8 +1134,11 @@ class ProcessingTab(QWidget):
             # 倍数因子只修正电压通道的记录值；恒定值直接填实际电压
             voltage_gain_label.setVisible(not constant)
             voltage_gain.setVisible(not constant)
+            voltage_unit.setEnabled(constant or not calibrated)
             if constant:
                 voltage_unit.setCurrentText(unit_choice["constant"])
+            elif calibrated:
+                voltage_unit.setCurrentText(channel_unit(voltage_combo.currentData()))
             else:
                 voltage_unit.setCurrentText(
                     unit_choice["channel"] or
@@ -1141,10 +1160,11 @@ class ProcessingTab(QWidget):
         channels = self._data_channel_names()
         current = w["current_channel"].currentData()
         voltage = w["voltage_channel"].currentData()
+        previous = getattr(self, "_conductance_settings", {})
         self._conductance_settings = {
             "current_channel": current,
             "current_index": channels.index(current) if current in channels else None,
-            "current_unit": w["current_scale"].currentText(),
+            "current_unit": previous.get("current_unit") if self._conductance_lda else w["current_scale"].currentText(),
             "voltage_source": w["voltage_source"].currentData(),
             "voltage_value": w["voltage_value"].value(),
             "voltage_channel": voltage,
@@ -1159,7 +1179,7 @@ class ProcessingTab(QWidget):
         """补充 Conductance 需要的单位名称，并记住本次设置供下次使用"""
         w = self.param_widgets
         params["output_unit"] = w["output_scale"].currentText()
-        if params.get("voltage_source") != "constant":
+        if params.get("voltage_source") != "constant" and not self._conductance_lda:
             from utils.config_manager import set_voltage_gain
             set_voltage_gain(w["voltage_gain"].value())
         self._remember_conductance_settings()

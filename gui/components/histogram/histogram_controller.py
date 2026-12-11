@@ -7,6 +7,7 @@ Histogram Controller - 直方图控制器
 
 import os
 import numpy as np
+from gui.styles import trace_color
 from .error_handler import ErrorHandler
 
 class HistogramController:
@@ -144,6 +145,9 @@ class HistogramController:
             log_y = self.view.histogram_control.log_y_check.isChecked()
             show_kde = self.view.histogram_control.kde_check.isChecked()
             invert_data = self.view.histogram_control.invert_data_check.isChecked()
+            
+            # 曲线颜色跟随通道：电流蓝、电压橙（与主界面一致）
+            self.view.plot_canvas.trace_color = trace_color(channel_name or self.data_manager.selected_channel)
             
             # 绘制数据
             self.view.plot_canvas.plot_data(

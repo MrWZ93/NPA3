@@ -29,15 +29,17 @@ from matplotlib.widgets import SpanSelector
 
 from core.data_processor import FileDataProcessor
 from utils.config_manager import ConfigManager, get_voltage_gain, set_voltage_gain
-from gui.styles import UI, MAIN_PLOT_PALETTE, MAIN_PLOT_GRID_COLOR, dialog_style
+from core.lda_recording import LdaRecording, channel_unit
+from gui.styles import (UI, MAIN_PLOT_GRID_COLOR, CURRENT_COLOR as _CURRENT, VOLTAGE_COLOR as _VOLTAGE,
+                        COMPARE_PALETTE, dialog_style)
 
 # 图上显示用的颜色
-VOLTAGE_COLOR = MAIN_PLOT_PALETTE[2]     # 靛蓝
-CURRENT_COLOR = MAIN_PLOT_PALETTE[0]     # 蓝青
-FIT_COLOR = MAIN_PLOT_PALETTE[1]         # 橙
+VOLTAGE_COLOR = _VOLTAGE                 # 橙（与主界面电压一致）
+CURRENT_COLOR = _CURRENT                 # 蓝（与主界面电流一致）
+FIT_COLOR = COMPARE_PALETTE[1]           # 紫：拟合线不用蓝/橙，避免与电流/电压混淆
 DATA_POINT_COLOR = "#9aa3ad"
 SPAN_COLOR = "#f2b84b"
-PINNED_COLORS = [MAIN_PLOT_PALETTE[i] for i in (4, 5, 3, 6, 2, 0)]
+PINNED_COLORS = [c for c in COMPARE_PALETTE if c != FIT_COLOR]
 
 # I-V 散点图最多显示的点数（只影响显示，拟合始终使用全部数据点）
 MAX_SCATTER_POINTS = 4000
@@ -603,16 +605,21 @@ class SimpleFitterDialog(QDialog):
                                        isinstance(data, np.ndarray) and
                                        data.ndim > 1 else 1)]
 
-        self._v_combo.addItems(channels)
-        self._i_combo.addItems(channels)
+        calibrated = isinstance(data, LdaRecording)
+        if calibrated:
+            self._v_combo.addItems([c for c in channels if channel_unit(c) in self.V_UNITS])
+            self._i_combo.addItems([c for c in channels if channel_unit(c) in self.I_UNITS])
+        else:
+            self._v_combo.addItems(channels)
+            self._i_combo.addItems(channels)
 
         # 默认按通道名猜测，否则按顺序取前两个
         lowered = [str(c).lower() for c in channels]
         v_guess = next((i for i, c in enumerate(lowered) if "volt" in c), 0)
         i_guess = next((i for i, c in enumerate(lowered) if "curr" in c),
                        1 if len(channels) >= 2 and v_guess == 0 else 0)
-        self._v_combo.setCurrentIndex(v_guess)
-        self._i_combo.setCurrentIndex(i_guess)
+        self._v_combo.setCurrentIndex(0 if calibrated else v_guess)
+        self._i_combo.setCurrentIndex(0 if calibrated else i_guess)
 
         # 上次保存的通道选择优先
         s = self._config.config.get(self._SETTINGS_KEY, {})
@@ -623,6 +630,21 @@ class SimpleFitterDialog(QDialog):
 
         self._v_combo.blockSignals(False)
         self._i_combo.blockSignals(False)
+        self._loading = True
+        if calibrated:
+            self._set_calibrated_units()
+        elif not self._v_gain.isEnabled():
+            self._v_gain.setValue(get_voltage_gain())
+            self._v_unit.setCurrentText(s.get("v_unit", "V"))
+            self._i_unit.setCurrentText(s.get("i_unit", "nA"))
+        for widget in (self._v_gain, self._v_unit, self._i_unit):
+            widget.setEnabled(not calibrated)
+        self._loading = False
+
+    def _set_calibrated_units(self):
+        self._v_unit.setCurrentText(channel_unit(self._v_combo.currentText()))
+        self._i_unit.setCurrentText(channel_unit(self._i_combo.currentText()))
+        self._v_gain.setValue(1.0)
 
     def _get_channel(self, data, combo):
         ch = combo.currentText()
@@ -647,6 +669,10 @@ class SimpleFitterDialog(QDialog):
     def _on_setup_changed(self):
         if self._loading:
             return
+        if isinstance(self._raw_data, LdaRecording):
+            self._loading = True
+            self._set_calibrated_units()
+            self._loading = False
         self._save_settings()
         self._auto_plot()
 
@@ -848,8 +874,14 @@ class SimpleFitterDialog(QDialog):
         for key in ("v_channel", "i_channel"):
             if not settings[key] and previous.get(key):
                 settings[key] = previous[key]
+        if isinstance(self._raw_data, LdaRecording):
+            for key in ("v_unit", "i_unit", "v_channel", "i_channel"):
+                settings.pop(key)
+                if key in previous:
+                    settings[key] = previous[key]
+        else:
+            set_voltage_gain(self._v_gain.value())
         self._config.update_config(self._SETTINGS_KEY, settings)
-        set_voltage_gain(self._v_gain.value())
 
     def _load_settings(self):
         self._v_gain.setValue(get_voltage_gain())

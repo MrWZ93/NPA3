@@ -342,10 +342,32 @@ class IntegratedDataExporter:
                 if hasattr(self.dialog.data_manager, 'selected_channel'):
                     csvfile.write(f"# Channel: {self.dialog.data_manager.selected_channel}\n")
                 csvfile.write(f"# Number of Fits: {fit_list.count()}\n")
+                # 基线 I₀（显示坐标；勾选 Invert 时为取反后的值）
+                baseline = getattr(self.dialog, 'baseline', None)
+                resolved = None
+                if baseline is not None:
+                    fits = self.dialog.shared_fit_data.get_fits()[0] if getattr(self.dialog, 'shared_fit_data', None) else []
+                    resolved = baseline.resolve(fits)
+                if resolved is not None:
+                    csvfile.write(f"# Baseline I0: {resolved.value!r}\n")
+                    csvfile.write(f"# Baseline I0 SE: {resolved.se!r}\n" if resolved.se is not None
+                                  else "# Baseline I0 SE: (none)\n")
+                    csvfile.write(f"# Baseline sigma0: {resolved.sigma!r}\n" if resolved.sigma is not None
+                                  else "# Baseline sigma0: (unknown)\n")
+                    csvfile.write(f"# Baseline source: {resolved.label}\n")
+                    if baseline.mode == 'fixed' and baseline.window is not None:
+                        csvfile.write(f"# Baseline window (s): {baseline.window[0]!r} - {baseline.window[1]!r}\n")
+                    csvfile.write("# delta_mu = mu - I0; delta_std = sqrt(sigma^2 + sigma0^2); "
+                                  "delta_mu_se = sqrt(mu_se^2 + I0_se^2)\n")
+                else:
+                    csvfile.write("# Baseline I0: (not set)\n")
+                inverted = bool(getattr(getattr(self.dialog, 'plot_canvas', None), 'invert_data', False))
+                csvfile.write(f"# Inverted: {inverted}\n")
                 csvfile.write("#\n")
                 
                 writer = csv.writer(csvfile)
-                writer.writerow(["fit_index", "amplitude", "mu", "sigma", "fwhm", "x_range_min", "x_range_max"])
+                writer.writerow(["fit_index", "amplitude", "mu", "mu_se", "sigma", "fwhm", "x_range_min", "x_range_max",
+                                 "delta_mu", "delta_std", "delta_mu_se", "is_baseline"])
                 
                 if fit_list.count() == 0:
                     # 如果没有拟合数据，只写入头信息
@@ -355,14 +377,21 @@ class IntegratedDataExporter:
                         item = fit_list.item(i)
                         data = item.data(Qt.ItemDataRole.UserRole)
                         
+                        def opt(v):
+                            return "" if v is None else v
                         writer.writerow([
                             data['fit_index'],
                             data['amp'],
                             data['mu'],
+                            opt(data.get('mu_se')),
                             data['sigma'],
                             data['fwhm'],
                             data['x_range'][0],
-                            data['x_range'][1]
+                            data['x_range'][1],
+                            opt(data.get('delta')),
+                            opt(data.get('delta_std')),
+                            opt(data.get('delta_se')),
+                            bool(data.get('is_baseline')),
                         ])
             
             return True

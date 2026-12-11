@@ -342,7 +342,8 @@ class HistogramUIBuilder:
     def _build_right_panel(self):
         """构建右侧面板 - 优化版，上下分割布局"""
         panel = QWidget()
-        panel.setFixedWidth(DialogConfig.SIDE_PANEL_WIDTH)
+        # 右侧比左侧略宽：拟合表格有 μ / σ / Δ / Δ std 四列数值
+        panel.setFixedWidth(DialogConfig.SIDE_PANEL_WIDTH + 30)
         
         # 使用垂直分割器将右侧面板分为上下两部分
         splitter = QSplitter(Qt.Orientation.Vertical)
@@ -359,18 +360,28 @@ class HistogramUIBuilder:
         cursor_section = self._create_cursor_section()
         splitter.addWidget(cursor_section)
         
-        # 设置初始比例：上半60%，下半40%
-        splitter.setSizes([300, 200])  # 高度比例约为3:2
+        # 初始比例：拟合结果（含基线和表格）约 2/3，cursor 约 1/3；不允许把某一部分压到最小尺寸以下
+        splitter.setChildrenCollapsible(False)
+        splitter.setSizes([640, 300])
         
         # 设置伸缩因子，使两部分都可以随窗口拉伸
-        splitter.setStretchFactor(0, 3)  # 上半部分权重3
-        splitter.setStretchFactor(1, 2)  # 下半部分权重2
+        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(1, 1)
         
-        # 主布局
+        # 主布局：窗口高度不够时右侧整体滚动，而不是把控件压扁
+        from PyQt6.QtWidgets import QScrollArea, QFrame
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(splitter)
+        # 视口底色用调色板的窗口色（main.py 设置了固定浅色调色板）。
+        # 注意：不要给视口设无选择器的样式表，那会作用到里面所有控件，把白色卡片也染成灰色。
+        scroll.viewport().setAutoFillBackground(True)
         main_layout = QVBoxLayout()
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
-        main_layout.addWidget(splitter)
+        main_layout.addWidget(scroll)
         
         panel.setLayout(main_layout)
         return panel

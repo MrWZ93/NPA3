@@ -12,10 +12,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import matplotlib
 matplotlib.use("Agg")
 import numpy as np
-from PyQt6.QtWidgets import QApplication
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from core.data_visualizer import DataVisualizer  # noqa: E402
 from core.figure_exporter import (  # noqa: E402
     ChannelOverride,
     FigureExportConfig,
@@ -28,11 +26,14 @@ from core.plot_decimation import MIN_POINTS_FOR_DECIMATION, MinMaxDecimator  # n
 _APP = None
 
 
-def _app():
+def _visualizer():
+    from PyQt6.QtWidgets import QApplication
+    from core.data_visualizer import DataVisualizer
+
     global _APP
     if _APP is None:
         _APP = QApplication.instance() or QApplication([])
-    return _APP
+    return DataVisualizer()
 
 
 def test_min_max_decimator_select_visible_excludes_outside_coarse_points():
@@ -93,8 +94,7 @@ def test_scale_time_axis_units_and_zeroing():
 
 
 def test_extract_visible_slices_from_visualizer_dict_and_zoom():
-    _app()
-    viz = DataVisualizer()
+    viz = _visualizer()
     fs = 1000.0
     t = np.arange(2000) / fs
     data = {
@@ -357,8 +357,7 @@ def test_render_histogram_offset_axes_and_custom_size():
 
 
 def test_extract_visible_slices_includes_raw_window():
-    _app()
-    viz = DataVisualizer()
+    viz = _visualizer()
     fs = 10_000.0
     t = np.arange(200_000) / fs
     y = np.sin(t)
@@ -403,6 +402,25 @@ def test_noisy_constant_voltage_strip_levels_limits_and_height():
     lo, hi = ax_v.get_ylim()
     assert lo < 0.0 and hi > 0.18                       # 含 0、上下留白，噪声不再撑满
     assert ax_v.get_position().height < 0.5 * ax_i.get_position().height   # 默认矮条带
+
+
+def test_ppt_voltage_strip_ylabel_is_vertical_and_aligned_with_current():
+    from core.figure_exporter import render_publication_figure
+
+    slices = _noisy_v_and_i()
+    cfg = FigureExportConfig(channel_overrides={
+        slices[0].raw_name: ChannelOverride(display_unit="mV"),
+        slices[1].raw_name: ChannelOverride(display_unit="pA"),
+    })
+    fig = render_publication_figure(slices, cfg)
+    fig.canvas.draw()
+    voltage, current = fig.axes
+    assert voltage.get_ylabel() == "V (mV)"
+    v_label = voltage.yaxis.label.get_window_extent()
+    i_label = current.yaxis.label.get_window_extent()
+    assert v_label.height > v_label.width
+    assert np.isclose(v_label.x0, i_label.x0)
+    assert fig.bbox.ymax >= v_label.ymax > v_label.ymin > i_label.ymax
 
 
 def test_histogram_bins_and_log_count_axis():

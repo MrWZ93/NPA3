@@ -20,6 +20,15 @@ class FitDataManager:
         self.fit_regions = []
         self.data_range = None
         self.data_hash = None
+        # 拟合变化时的回调（例如基线需要按新的拟合重算 Δμ）
+        self.listeners = []
+    
+    def _notify(self):
+        for cb in list(self.listeners):
+            try:
+                cb()
+            except Exception as e:
+                print(f"[FitDataManager] listener error: {e}")
     
     def save_fits(self, fits, regions, data_range=None, data_hash=None):
         """保存拟合结果"""
@@ -28,6 +37,7 @@ class FitDataManager:
         self.data_range = data_range
         self.data_hash = data_hash
         print(f"Saved {len(self.gaussian_fits)} fits")
+        self._notify()
     
     def get_fits(self):
         """获取拟合结果"""
@@ -47,6 +57,7 @@ class FitDataManager:
         self.data_range = None
         self.data_hash = None
         print("[FitDataManager] All fits cleared")
+        self._notify()
     
     def is_compatible_with_data(self, data_range, data_hash):
         """检查拟合结果是否与当前数据兼容"""
@@ -58,6 +69,7 @@ class FitDataManager:
         """复制拟合数据（不包括绘图对象）"""
         return {
             'popt': fit.get('popt'),
+            'mu_se': fit.get('mu_se'),
             'x_range': fit.get('x_range'),
             'color': fit.get('color')
         }
@@ -199,7 +211,13 @@ class FittingManager(QObject):
             
             # 拟合高斯函数
             try:
-                popt, _ = curve_fit(gaussian, x_data, y_data, p0=p0, bounds=bounds, maxfev=2000)
+                popt, pcov = curve_fit(gaussian, x_data, y_data, p0=p0, bounds=bounds, maxfev=2000)
+                try:
+                    mu_se = float(np.sqrt(pcov[1, 1]))
+                    if not np.isfinite(mu_se):
+                        mu_se = None
+                except Exception:
+                    mu_se = None
                 
                 # 选择拟合曲线颜色
                 fit_color = ColorManager.get_color_by_index(len(self.gaussian_fits), 'fit')
@@ -212,7 +230,7 @@ class FittingManager(QObject):
                 # 创建文本标签
                 amp, mu, sigma = popt
                 fit_num = len(self.gaussian_fits) + 1
-                text = f"G{fit_num}: μ={mu:.3f}, σ={sigma:.3f}"
+                text = self.fit_label(fit_num, mu, sigma, mu_se)
                 
                 text_obj = self.plot_canvas.ax.text(mu, amp*1.05, text, ha='center', va='bottom', fontsize=9,
                     bbox=dict(facecolor='white', alpha=0.8, edgecolor=fit_color, boxstyle='round'),
@@ -225,6 +243,7 @@ class FittingManager(QObject):
                 # 将拟合参数添加到列表
                 fit_data = {
                     'popt': popt,
+                    'mu_se': mu_se,
                     'x_range': (x_min, x_max),
                     'line': line,
                     'text': text_obj,
@@ -416,7 +435,7 @@ class FittingManager(QObject):
         for i, fit in enumerate(self.gaussian_fits):
             amp, mu, sigma = fit['popt']
             fit_num = i + 1
-            new_text = f"G{fit_num}: μ={mu:.3f}, σ={sigma:.3f}"
+            new_text = self.fit_label(fit_num, mu, sigma, fit.get('mu_se'))
             
             if 'text' in fit and fit['text']:
                 try:
@@ -448,7 +467,7 @@ class FittingManager(QObject):
             color = fit['color']
             
             # 更新文本标签
-            new_text = f"G{fit_num}: μ={mu:.3f}, σ={sigma:.3f}"
+            new_text = self.fit_label(fit_num, mu, sigma, fit.get('mu_se'))
             if 'text' in fit and fit['text']:
                 try:
                     fit['text'].set_text(new_text)
@@ -473,6 +492,41 @@ class FittingManager(QObject):
         self.update_fit_info_string()
         print("Renumbering and panel update completed")
     
+    # ------------------------------------------------------------------
+    # 基线（I₀）相关
+    # ------------------------------------------------------------------
+    def _baseline_model(self):
+        dialog = getattr(self.plot_canvas, 'parent_dialog', None)
+        return getattr(dialog, 'baseline', None)
+
+    def _baseline_value(self):
+        """(I₀, se, 来源, 基线拟合下标) 或 None"""
+        model = self._baseline_model()
+        if model is None:
+            return None
+        return model.resolve(self.gaussian_fits)
+
+    def fit_label(self, fit_num, mu, sigma, mu_se=None):
+        text = f"G{fit_num}: μ={mu:.3f}, σ={sigma:.3f}"
+        bl = self._baseline_value()
+        if bl is not None:
+            if bl.fit_index is not None and bl.fit_index == fit_num - 1:
+                text += " [I₀]"
+            else:
+                text += f", Δ={mu - bl.value:.3f}"
+        return text
+
+    def refresh_labels(self):
+        """基线变化后刷新所有拟合标签和拟合信息字符串"""
+        for i, fit in enumerate(self.gaussian_fits):
+            amp, mu, sigma = fit['popt']
+            if fit.get('text') is not None:
+                try:
+                    fit['text'].set_text(self.fit_label(i + 1, mu, sigma, fit.get('mu_se')))
+                except Exception:
+                    pass
+        self.update_fit_info_string()
+
     def update_fit_info_string(self):
         """更新拟合信息字符串"""
         if not self.gaussian_fits:
@@ -480,11 +534,23 @@ class FittingManager(QObject):
             return
         
         info_lines = ["===== Fitting Results ====="]
+        bl = self._baseline_value()
+        if bl is not None:
+            se_txt = f" ± {bl.se:.4g} (SE)" if bl.se is not None else ""
+            sig_txt = f", sigma0 {bl.sigma:.4g}" if bl.sigma is not None else ", sigma0 unknown"
+            info_lines.append(f"Baseline I0: {bl.value:.6g}{se_txt}{sig_txt} ({bl.label})")
+            info_lines.append("")
         for i, fit in enumerate(self.gaussian_fits):
             amp, mu, sigma = fit['popt']
             fwhm = 2.355 * sigma
             info_lines.append(f"Gaussian {i+1}:")
             info_lines.append(f"  Peak position: {mu:.4f}")
+            if bl is not None:
+                from .baseline import HistogramBaseline
+                d = mu - bl.value
+                d_std = HistogramBaseline.delta_std(sigma, bl.sigma)
+                std_txt = f" ± {d_std:.4f} (std)" if d_std is not None else ""
+                info_lines.append(f"  Delta from I0: {d:.4f}{std_txt}")
             info_lines.append(f"  Amplitude: {amp:.2f}")
             info_lines.append(f"  Sigma: {sigma:.4f}")
             info_lines.append(f"  FWHM: {fwhm:.4f}")
@@ -603,7 +669,7 @@ class FittingManager(QObject):
                 
                 print(f"[Restore] Drawing fit {i+1}: mu={popt[1]:.3f}, sigma={popt[2]:.3f}, color={color}")
                 # 绘制拟合曲线
-                self._draw_fit_curve(popt, x_range, color, i + 1)
+                self._draw_fit_curve(popt, x_range, color, i + 1, fit_data.get('mu_se'))
                 
             # 更新拟合信息面板
             if (hasattr(self.plot_canvas, 'parent_dialog') and 
@@ -631,7 +697,7 @@ class FittingManager(QObject):
             import traceback
             traceback.print_exc()
     
-    def _draw_fit_curve(self, popt, x_range, color, fit_num):
+    def _draw_fit_curve(self, popt, x_range, color, fit_num, mu_se=None):
         """绘制单个拟合曲线"""
         try:
             # 高斯函数
@@ -647,7 +713,7 @@ class FittingManager(QObject):
             
             # 创建文本标签
             amp, mu, sigma = popt
-            text = f"G{fit_num}: μ={mu:.3f}, σ={sigma:.3f}"
+            text = self.fit_label(fit_num, mu, sigma, mu_se)
             text_obj = self.plot_canvas.ax.text(mu, amp*1.05, text, ha='center', va='bottom', fontsize=9,
                 bbox=dict(facecolor='white', alpha=0.8, edgecolor=color, boxstyle='round'),
                 color=color, zorder=20)
@@ -659,6 +725,7 @@ class FittingManager(QObject):
             # 添加到拟合列表
             fit_data = {
                 'popt': popt,
+                'mu_se': mu_se,
                 'x_range': x_range,
                 'line': line,
                 'text': text_obj,

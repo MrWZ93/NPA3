@@ -115,7 +115,7 @@ class CursorInfoPanel(QWidget):
         self.cursor_list.itemClicked.connect(self.on_cursor_item_clicked)
         
         # 设置合理的高度范围，去除最大高度限制以支持窗口拉伸
-        self.cursor_list.setMinimumHeight(120)  # 保持最小高度
+        self.cursor_list.setMinimumHeight(70)  # 最小高度（右侧面板高度有限，给拟合结果留空间）
         # 去除最大高度限制，让列表可以随窗口拉伸
         
         # 设置大小策略，让组件能够正确适应父容器

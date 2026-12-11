@@ -23,6 +23,8 @@ class BasePlot(FigureCanvas):
     
     # 定义信号
     region_selected = pyqtSignal(float, float)
+    # 高亮区域变化后发出 (起始时间, 结束时间)，用于同步左侧 Start / End 输入框
+    highlight_changed = pyqtSignal(float, float)
     
     def __init__(self, parent=None, width=8, height=6, dpi=100):
         self.fig = Figure(figsize=(width, height), dpi=dpi)
@@ -31,6 +33,8 @@ class BasePlot(FigureCanvas):
         
         # 保存父组件引用
         self.parent_dialog = parent
+        # 曲线颜色：由 HistogramController 按所选通道设置（电流蓝 / 电压橙）
+        self.trace_color = MAIN_PLOT_COLOR
         
         # 初始化防护机制
         self.guard = RecursionGuard()
@@ -58,6 +62,12 @@ class BasePlot(FigureCanvas):
         
         # 初始化选择器优化定时器
         self._init_span_updater()
+        
+        # Full Data / Highlighted Region 的鼠标交互（主界面式，见 plot_interaction.py），
+        # 在 plot_data 之后创建（histogram 模式的画布不创建）
+        self._ax1_ctrl = None
+        self._ax2_ctrl = None
+        self._ax1_plot_y = None
     
     def setup_subplots(self):
         """设置三个子图的布局"""
@@ -136,8 +146,16 @@ class BasePlot(FigureCanvas):
             print("Warning: Plot data became invalid after processing")
             return
         
-        # 绘制全数据图
-        self.ax1.plot(time_axis, plot_data, linewidth=0.7, color=MAIN_PLOT_COLOR)
+        # 绘制全数据图（与主界面相同的 min-max 降采样：缩放 / 平移时只画当前视图需要的点）
+        from core.plot_decimation import plot_line
+        if len(plot_data) == len(data):
+            # snap=True：Agg 按像素对齐绘制，密集的降采样曲线重画快约 2.5 倍，外观几乎不变
+            plot_line(self.ax1, plot_data, sampling_rate=sampling_rate, linewidth=0.7, color=self.trace_color,
+                      snap=True)
+            self._ax1_plot_y = plot_data
+        else:
+            self.ax1.plot(np.arange(len(plot_data)) / sampling_rate, plot_data, linewidth=0.7, color=self.trace_color)
+            self._ax1_plot_y = None
         
         # 设置初始高亮区域
         self._set_initial_highlight_region(data, time_axis)
@@ -151,14 +169,18 @@ class BasePlot(FigureCanvas):
         # 设置轴范围和比例
         self._configure_axes(plot_data, time_axis)
         
-        # 创建SpanSelector
-        self._create_span_selector()
+        # 基线 I₀ 标记（如有）
+        self.draw_baseline_markers()
+        
+        # 鼠标交互（Full Data 与 Highlighted Region）
+        self._setup_interaction()
         
         # 调整布局
         self.fig.tight_layout(pad=0.5)
         self.fig.subplots_adjust(left=0.08, right=0.99, wspace=0.05)
         
         self.guard.throttled_draw(self)
+        self._emit_highlight_changed()
     
     def _reset_axes_labels(self):
         """重新设置轴标签和标题"""
@@ -197,12 +219,8 @@ class BasePlot(FigureCanvas):
         )
     
     def _plot_highlighted_region(self, data, time_axis):
-        """绘制高亮区域数据"""
-        highlighted_data = -data[self.highlight_min:self.highlight_max] if self.invert_data else data[self.highlight_min:self.highlight_max]
-        highlighted_data = self.data_cleaner.clean_data(highlighted_data)
-        highlighted_time = time_axis[self.highlight_min:self.highlight_max]
-        
-        self.ax2.plot(highlighted_time, highlighted_data, linewidth=0.7, color=MAIN_PLOT_COLOR)
+        """绘制高亮区域数据（带两侧上下文，见 _draw_ax2_trace）"""
+        self._draw_ax2_trace()
     
     def _plot_histogram(self):
         """绘制直方图"""
@@ -213,8 +231,9 @@ class BasePlot(FigureCanvas):
             highlighted_data, 
             bins=self.bins, 
             orientation='horizontal',
+            histtype='stepfilled',   # 一个填充形状代替 200 个矩形：外观相同，重画快得多
             alpha=0.7,
-                color=MAIN_PLOT_COLOR
+                color=self.trace_color
         )
         
         return counts, bins
@@ -227,9 +246,7 @@ class BasePlot(FigureCanvas):
         self.ax1.set_xlim(time_axis[0], time_axis[-1])
         self.ax1.set_ylim(y_min, y_max)
         
-        highlighted_time = time_axis[self.highlight_min:self.highlight_max]
-        if len(highlighted_time) > 0:
-            self.ax2.set_xlim(highlighted_time[0], highlighted_time[-1])
+        self.ax2.set_xlim(*self._ax2_view_range())
         
         # 修复：对于横向直方图，log_x 和 log_y 都控制 X 轴（count轴）
         # 只要任一启用，就使用对数刻度
@@ -253,16 +270,8 @@ class BasePlot(FigureCanvas):
                 self.plot_kde(highlighted_data)
     
     def _create_span_selector(self):
-        """创建SpanSelector"""
-        self.span_selector = SpanSelector(
-            self.ax1, 
-            self.on_select_span, 
-            'horizontal', 
-            useblit=True,
-            props=dict(alpha=0.3, facecolor='yellow'),
-            interactive=True, 
-            drag_from_anywhere=True
-        )
+        """（已不用）Full Data 的选区改由 RegionInteraction 的右键拖拽 / Shift+左键拖拽完成"""
+        self.span_selector = None
     
     def update_highlighted_plots(self):
         """更新高亮区域和直方图"""
@@ -306,16 +315,17 @@ class BasePlot(FigureCanvas):
                 self.ax3.set_ylim(-1, 1)
                 return
             
-            # 绘制高亮区域数据
-            self.ax2.plot(highlighted_time, highlighted_data, linewidth=0.7, color=MAIN_PLOT_COLOR)
+            # 绘制高亮区域数据（带两侧上下文）
+            self._draw_ax2_trace()
             
             # 绘制直方图
             counts, bins, _ = self.ax3.hist(
                 highlighted_data, 
                 bins=self.bins, 
                 orientation='horizontal',
+                histtype='stepfilled',
                 alpha=0.7,
-                color=MAIN_PLOT_COLOR
+                color=self.trace_color
             )
             
             # 修复：使用更宽松的对数刻度有效性检查
@@ -333,9 +343,8 @@ class BasePlot(FigureCanvas):
             
             # 不要设置 ax3 的 Y 轴为对数刻度，因为这会影响与 ax2 共享的 amplitude 轴
             
-            # 设置轴范围
-            if len(highlighted_time) > 0:
-                self.ax2.set_xlim(highlighted_time[0], highlighted_time[-1])
+            # 设置轴范围：选区两侧各留一段上下文
+            self.ax2.set_xlim(*self._ax2_view_range())
             
             if len(highlighted_data) > 0:
                 h_y_min, h_y_max = self.axis_calc.calculate_safe_ylim(highlighted_data)
@@ -345,6 +354,10 @@ class BasePlot(FigureCanvas):
                 # 绘制KDE曲线
                 if self.show_kde and len(highlighted_data) > 1:
                     self.plot_kde(highlighted_data)
+                    
+            # ax2 被清空后重建交互（准星、"全图"范围）
+            self._rebind_ax2()
+            self._emit_highlight_changed()
                     
         except Exception as e:
             print(f"Error in update_highlighted_plots: {e}")
@@ -399,6 +412,12 @@ class BasePlot(FigureCanvas):
         """处理用户在全数据图上选择的区域"""
         if self.guard.is_updating("cursor"):
             return
+        # 单击（没有拖动）时 SpanSelector 也会回调一个零宽度区间：忽略，避免选区塌成一个点
+        if self.data is None or (xmax - xmin) * self.sampling_rate < 2:
+            return
+        if getattr(self, '_baseline_pick', False):
+            self._finish_baseline_pick(xmin, xmax)
+            return
             
         try:
             min_idx = max(0, int(xmin * self.sampling_rate))
@@ -413,6 +432,357 @@ class BasePlot(FigureCanvas):
         except Exception as e:
             print(f"Error in on_select_span: {e}")
     
+    # ------------------------------------------------------------------
+    # 基线 I₀：在全数据图上拖选一段只有基线的时间窗
+    # ------------------------------------------------------------------
+    BASELINE_PICK_COLOR = "#1c7d57"
+
+    def start_baseline_pick(self):
+        if self.data is None or self._ax1_ctrl is None:
+            return False
+        self._baseline_pick = True
+        self._ax1_ctrl.select_color = self.BASELINE_PICK_COLOR
+        return True
+
+    def cancel_baseline_pick(self):
+        if not getattr(self, '_baseline_pick', False):
+            return
+        self._baseline_pick = False
+        self._restore_span_selector()
+
+    def _restore_span_selector(self):
+        if self._ax1_ctrl is not None:
+            self._ax1_ctrl.select_color = self.REGION_SELECT_COLOR
+        self.draw_idle()
+
+    def _finish_baseline_pick(self, xmin, xmax):
+        self._baseline_pick = False
+        self._restore_span_selector()
+        if self.data is None:
+            return
+        n = len(self.data)
+        i0 = max(0, int(round(xmin * self.sampling_rate)))
+        i1 = min(n, int(round(xmax * self.sampling_rate)))
+        samples = self.data[i0:i1]
+        if self.invert_data:
+            samples = -samples
+        dialog = self.parent_dialog
+        if dialog is not None and hasattr(dialog, 'on_baseline_window_picked'):
+            dialog.on_baseline_window_picked(i0 / self.sampling_rate, i1 / self.sampling_rate, samples)
+
+    def draw_baseline_markers(self):
+        """画出基线 I₀（虚线），按需把幅值轴换成相对 I₀ 的读数。
+
+        每次重画子图后都要调用（子图被 clear 后标记会消失）。
+        不改变任何坐标轴的范围：I₀ 在视图之外时只在边上标注。"""
+        from matplotlib.ticker import AutoLocator, ScalarFormatter
+        from .baseline import BASELINE_COLOR, OffsetLocator, relative_formatter
+
+        for a in getattr(self, '_baseline_artists', []):
+            try:
+                a.remove()
+            except Exception:
+                pass
+        self._baseline_artists = []
+
+        dialog = self.parent_dialog
+        model = getattr(dialog, 'baseline', None)
+        shared = getattr(dialog, 'shared_fit_data', None)
+        fits = shared.get_fits()[0] if shared is not None else []
+        r = model.resolve(fits) if model is not None else None
+        value = r[0] if r is not None else None
+        rel = bool(model is not None and model.relative_axis and value is not None)
+
+        hist_ax = getattr(self, 'ax', None)
+        if getattr(self, 'is_histogram_mode', False) and hist_ax is not None and hist_ax in self.fig.axes:
+            line_axes = [(hist_ax, 'x')]
+            fmt_axes = [(hist_ax, 'x')]
+        elif hasattr(self, 'ax1') and self.ax1 in self.fig.axes:
+            line_axes = [(self.ax1, 'y'), (self.ax2, 'y'), (self.ax3, 'y')]
+            fmt_axes = [(self.ax1, 'y'), (self.ax2, 'y')]   # ax3 与 ax2 共用 Y 轴
+        else:
+            return
+
+        style = dict(color=BASELINE_COLOR, linestyle=(0, (4, 3)), linewidth=1.0, zorder=12)
+        for ax, which in line_axes:
+            if value is None:
+                break
+            xlim, ylim = ax.get_xlim(), ax.get_ylim()
+            if which == 'x':
+                line = ax.axvline(value, **style)
+                lo, hi = sorted(xlim)
+            else:
+                line = ax.axhline(value, **style)
+                lo, hi = sorted(ylim)
+            ax.set_xlim(xlim)
+            ax.set_ylim(ylim)
+            self._baseline_artists.append(line)
+            if ax is getattr(self, 'ax3', None):
+                continue
+            # 标注
+            inside = lo <= value <= hi
+            if which == 'x':
+                if inside:
+                    txt = ax.annotate("I₀", xy=(value, 1.0), xycoords=('data', 'axes fraction'),
+                                      xytext=(3, -12), textcoords='offset points',
+                                      fontsize=8, color=BASELINE_COLOR)
+                else:
+                    left = value < lo
+                    txt = ax.annotate(("◀ " if left else "") + f"I₀ = {value:.4g}" + ("" if left else " ▶"),
+                                      xy=(0.0 if left else 1.0, 0.97), xycoords='axes fraction',
+                                      ha='left' if left else 'right', va='top', fontsize=8, color=BASELINE_COLOR)
+            else:
+                if inside:
+                    txt = ax.annotate("I₀", xy=(0.0, value), xycoords=('axes fraction', 'data'),
+                                      xytext=(3, 2), textcoords='offset points',
+                                      fontsize=8, color=BASELINE_COLOR)
+                else:
+                    below = value < lo
+                    txt = ax.annotate(f"I₀ = {value:.4g} " + ("▼" if below else "▲"),
+                                      xy=(0.995, 0.02 if below else 0.98), xycoords='axes fraction',
+                                      ha='right', va='bottom' if below else 'top', fontsize=8, color=BASELINE_COLOR)
+            self._baseline_artists.append(txt)
+
+        # 来源为时间窗时，在全数据图上标出该时间窗
+        if (model is not None and model.mode == 'fixed' and model.window is not None
+                and hasattr(self, 'ax1') and self.ax1 in self.fig.axes):
+            t0, t1 = model.window
+            xlim = self.ax1.get_xlim()
+            span = self.ax1.axvspan(t0, t1, color=self.BASELINE_PICK_COLOR, alpha=0.15, zorder=0)
+            self.ax1.set_xlim(xlim)
+            self._baseline_artists.append(span)
+
+        # 幅值轴：相对 I₀ 的读数（只换刻度位置和文字，不改数据）
+        for ax, which in fmt_axes:
+            axis = ax.xaxis if which == 'x' else ax.yaxis
+            scale = ax.get_xscale() if which == 'x' else ax.get_yscale()
+            set_label = ax.set_xlabel if which == 'x' else ax.set_ylabel
+            label = (ax.get_xlabel() if which == 'x' else ax.get_ylabel()).replace(" − I₀", "")
+            if rel and scale == 'linear':
+                axis.set_major_locator(OffsetLocator(value))
+                axis.set_major_formatter(relative_formatter(value))
+                set_label(f"{label} − I₀")
+                ax._npa_rel_axis = True
+            elif getattr(ax, '_npa_rel_axis', False):
+                axis.set_major_locator(AutoLocator())
+                axis.set_major_formatter(ScalarFormatter())
+                set_label(label)
+                ax._npa_rel_axis = False
+
+    # ------------------------------------------------------------------
+    # 高亮区域的选择与细调
+    # ------------------------------------------------------------------
+    CONTEXT_FRACTION = 0.5      # Highlighted Region 中选区两侧各显示选区宽度的这一比例
+    CONTEXT_COLOR = "#b8bec6"
+
+    def _ax2_view_range(self):
+        """Highlighted Region 的显示范围（时间）：选区 ± 上下文"""
+        n = len(self.data) if self.data is not None else 0
+        if n == 0:
+            return (0.0, 1.0)
+        w = max(1, self.highlight_max - self.highlight_min)
+        pad = int(round(w * self.CONTEXT_FRACTION))
+        a = max(0, self.highlight_min - pad)
+        b = min(n - 1, self.highlight_max + pad)
+        if b <= a:
+            b = min(n - 1, a + 1)
+        return (a / self.sampling_rate, b / self.sampling_rate)
+
+    def _draw_ax2_trace(self):
+        """选区用曲线颜色画，两侧上下文用浅灰画，选区背景淡黄。直方图仍只用选区内的数据。"""
+        from core.plot_decimation import plot_line
+        n = len(self.data)
+        w = max(1, self.highlight_max - self.highlight_min)
+        pad = int(round(w * self.CONTEXT_FRACTION))
+        a = max(0, self.highlight_min - pad)
+        b = min(n, self.highlight_max + pad)
+        sign = -1.0 if self.invert_data else 1.0
+        fs = self.sampling_rate
+
+        def seg(i0, i1, **kw):
+            if i1 - i0 < 2:
+                return
+            y = self.data_cleaner.clean_data(sign * self.data[i0:i1])
+            if y is None or len(y) != i1 - i0:
+                # 清理后长度变化（去掉了 NaN）时退回普通绘制
+                t = np.arange(i0, i0 + (0 if y is None else len(y))) / fs
+                if y is not None and len(y):
+                    self.ax2.plot(t, y, **kw)
+                return
+            plot_line(self.ax2, y, time_data=np.arange(i0, i1) / fs, sampling_rate=fs, snap=True, **kw)
+
+        seg(a, self.highlight_min + 1, linewidth=0.6, color=self.CONTEXT_COLOR)
+        seg(self.highlight_max - 1, b, linewidth=0.6, color=self.CONTEXT_COLOR)
+        seg(self.highlight_min, self.highlight_max, linewidth=0.7, color=self.trace_color)
+        self.ax2.axvspan(self.highlight_min / fs, self.highlight_max / fs,
+                         color='#fff3b0', alpha=0.45, zorder=0, lw=0)
+
+    def set_region_times(self, t0, t1):
+        """按时间设置高亮区域（Start / End 输入框、Highlighted Region 拖选共用）"""
+        if self.data is None or len(self.data) == 0:
+            return
+        if t1 < t0:
+            t0, t1 = t1, t0
+        n = len(self.data)
+        i0 = max(0, min(int(round(t0 * self.sampling_rate)), n - 2))
+        i1 = max(i0 + 2, min(int(round(t1 * self.sampling_rate)), n))
+        if (i0, i1) == (self.highlight_min, self.highlight_max):
+            return
+        self._update_span(i0, i1)
+
+    def _emit_highlight_changed(self):
+        if self.data is not None and len(self.data):
+            self.highlight_changed.emit(self.highlight_min / self.sampling_rate,
+                                        self.highlight_max / self.sampling_rate)
+
+    # ---- Full Data 图的缩放 / 平移 ----
+
+    # ------------------------------------------------------------------
+    # 鼠标交互（与主界面相同的缩放 / 平移，另加右键拖拽选区）
+    # ------------------------------------------------------------------
+    REGION_SELECT_COLOR = "#f2b705"
+
+    def _full_data_axes_ok(self):
+        return (not getattr(self, 'is_histogram_mode', False) and self.data is not None
+                and hasattr(self, 'ax1') and self.ax1 in self.fig.axes)
+
+    def _data_time_range(self):
+        return (0.0, (len(self.data) - 1) / self.sampling_rate)
+
+
+    def _setup_interaction(self):
+        """plot_data 之后调用：为 Full Data 和 Highlighted Region 各建一个交互控制器"""
+        if getattr(self, 'is_histogram_mode', False) or self.data is None:
+            return
+        from .plot_interaction import AxisView, RegionInteraction
+        if self._ax1_ctrl is None:
+            self._ax1_ctrl = RegionInteraction(AxisView(self, self.ax1), on_select=self._on_drag_select,
+                                               color=self.REGION_SELECT_COLOR)
+            self._ax2_ctrl = RegionInteraction(AxisView(self, self.ax2), on_select=self._on_drag_select,
+                                               can_pan=self._can_pan_ax2, after_reset=self._reset_ax2_y,
+                                               color=self.REGION_SELECT_COLOR)
+            toolbar = getattr(self.parent_dialog, 'plot_toolbar', None)
+            for c in (self._ax1_ctrl, self._ax2_ctrl):
+                c.set_toolbar(toolbar)
+        if getattr(self, '_baseline_pick', False):
+            self._ax1_ctrl.select_color = self.BASELINE_PICK_COLOR
+        lo, hi = self._data_time_range()
+        self._ax1_ctrl.rebind(lo, hi)
+        # ax1.clear() 会清掉坐标轴回调：重新连接自动 Y
+        self.ax1.callbacks.connect('xlim_changed', self._on_ax1_xlim_changed)
+        self._apply_ax1_auto_y()
+        self._rebind_ax2()
+
+    def _rebind_ax2(self):
+        if self._ax2_ctrl is None or self.data is None:
+            return
+        self._ax2_ctrl.rebind(*self._ax2_view_range())
+
+    def _can_pan_ax2(self, event):
+        """在 cursor 线附近按下时不平移，交给 cursor 拖动"""
+        cm = getattr(self, 'cursor_manager', None)
+        try:
+            return cm is None or cm._find_cursor_near_click(event) is None
+        except Exception:
+            return True
+
+    def _reset_ax2_y(self):
+        """Highlighted Region 双击恢复后：Y 回到按选区数据计算的范围（与直方图共用 Y 轴）"""
+        if self.data is None:
+            return
+        seg = self.data[self.highlight_min:self.highlight_max]
+        seg = -seg if self.invert_data else seg
+        seg = self.data_cleaner.clean_data(seg)
+        if seg is not None and len(seg):
+            lo, hi = self.axis_calc.calculate_safe_ylim(seg)
+            self.ax2.set_ylim(lo, hi)
+        self.draw_idle()
+
+    def _on_ax1_xlim_changed(self, ax):
+        try:
+            self._apply_ax1_auto_y()
+        except Exception as e:
+            print(f"Full Data auto Y failed: {e}")
+
+    def _apply_ax1_auto_y(self):
+        """Full Data 的 Y 自动贴合当前可见范围内的数据（与主界面相同）；Shift+滚轮后为手动"""
+        from .plot_interaction import visible_range, padded_ylim
+        if self._ax1_ctrl is None or self._ax1_plot_y is None:
+            return
+        if self.ax1 in self._ax1_ctrl.manual_y_axes:
+            return
+        x0, x1 = self.ax1.get_xlim()
+        rng = visible_range(self._ax1_plot_y, self.sampling_rate, x0, x1)
+        if rng is not None:
+            self.ax1.set_ylim(padded_ylim(*rng))
+
+    def _on_drag_select(self, t0, t1):
+        """右键拖拽 / Shift+左键拖拽选出的时间段：拾取基线时为基线窗，否则为新的高亮区域"""
+        if self.data is None or (t1 - t0) * self.sampling_rate < 2:
+            return
+        if getattr(self, '_baseline_pick', False):
+            self._finish_baseline_pick(t0, t1)
+            return
+        self.set_region_times(t0, t1)
+
+    def _set_full_data_xlim(self, x0, x1):
+        lo, hi = self._data_time_range()
+        span = min(max(x1 - x0, 20.0 / self.sampling_rate), hi - lo if hi > lo else 1.0)
+        x0 = min(max(x0, lo), hi - span)
+        self.ax1.set_xlim(x0, x0 + span)
+        self.draw_idle()
+
+    def wheelEvent(self, event):
+        """触控板左右滑动：平移 Full Data 或 Highlighted Region（matplotlib 只处理上下滚动）"""
+        try:
+            d = event.angleDelta()
+            pd = event.pixelDelta()
+            horizontal = abs(d.x()) > abs(d.y()) or (not pd.isNull() and abs(pd.x()) > abs(pd.y()))
+            if horizontal and self._full_data_axes_ok():
+                x, y = self.mouseEventCoords(event.position())
+                for ax, ctrl in ((self.ax1, self._ax1_ctrl), (self.ax2, self._ax2_ctrl)):
+                    if ctrl is None or not ax.bbox.contains(x, y):
+                        continue
+                    x0, x1 = ax.get_xlim()
+                    width_px = ax.bbox.width / max(self.device_pixel_ratio, 1.0)
+                    if not pd.isNull() and width_px > 0:
+                        shift = -pd.x() * (x1 - x0) / width_px     # 跟随手指
+                    else:
+                        shift = -max(-2.0, min(2.0, d.x() / 120.0)) * 0.08 * (x1 - x0)
+                    import time as _t
+                    if _t.time() - ctrl.last_history_push_time > 0.4:
+                        ctrl.push_view_history()
+                    if ax is self.ax1:
+                        self._set_full_data_xlim(x0 + shift, x1 + shift)
+                    else:
+                        ax.set_xlim(x0 + shift, x1 + shift)
+                        self.draw_idle()
+                    event.accept()
+                    return
+        except Exception as e:
+            print(f"wheel pan failed: {e}")
+        super().wheelEvent(event)
+
+    def zoom_to_region(self):
+        """Full Data 图缩放到选区（两侧各留选区宽度）；可右键单击撤销"""
+        if not self._full_data_axes_ok():
+            return
+        if self._ax1_ctrl is not None:
+            self._ax1_ctrl.push_view_history()
+        t0, t1 = self.highlight_min / self.sampling_rate, self.highlight_max / self.sampling_rate
+        w = max(t1 - t0, 20.0 / self.sampling_rate)
+        self._set_full_data_xlim(t0 - w, t1 + w)
+
+    def full_view(self):
+        if not self._full_data_axes_ok():
+            return
+        if self._ax1_ctrl is not None:
+            self._ax1_ctrl.reset_full_view()
+        else:
+            lo, hi = self._data_time_range()
+            self.ax1.set_xlim(lo, hi)
+            self.draw_idle()
+
     def _delayed_span_update(self):
         """延时更新span选择器的改变"""
         if self.pending_span:

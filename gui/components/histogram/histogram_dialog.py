@@ -20,6 +20,7 @@ from .export_tools import IntegratedDataExporter, ImageClipboardManager, Histogr
 # from .popup_cursor_manager import PopupCursorManager  # 不再需要，功能已集成到cursor_info_panel
 from .dialog_config import DialogConfig, UITexts
 from .state_label import StateLabelDialog
+from .baseline import HistogramBaseline, estimate_level
 
 
 class HistogramDialog(QDialog):
@@ -53,6 +54,12 @@ class HistogramDialog(QDialog):
         # 数据管理
         self.data_manager = HistogramDataManager(self)
         self.shared_fit_data = FitDataManager()
+        
+        # 台阶分析的基线 I₀（拟合变化或基线设置变化时刷新 Δμ、标签和标记）
+        self.baseline = HistogramBaseline(self)
+        self._baseline_refresh_pending = False
+        self.baseline.changed.connect(self._schedule_baseline_refresh)
+        self.shared_fit_data.listeners.append(self._schedule_baseline_refresh)
         
         # 导出器
         self.exporter = HistogramExporter(self)
@@ -97,6 +104,26 @@ class HistogramDialog(QDialog):
         # 初始化cursor manager与plot canvas的关联 - 不再需要
         # self.popup_cursor_manager.set_plot_widget(self.plot_canvas)
         
+        # 基线 I₀
+        panel = self.fit_info_panel
+        panel.baseline_auto_requested.connect(self.on_baseline_auto)
+        panel.baseline_window_requested.connect(self.on_baseline_window)
+        panel.baseline_cursor_requested.connect(self.on_baseline_cursor)
+        panel.baseline_lock_requested.connect(self.on_baseline_lock)
+        panel.baseline_value_entered.connect(self.on_baseline_value)
+        panel.baseline_relative_toggled.connect(self.baseline.set_relative_axis)
+        panel.baseline_from_fit_requested.connect(self.on_baseline_from_fit)
+        panel.items_changed.connect(self._schedule_baseline_refresh)
+        
+        # 高亮区域：Start / End 输入框、Full Data 缩放
+        hc = self.histogram_control
+        hc.region_times_edited.connect(self.on_region_times_edited)
+        hc.zoom_to_region_requested.connect(self.plot_canvas.zoom_to_region)
+        hc.full_view_requested.connect(self.plot_canvas.full_view)
+        self.plot_canvas.highlight_changed.connect(self._on_highlight_changed)
+        # Invert 的状态由本对话框自己记录（控制器的处理函数可能先于这里修改画布状态）
+        self._baseline_inverted = bool(self.histogram_control.invert_data_check.isChecked())
+        
         # 连接cursor可见性切换信号
         if hasattr(self, 'cursor_info_panel'):
             self.cursor_info_panel.toggle_cursors_visibility_requested.connect(self.on_toggle_cursors_visibility)
@@ -111,10 +138,12 @@ class HistogramDialog(QDialog):
     
     def load_file(self):
         """文件加载（委托给控制器）"""
+        self._reset_baseline()
         self.controller.load_file()
         
     def set_data(self, data, sampling_rate=None):
         """设置数据（外部调用接口）"""
+        self._reset_baseline()
         self.data_manager.set_data(data, sampling_rate)
         self.file_channel_control.set_sampling_rate(self.data_manager.sampling_rate)
         
@@ -134,6 +163,8 @@ class HistogramDialog(QDialog):
     
     def on_channel_changed(self, channel_name):
         """通道变化处理（委托给控制器）"""
+        if channel_name != getattr(self.data_manager, 'selected_channel', None):
+            self._reset_baseline()
         self.controller.on_channel_changed(channel_name)
     
     def on_sampling_rate_changed(self, value):
@@ -173,6 +204,9 @@ class HistogramDialog(QDialog):
     
     def on_invert_data_changed(self, enabled):
         """数据取反变化处理"""
+        if bool(enabled) != self._baseline_inverted:
+            self._baseline_inverted = bool(enabled)
+            self.baseline.on_invert_toggled()   # 固定的 I₀ 随显示坐标一起取反
         self.controller.on_invert_data_changed(enabled)
     
     def on_tab_changed(self, index):
@@ -305,10 +339,10 @@ class HistogramDialog(QDialog):
     def on_copy_fit_info(self):
         """复制拟合信息处理"""
         try:
-            if self.tab_widget.currentIndex() == 1 and hasattr(self.subplot3_canvas, 'fit_info_str'):
-                success, message = self.exporter.copy_fit_info_to_clipboard(
-                    self.subplot3_canvas.fit_info_str
-                )
+            fm = getattr(self.subplot3_canvas, 'fitting_manager', None)
+            if fm is not None and fm.gaussian_fits:
+                fm.update_fit_info_string()
+                success, message = self.exporter.copy_fit_info_to_clipboard(fm.fit_info_str)
                 self.status_bar.showMessage(message if success else f"Copy failed: {message}")
             else:
                 self.status_bar.showMessage("No fit information available")
@@ -511,7 +545,7 @@ class HistogramDialog(QDialog):
                     # 更新按钮文本
                     if hasattr(self, 'cursor_info_panel'):
                         self.cursor_info_panel.update_visibility_button_text(visibility)
-                    if hasattr(self.popup_cursor_manager, 'toggle_visibility_btn'):
+                    if hasattr(getattr(self, 'popup_cursor_manager', None), 'toggle_visibility_btn'):
                         self.popup_cursor_manager.toggle_visibility_btn.setText("Hide" if visibility else "Show")
                 
         except Exception as e:
@@ -834,6 +868,125 @@ class HistogramDialog(QDialog):
             self.state_label_dialog.raise_()
             self.state_label_dialog.activateWindow()
 
+    # ================ 基线 I₀ ================
+    
+    def on_region_times_edited(self, t0, t1):
+        self.plot_canvas.set_region_times(t0, t1)
+        if self.tab_widget.currentIndex() == 1:
+            self._update_subplot3_histogram(restore_fits=False)
+    
+    def _on_highlight_changed(self, t0, t1):
+        data = self.plot_canvas.data
+        total = (len(data) - 1) / self.plot_canvas.sampling_rate if data is not None and len(data) else None
+        self.histogram_control.set_region_times(t0, t1, total)
+    
+    def _schedule_baseline_refresh(self):
+        if not self._baseline_refresh_pending:
+            self._baseline_refresh_pending = True
+            from PyQt6.QtCore import QTimer
+            QTimer.singleShot(0, self.refresh_baseline)
+    
+    def _current_fits(self):
+        return self.shared_fit_data.get_fits()[0] if self.shared_fit_data else []
+    
+    def refresh_baseline(self):
+        """按当前基线设置和拟合刷新：面板中的 I₀ 与 Δμ、拟合标签、图上的 I₀ 标记和相对坐标"""
+        self._baseline_refresh_pending = False
+        try:
+            fits = self._current_fits()
+            resolved = self.baseline.resolve(fits)
+            if hasattr(self, 'fit_info_panel'):
+                self.fit_info_panel.apply_baseline(self.baseline.describe(fits), self.baseline.mode,
+                                                   self.baseline.relative_axis, resolved, fits)
+            fm = getattr(getattr(self, 'subplot3_canvas', None), 'fitting_manager', None)
+            if fm is not None:
+                fm.refresh_labels()
+            for canvas in (getattr(self, 'plot_canvas', None), getattr(self, 'subplot3_canvas', None)):
+                if canvas is not None and hasattr(canvas, 'draw_baseline_markers'):
+                    canvas.draw_baseline_markers()
+                    canvas.draw_idle()
+        except Exception as e:
+            print(f"Error refreshing baseline: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def _reset_baseline(self):
+        """换文件 / 换通道：基线回到自动"""
+        if hasattr(self, 'plot_canvas'):
+            self.plot_canvas.cancel_baseline_pick()
+        if hasattr(self, 'fit_info_panel'):
+            self.fit_info_panel.set_baseline_pick_active(False)
+        self.baseline.reset()
+    
+    def on_baseline_auto(self):
+        self.plot_canvas.cancel_baseline_pick()
+        self.fit_info_panel.set_baseline_pick_active(False)
+        self.baseline.set_auto()
+        self.status_bar.showMessage("Baseline: automatic (fit closest to 0)")
+    
+    def on_baseline_window(self):
+        if getattr(self.plot_canvas, '_baseline_pick', False):
+            self.plot_canvas.cancel_baseline_pick()
+            self.fit_info_panel.set_baseline_pick_active(False)
+            self.status_bar.showMessage("Baseline window selection cancelled")
+            return
+        if self.plot_canvas.data is None:
+            self.fit_info_panel.set_baseline_pick_active(False)
+            self.status_bar.showMessage("Load data first")
+            return
+        self.tab_widget.setCurrentIndex(0)
+        if self.plot_canvas.start_baseline_pick():
+            self.fit_info_panel.set_baseline_pick_active(True)
+            self.status_bar.showMessage(
+                "Drag on the Full Data plot over a stretch that is baseline only "
+                "(the highlighted region stays unchanged). Click Cancel to abort.")
+    
+    def on_baseline_window_picked(self, t0, t1, samples):
+        self.fit_info_panel.set_baseline_pick_active(False)
+        try:
+            mu, se, sigma, n = estimate_level(samples)
+        except ValueError as e:
+            self.status_bar.showMessage(f"Baseline window: {e}")
+            return
+        self.baseline.set_fixed(mu, se, f"window {t0:.3f}–{t1:.3f} s", window=(t0, t1), sigma=sigma)
+        self.status_bar.showMessage(
+            f"Baseline from {t0:.3f}–{t1:.3f} s: I₀ = {mu:.6g} ± {se:.2g} (σ = {sigma:.3g}, {n} samples)")
+    
+    def on_baseline_cursor(self):
+        canvas = self.get_current_canvas()
+        cursors = list(getattr(canvas, 'cursors', []) or [])
+        cursor = getattr(canvas, 'selected_cursor', None)
+        if cursor is None and len(cursors) == 1:
+            cursor = cursors[0]
+        if cursor is None:
+            self.status_bar.showMessage("Baseline: select a cursor first (or add one and drag it to the baseline)")
+            return
+        value = float(cursor['y_position'])
+        self.baseline.set_fixed(value, None, f"cursor {cursor.get('id', '')}".strip())
+        self.status_bar.showMessage(f"Baseline set from cursor: I₀ = {value:.6g} "
+                                    "(σ₀ unknown, so Δ std is not computed)")
+    
+    def on_baseline_lock(self):
+        if self.baseline.lock(self._current_fits()):
+            self.status_bar.showMessage("Baseline locked; it stays fixed when the region or fits change")
+        else:
+            self.status_bar.showMessage("Baseline: no automatic value to lock (fit a level first)")
+    
+    def on_baseline_value(self, value, sigma=None):
+        self.baseline.set_fixed(value, None, "manual", sigma=sigma)
+        msg = f"Baseline set manually: I₀ = {value:.6g}"
+        msg += f", σ₀ = {sigma:.4g}" if sigma is not None else " (σ₀ unknown; enter 'I₀ ± σ₀' to get Δ std)"
+        self.status_bar.showMessage(msg)
+    
+    def on_baseline_from_fit(self, fit_index):
+        fits = self._current_fits()
+        k = fit_index - 1
+        if not (0 <= k < len(fits)):
+            return
+        from .baseline import fit_mu, fit_mu_se, fit_sigma
+        self.baseline.set_fixed(fit_mu(fits[k]), fit_mu_se(fits[k]), f"G{fit_index}", sigma=fit_sigma(fits[k]))
+        self.status_bar.showMessage(f"Baseline set from fit G{fit_index}")
+    
     def closeEvent(self, event):
         """关闭 Histogram 对话框时连带关闭关联的 State Label 窗口"""
         if hasattr(self, 'state_label_dialog') and self.state_label_dialog is not None:

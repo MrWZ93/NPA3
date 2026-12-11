@@ -11,7 +11,7 @@ import numpy as np
 from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
                             QTabWidget, QLabel, QLineEdit, QPushButton, QFileDialog, 
                             QListWidget, QListWidgetItem, QSplitter, QMessageBox,
-                            QDialog, QApplication, QFormLayout, QSpinBox, QToolBar,
+                            QDialog, QApplication, QFormLayout, QSpinBox, QDoubleSpinBox, QToolBar,
                             QMenu, QSizePolicy, QFrame, QFileIconProvider, QStyle,
                             QScrollArea, QStackedWidget)
 from PyQt6.QtGui import QFont, QIcon, QAction, QPainter, QPixmap, QColor, QPen, QKeySequence, QShortcut
@@ -23,6 +23,7 @@ from PyQt6.QtCore import Qt, QDir, QSize, QFileInfo, QTimer, QPointF
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
 from core.data_processor import FileDataProcessor
+from core.lda_recording import LdaRecording
 from core.data_visualizer import DataVisualizer
 from core.figure_exporter import (
     FigureExportConfig,
@@ -798,7 +799,8 @@ class FileExplorerApp(QMainWindow):
         self.data_processor.max_data_channels = 2 if limit_two else None
         self.viz_controls_tab.limit_channels_check.toggled.connect(self.on_limit_channels_toggled)
 
-        self.viz_controls_tab.apply_channel_button.clicked.connect(self.apply_channel_selection)
+        self.viz_controls_tab.channel_list.itemSelectionChanged.connect(self._remember_channel_selection)
+        self.viz_controls_tab.channel_selection_changed.connect(self.apply_channel_selection)
         self.viz_controls_tab.view_window_requested.connect(self.visualizer.controller.set_view_window)
         
         # 连接可视化器的通道更新信号到控制面板
@@ -873,27 +875,36 @@ class FileExplorerApp(QMainWindow):
 
         self.details_tab.update_info(info)
 
-        sampling_rate = None
-        if not is_processed:
-            for key, value in info.items():
-                if "Sampling Rate" in key:
-                    try:
-                        if isinstance(value, str):
-                            rate_str = value.split()[0]
-                            sampling_rate = float(rate_str)
-                        elif isinstance(value, (int, float)):
-                            sampling_rate = float(value)
-                        print(f"Found sampling rate: {sampling_rate} Hz")
-                        self.viz_controls_tab.sampling_rate_input.setValue(sampling_rate)
-                        break
-                    except Exception as e:
-                        print(f"Error extracting sampling rate: {str(e)}")
+        rate_input = self.viz_controls_tab.sampling_rate_input
+        sampling_rate = rate_input.value()
+        if "Sampling Rate" in info:
+            # The next plot uses the new file. Avoid redrawing the previous one.
+            blocked = rate_input.blockSignals(True)
+            sampling_rate = self.data_processor.sampling_rate
+            rate_input.setValue(sampling_rate)
+            rate_input.blockSignals(blocked)
+
+        if isinstance(data, dict):
+            signals = [name for name in data if name.lower() != "time"] or list(data)
+            available = signals
+            defaults = signals
+            if isinstance(data, LdaRecording):
+                available = [*signals, *data.positions]
+                defaults = signals[:2]
+            preferences = self.config_manager.config.get("channel_visibility", {})
+            selected = [name for name in available
+                        if preferences.get(self._visibility_key(data, name), name in defaults)] or defaults
+            self.viz_controls_tab.selected_channels = selected.copy()
+            self.visualizer.visible_channels = selected
+        else:
+            self.viz_controls_tab.selected_channels = []
+            self.visualizer.visible_channels = []
 
         title = os.path.basename(file_path) + (" (Processed)" if is_processed else "")
         self.visualizer.plot_data(
             data,
             title=title,
-            sampling_rate=sampling_rate or self.viz_controls_tab.sampling_rate_input.value()
+            sampling_rate=sampling_rate
         )
         self.update_channel_selector(data)
 
@@ -916,7 +927,7 @@ class FileExplorerApp(QMainWindow):
         # Get channel names
         channels = []
         if isinstance(self.visualizer.data, dict):
-            channels = list(self.visualizer.data.keys())
+            channels = [ch for ch in self.visualizer.data.keys() if ch.lower() != "time"]
         elif isinstance(self.visualizer.data, np.ndarray) and self.visualizer.data.ndim == 2:
             channels = [f"Channel {i+1}" for i in range(self.visualizer.data.shape[1])]
         
@@ -936,10 +947,17 @@ class FileExplorerApp(QMainWindow):
         form_layout.setSpacing(12)  # 增加间距
         height_widgets = {}
         
+        hint = QLabel("Relative height of each plot. You can also drag the gap\n"
+                      "between two plots on the main view.")
+        hint.setStyleSheet("color: #6b7480;")
+        form_layout.addRow(hint)
         for channel in channels:
-            spin = QSpinBox()
-            spin.setRange(1, 10)
-            spin.setValue(current_heights.get(channel, 1))
+            # 拖动分隔条得到的是小数比例，因此用 QDoubleSpinBox
+            spin = QDoubleSpinBox()
+            spin.setRange(0.1, 10.0)
+            spin.setDecimals(2)
+            spin.setSingleStep(0.25)
+            spin.setValue(float(current_heights.get(channel, 1)))
             form_layout.addRow(channel + ":", spin)
             height_widgets[channel] = spin
         
@@ -968,12 +986,13 @@ class FileExplorerApp(QMainWindow):
             for channel, widget in height_widgets.items():
                 self.visualizer.set_subplot_height(channel, widget.value())
             
-            # Redraw with new heights
-            self.visualizer.plot_data(
-                self.visualizer.data,
-                title=self.visualizer.fig._suptitle.get_text() if hasattr(self.visualizer.fig, "_suptitle") and self.visualizer.fig._suptitle else "Data",
-                sampling_rate=self.visualizer.sampling_rate
-            )
+            # 只调整子图布局，不重新绘制（保留当前缩放范围）
+            if not self.visualizer.apply_subplot_heights():
+                self.visualizer.plot_data(
+                    self.visualizer.original_data,
+                    title=self.visualizer.current_title,
+                    sampling_rate=self.visualizer.sampling_rate
+                )
             
             # 更新状态栏
             self.statusBar.showMessage("Subplot heights updated")
@@ -1094,9 +1113,6 @@ class FileExplorerApp(QMainWindow):
             title=f"{os.path.basename(self.current_file_path)} (After {operation_display})",
             sampling_rate=self.viz_controls_tab.sampling_rate_input.value()
         )
-        
-        self.visualizer.data = processed_data
-        self.visualizer.original_data = processed_data
         
         self.update_channel_selector(processed_data)
         
@@ -1236,8 +1252,6 @@ class FileExplorerApp(QMainWindow):
             and os.path.isfile(self.current_file_path)
             and not has_unsaved_processing
         ):
-            self.visualizer.visible_channels = []
-            self.viz_controls_tab.selected_channels = []
             self._load_timeseries_file(self.current_file_path, is_processed=self._current_is_processed)
             return
 
@@ -1280,7 +1294,9 @@ class FileExplorerApp(QMainWindow):
         channels = []
         
         # 获取通道名称
-        if isinstance(data, dict):
+        if isinstance(data, LdaRecording):
+            channels = [name for name in data if name != "Time"]
+        elif isinstance(data, dict):
             # 如果数据是字典，则直接使用键作为通道名
             channels = list(data.keys())
         elif isinstance(data, np.ndarray) and data.ndim == 2:
@@ -1295,10 +1311,28 @@ class FileExplorerApp(QMainWindow):
         self.processing_tab.set_channel_data(data)
         self.processing_tab.refresh_channel_dependent_params()
     
-    def apply_channel_selection(self):
+    @staticmethod
+    def _visibility_key(data, name):
+        if isinstance(data, LdaRecording):
+            # The same LDA channel can be recorded in pA or nA.
+            return "lda/" + name.rsplit(" (", 1)[0]
+        return "trace/" + name
+
+    def _remember_channel_selection(self):
+        tab = self.viz_controls_tab
+        selected = {item.text() for item in tab.channel_list.selectedItems()}
+        data = self.visualizer.original_data
+        if not selected or not isinstance(data, dict):
+            return
+        tab.selected_channels = [name for name in tab.available_channels if name in selected]
+        preferences = dict(self.config_manager.config.get("channel_visibility", {}))
+        for name in tab.available_channels:
+            preferences[self._visibility_key(data, name)] = name in selected
+        self.config_manager.update_config("channel_visibility", preferences)
+
+    def apply_channel_selection(self, selected_channels):
         """应用通道选择更改"""
         if hasattr(self, 'visualizer'):
-            selected_channels = self.viz_controls_tab.selected_channels
             self.visualizer.set_visible_channels(selected_channels)
             
             # 更新状态栏
@@ -1310,6 +1344,10 @@ class FileExplorerApp(QMainWindow):
     def _analysis_data(self):
         """传给各分析对话框的数据：去掉 "Time" 时间轴通道，只保留真正的数据通道"""
         data = self.visualizer.data
+        original = self.visualizer.original_data
+        if isinstance(original, LdaRecording):
+            signals = {k: v for k, v in data.items() if k in original and k != "Time"}
+            return original.with_signals(signals)
         if isinstance(data, dict):
             channels = {k: v for k, v in data.items() if str(k).lower() != "time"}
             if channels:

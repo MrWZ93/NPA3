@@ -93,8 +93,9 @@ class HistogramPlot(BasePlot):
         if event.button == 3:  # 右键
             # 只在Main View模式下处理右键菜单
             if not self.is_histogram_mode:
-                # 检查是否在ax2或ax3中点击
-                if event.inaxes == self.ax2 or event.inaxes == self.ax3:
+                # 只在右侧 Histogram (ax3) 中右键添加 cursor；Highlighted Region (ax2) 中右键
+                # 用于撤销视图 / 右键拖拽选区（与主界面的操作一致）
+                if event.inaxes == self.ax3:
                     # 直接添加cursor，无需弹出菜单
                     self._add_cursor_at_position_directly(event)
     
@@ -230,7 +231,7 @@ class HistogramPlot(BasePlot):
             
             # 绘制直方图
             self.hist_counts, self.hist_bin_edges, _ = self.ax.hist(
-                cleaned_data, bins=bins, alpha=0.7, density=False, color=MAIN_PLOT_COLOR
+                cleaned_data, bins=bins, alpha=0.7, density=False, color=self.trace_color
             )
             
             # 计算bin中心点
@@ -297,6 +298,9 @@ class HistogramPlot(BasePlot):
             if hasattr(self.cursor_manager, 'cursors') and self.cursor_manager.cursors:
                 self.refresh_cursors_for_histogram_mode()
             
+            # 基线 I₀ 标记（如有）
+            self.draw_baseline_markers()
+            
             # 调整布局
             self.fig.tight_layout(pad=1.0)
             
@@ -327,6 +331,9 @@ class HistogramPlot(BasePlot):
 
         # 处理主视图subplot3中的拟合显示
         self._update_ax3_fit_display()
+        
+        # 基线 I₀ 标记（子图被清空后重画）
+        self.draw_baseline_markers()
     
     def _update_ax3_fit_display(self):
         """更新ax3中的拟合曲线显示"""

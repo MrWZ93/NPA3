@@ -28,7 +28,7 @@ from matplotlib.widgets import SpanSelector
 from core.data_processor import FileDataProcessor
 from core.plot_decimation import plot_line
 from utils.config_manager import ConfigManager
-from gui.styles import UI, MAIN_PLOT_PALETTE, MAIN_PLOT_GRID_COLOR, dialog_style
+from gui.styles import UI, MAIN_PLOT_GRID_COLOR, COMPARE_PALETTE, trace_color, dialog_style
 
 from .psd_core import (WINDOWS, band_rms, default_nperseg, segment_count,
                        unit_from_channel_name)
@@ -36,8 +36,9 @@ from .psd_worker import (PSDWorker, export_psd_to_csv, export_psd_to_json,
                          export_psd_to_npy)
 
 NPERSEG_CHOICES = [2 ** k for k in range(10, 23)]     # 1024 … 4194304 点
-CURVE_COLOR = MAIN_PLOT_PALETTE[0]
-KEPT_COLORS = [MAIN_PLOT_PALETTE[i] for i in (1, 2, 4, 5, 3, 6)]
+# 当前曲线颜色跟随所选通道（电流蓝 / 电压橙，与主界面一致），见 _curve_color()；
+# 保留的对比曲线用不含蓝、橙的颜色，避免被误认为电流或电压。
+KEPT_COLORS = list(COMPARE_PALETTE)
 SPAN_COLOR = "#f2b84b"
 _SETTINGS_KEY = "psd_settings"
 
@@ -403,6 +404,9 @@ class PSDAnalyzerDialog(QDialog):
     def _channel(self):
         return self._data.get(self._channel_combo.currentText())
 
+    def _curve_color(self):
+        return trace_color(self._channel_combo.currentText())
+
     def _unit(self):
         return unit_from_channel_name(self._channel_combo.currentText())
 
@@ -490,7 +494,7 @@ class PSDAnalyzerDialog(QDialog):
             self._trace_canvas.draw_idle()
             return
         fs = self._rate_spin.value()
-        plot_line(ax, data, sampling_rate=fs, linewidth=0.7, color=CURVE_COLOR)
+        plot_line(ax, data, sampling_rate=fs, linewidth=0.7, color=self._curve_color())
         ax.set_xlim(0, len(data) / fs)
         ax.margins(y=0.05)
         ax.set_xlabel("Time (s)  —  drag to analyze only part of the trace", fontsize=9, color=UI["muted"])
@@ -667,7 +671,7 @@ class PSDAnalyzerDialog(QDialog):
                     color=curve["color"], linewidth=0.9, alpha=0.9, label=curve["name"])
         if result is not None:
             ax.plot(result["f"][1:], self._display_values(result["psd"])[1:],
-                    color=CURVE_COLOR, linewidth=1.0, label="Current", zorder=5)
+                    color=self._curve_color(), linewidth=1.0, label="Current", zorder=5)
 
         # 坐标轴类型在画完曲线之后设置（此时轴上已有正值数据）
         ax.set_xscale("log" if log_x else "linear")

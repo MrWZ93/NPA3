@@ -12,6 +12,7 @@ import h5py
 from datetime import datetime
 from scipy import signal
 import traceback
+from core.lda_recording import H5_SCHEMA, SCHEMA, LdaRecording, read_lda_tdms
 
 # 导入示波器CSV文件加载模块
 try:
@@ -1241,6 +1242,18 @@ class FileDataProcessor:
         group_count = 0
 
         with nptdms.TdmsFile.open(file_path) as tdms_file:
+            if tdms_file.properties.get("schema") == SCHEMA:
+                recording, rate, info = read_lda_tdms(tdms_file, max_data_channels)
+                self.current_data = recording
+                self.sampling_rate = rate
+                self._update_processors_sampling_rate()
+                self.file_info = {
+                    "File Type": "TDMS", "File Path": file_path,
+                    "File Size": f"{os.path.getsize(file_path) / (1024*1024):.2f} MB",
+                    "Modified Time": datetime.fromtimestamp(os.path.getmtime(file_path)).strftime('%Y-%m-%d %H:%M:%S'),
+                    "Sampling Rate": f"{rate:.10g} Hz", **info,
+                }
+                return
             groups = tdms_file.groups()
             group_count = len(groups)
             for group in groups:
@@ -1297,6 +1310,20 @@ class FileDataProcessor:
                 "Modified Time": datetime.fromtimestamp(os.path.getmtime(file_path)).strftime('%Y-%m-%d %H:%M:%S'),
                 "Dataset Count": len(h5file.keys())
             }
+            if "sampling_rate" in h5file.attrs:
+                try:
+                    rate = float(h5file.attrs["sampling_rate"])
+                except (TypeError, ValueError):
+                    rate = 0
+                if np.isfinite(rate) and rate > 0:
+                    self.sampling_rate = rate
+                    self._update_processors_sampling_rate()
+                    self.file_info["Sampling Rate"] = f"{rate:.10g} Hz"
+            if h5file.attrs.get("npa_schema") == H5_SCHEMA:
+                self.current_data, total = LdaRecording.from_h5(h5file, max_data_channels)
+                self.file_info.update({"Schema": H5_SCHEMA, "Channels": total,
+                                       "XE observations": len(self.current_data.elapsed)})
+                return
             
             # 加载主要数据集
             self.current_data = {}
@@ -1655,6 +1682,11 @@ class FileDataProcessor:
             
             # 根据操作类型调用相应的处理器
             if operation == "裁切":
+                if isinstance(self.current_data, LdaRecording):
+                    if params.get("trim_mode", "positive") == "positive" or params.get("negative_strategy") == "delete_shift":
+                        result = self.current_data.trim(params, params["sampling_rate"])
+                        return True, result, self._build_success_message(operation, params, result)
+                    current_time_axis = self.current_data["Time"]
                 processed_data = self.trim_processor.process(self.current_data, params, current_time_axis)
                 # 移除自动添加时间轴的逻辑，保持原有通道结构
             
@@ -1686,7 +1718,12 @@ class FileDataProcessor:
                 return False, None, f"Unknown operation: {operation}"
             
             # 数据后处理
-            processed_data = self._post_process_data(processed_data)
+            if isinstance(self.current_data, LdaRecording):
+                # Preserve missing readings (NaN) and the two independent clocks.
+                processed_data["Time"] = self.current_data["Time"]
+                processed_data = self.current_data.with_signals(processed_data)
+            else:
+                processed_data = self._post_process_data(processed_data)
             
             # 构建返回信息
             success_msg = self._build_success_message(operation, params, processed_data)
@@ -1760,7 +1797,9 @@ class FileDataProcessor:
                 h5file.attrs['sampling_rate'] = self.sampling_rate
                 
                 # 存储数据
-                if isinstance(data, dict):
+                if isinstance(data, LdaRecording):
+                    data.write_h5(h5file)
+                elif isinstance(data, dict):
                     for channel, values in data.items():
                         if isinstance(values, np.ndarray):
                             h5file.create_dataset(channel, data=values)

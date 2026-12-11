@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QApplication, QSplashScreen, QMessageBox
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QPixmap, QIcon
 from gui.main_window import FileExplorerApp
-from gui.styles import app_style, StyleHelper
+from gui.styles import app_style, light_palette, StyleHelper
 # 删除主题切换功能
 # from gui.themes import apply_theme
 from utils.config_manager import ConfigManager
@@ -59,6 +59,8 @@ if __name__ == "__main__":
     # 创建应用程序
     app = QApplication(sys.argv)
     app.setStyle("Fusion")  # 使用Fusion样式，它在所有平台上看起来都很现代
+    # 固定浅色调色板：不随 macOS 深色模式变化（否则未被样式表覆盖的部分会变成黑底）
+    app.setPalette(light_palette())
     app.setApplicationName("NPA Data Visualizer")
     
     # 应用全局样式表

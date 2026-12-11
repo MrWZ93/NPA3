@@ -11,12 +11,15 @@ from matplotlib.figure import Figure
 
 # 导入自定义样式
 from gui.styles import (PLOT_STYLE, PLOT_COLORS, COLORS, UI,
-                        MAIN_PLOT_LINEWIDTH, MAIN_PLOT_GRID_COLOR, MAIN_PLOT_COLOR)
+                        MAIN_PLOT_LINEWIDTH, MAIN_PLOT_GRID_COLOR, MAIN_PLOT_COLOR,
+                        MAIN_TRACE_PALETTE, channel_kind)
 
 # 引入信号机制
 from PyQt6.QtCore import pyqtSignal, QObject
 from core.plot_interaction_controller import PlotInteractionController
 from core.plot_decimation import plot_line
+from core.subplot_splitter import SubplotSplitter
+from core.lda_recording import LdaRecording
 
 class DataVisualizer(FigureCanvas):
     """数据可视化组件"""
@@ -52,8 +55,46 @@ class DataVisualizer(FigureCanvas):
         self.auto_y_enabled = True
         self.auto_y_margin = 0.06   # 上下各留出的空白，占可见数据范围的比例
         
+        # 子图 -> 通道名（拖动分隔条后按通道名保存高度比例）
+        self.axes_channels = {}
+        # 每个通道的曲线颜色按通道在文件中的位置取（隐藏其它通道时颜色不变）
+        self._color_order = []
+        
         # 初始化交互控制器
         self.controller = PlotInteractionController(self)
+        # 子图之间的拖动分隔条（调整各通道显示高度）
+        self.splitter = SubplotSplitter(self)
+    
+    # 按通道名固定颜色：电流用第 1 色（蓝），电压用第 2 色（橙），与文件中的通道顺序无关
+    @staticmethod
+    def _named_slot(channel):
+        return {"current": 0, "voltage": 1}.get(channel_kind(channel))
+
+    def _assign_colors(self):
+        """按 self._color_order 为每个通道分配颜色。
+        能从名字认出的电流/电压通道用固定颜色（同类多个通道时只有第一个用固定色）；
+        其余通道按文件中的顺序依次取剩下的颜色。"""
+        n = len(MAIN_TRACE_PALETTE)
+        colors, used = {}, set()
+        for ch in self._color_order:
+            slot = self._named_slot(ch)
+            if slot is not None and slot not in used:
+                colors[ch] = slot
+                used.add(slot)
+        free = [i for i in range(n) if i not in used]
+        k = 0
+        for ch in self._color_order:
+            if ch not in colors:
+                colors[ch] = free[k % len(free)] if free else k % n
+                k += 1
+        self._channel_slots = colors
+
+    def channel_color(self, channel):
+        """主界面中该通道的曲线颜色"""
+        slot = getattr(self, '_channel_slots', {}).get(channel)
+        if slot is None:
+            slot = self._named_slot(channel) or 0
+        return MAIN_TRACE_PALETTE[slot % len(MAIN_TRACE_PALETTE)]
     
     @staticmethod
     def _style_axes(ax):
@@ -154,6 +195,9 @@ class DataVisualizer(FigureCanvas):
         # **重要修复**: 强制更新存储的数据为处理后的数据
         self.data = data
         self.original_data = data
+        positions = data.positions if isinstance(data, LdaRecording) else {}
+        if isinstance(data, LdaRecording):
+            self.current_time_axis = data["Time"]
         
         # 处理需要显示的通道
         if channels_to_plot is not None:
@@ -173,7 +217,8 @@ class DataVisualizer(FigureCanvas):
         
         # 根据选择的通道过滤数据
         if isinstance(data, dict) and self.visible_channels:
-            filtered_data = {k: v for k, v in data.items() if k in self.visible_channels or k.lower() == "time"}
+            available = {**data, **positions} if positions else data
+            filtered_data = {k: v for k, v in available.items() if k in self.visible_channels or k.lower() == "time"}
             # 如果filtered_data为空(除了可能的Time通道)，至少保留一个通道
             if all(k.lower() == "time" for k in filtered_data.keys()) and data:
                 # 如果只有Time通道，添加一个非Time通道
@@ -213,6 +258,14 @@ class DataVisualizer(FigureCanvas):
         self.current_title = title  # Store the title
         self.fig.clear()
         self.axes = []
+        self.axes_channels = {}
+        if isinstance(data, dict):
+            self._color_order = [k for k in data.keys() if k.lower() != "time"] + list(positions)
+        elif isinstance(data, np.ndarray) and data.ndim == 2:
+            self._color_order = [f"Channel {i+1}" for i in range(data.shape[1])]
+        else:
+            self._color_order = []
+        self._assign_colors()
         
         # Update sampling rate if provided
         if sampling_rate is not None and sampling_rate > 0:
@@ -243,7 +296,9 @@ class DataVisualizer(FigureCanvas):
                 
                 # 发出通道更新信号
                 if isinstance(self.original_data, dict):
-                    all_channels = list(self.original_data.keys())
+                    all_channels = [*data, *positions]
+                    if isinstance(data, LdaRecording):
+                        all_channels.remove("Time")
                     self.channels_updated.emit(all_channels)
                 
                 if num_channels == 0:
@@ -267,7 +322,7 @@ class DataVisualizer(FigureCanvas):
                     values = self.data[channel]
                     
                     # 检查通道数据是否有效
-                    if not isinstance(values, np.ndarray) or len(values) == 0:
+                    if not isinstance(values, np.ndarray) or (len(values) == 0 and channel not in positions):
                         print(f"Warning: Invalid data for channel {channel}")
                         continue
                     
@@ -279,20 +334,27 @@ class DataVisualizer(FigureCanvas):
                     
                     prev_ax = ax
                     self.axes.append(ax)
+                    self.axes_channels[ax] = channel
+                    color = self.channel_color(channel)
                     
                     # 使用时间数据作为X轴（如果有），否则生成时间轴
                     try:
-                        if time_data is not None and len(time_data) == len(values):
+                        if channel in positions:
+                            ax.plot(data.elapsed, values, linestyle="none", marker=".",
+                                    markersize=4, color=color)
+                            if i == num_channels - 1 or not self.sync_mode:
+                                ax.set_xlabel("Time (s)", fontsize=10, color=UI["muted"])
+                        elif time_data is not None and len(time_data) == len(values):
                             # **修复**: 直接使用时间数据，不要重置时间轴
                             # 这样trim后的数据会保持用户选择的时间范围
                             plot_line(ax, values, time_data=time_data,
                                       sampling_rate=self.sampling_rate,
                                       enabled=self.decimation_enabled,
-                                      linewidth=MAIN_PLOT_LINEWIDTH, color=MAIN_PLOT_COLOR)
+                                      linewidth=MAIN_PLOT_LINEWIDTH, color=color)
                             
                             # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                             if i == 0:  # 只在第一个通道时存储时间轴
-                                self.current_time_axis = time_data.copy()
+                                self.current_time_axis = time_data
                             
                             # 使用真实时间数据时，需要设置X轴标签
                             if i == num_channels - 1 or not self.sync_mode:  # 只在底部图或非同步图中显示X轴标签
@@ -302,7 +364,7 @@ class DataVisualizer(FigureCanvas):
                             _, time_axis = plot_line(ax, values,
                                                      sampling_rate=self.sampling_rate,
                                                      enabled=self.decimation_enabled,
-                                                     linewidth=MAIN_PLOT_LINEWIDTH, color=MAIN_PLOT_COLOR)
+                                                     linewidth=MAIN_PLOT_LINEWIDTH, color=color)
                             
                             # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                             if i == 0:  # 只在第一个通道时存储时间轴
@@ -347,7 +409,7 @@ class DataVisualizer(FigureCanvas):
                     _, time_axis = plot_line(ax, self.data,
                                              sampling_rate=self.sampling_rate,
                                              enabled=self.decimation_enabled,
-                                             linewidth=MAIN_PLOT_LINEWIDTH, color=MAIN_PLOT_COLOR)
+                                             linewidth=MAIN_PLOT_LINEWIDTH, color=MAIN_TRACE_PALETTE[0])
                     if time_axis is None:
                         time_axis = np.arange(len(self.data)) / self.sampling_rate
                     
@@ -392,12 +454,16 @@ class DataVisualizer(FigureCanvas):
                         
                         prev_ax = ax
                         self.axes.append(ax)
+                        self.axes_channels[ax] = f"Channel {i+1}"
                         
                         # Generate time axis
                         _, time_axis = plot_line(ax, self.data[:, i],
                                                  sampling_rate=self.sampling_rate,
                                                  enabled=self.decimation_enabled,
-                                                 linewidth=MAIN_PLOT_LINEWIDTH, color=MAIN_PLOT_COLOR)
+                                                 linewidth=MAIN_PLOT_LINEWIDTH,
+                                                 color=self.channel_color(self.visible_channels[i]
+                                                                          if i < len(self.visible_channels)
+                                                                          else f"Channel {i+1}"))
                         
                         # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                         if i == 0:  # 只在第一个通道时存储时间轴
@@ -435,6 +501,8 @@ class DataVisualizer(FigureCanvas):
         
         self.fig.tight_layout()
         self.fig.subplots_adjust(top=0.9)  # Make room for suptitle
+        if len(self.axes) > 1:
+            self.fig.align_ylabels(self.axes)   # 各子图的 Y 轴标签左右对齐
         self.draw()
         
         # 通知交互控制器图形与子图已更新
@@ -486,6 +554,22 @@ class DataVisualizer(FigureCanvas):
         for ax in self.axes:
             ax.set_xlim(x_min, x_max)
 
+    def apply_subplot_heights(self):
+        """按 subplot_heights 重新排列当前子图的高度（不重绘数据、不改缩放）。
+        当前图不是单列多子图时返回 False，由调用方改为重新绘制。"""
+        stack = self.splitter._stack()
+        if not stack:
+            return False
+        gs = stack[0][1].get_subplotspec().get_gridspec()
+        ratios = [float(r) for r in (gs.get_height_ratios() or [1.0] * gs.nrows)]
+        for row, ax in stack:
+            name = self.axes_channels.get(ax)
+            if name is not None:
+                ratios[row] = float(self.subplot_heights.get(name, 1.0))
+        self.splitter._relayout(gs, ratios)
+        self.draw_idle()
+        return True
+    
     def set_subplot_height(self, channel, height_ratio):
         """设置子图高度比例"""
         if height_ratio > 0:
@@ -506,10 +590,16 @@ class DataVisualizer(FigureCanvas):
     def set_visible_channels(self, channels):
         """设置需要显示的通道"""
         if channels:
+            shared_xlim = None
+            if isinstance(self.original_data, LdaRecording) and self.sync_mode and self.axes:
+                shared_xlim = self.axes[0].get_xlim()
             self.visible_channels = channels.copy()
             # 重绘图表以应用新的通道选择
             if self.original_data is not None:
                 self.plot_data(self.original_data, title=self.current_title)
+                if shared_xlim is not None and self.axes:
+                    self.axes[0].set_xlim(shared_xlim)
+                    self.draw_idle()
     
     def get_sampling_rate(self):
         """获取当前采样率"""

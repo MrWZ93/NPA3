@@ -24,6 +24,7 @@ from gui.styles import PLOT_STYLE, PLOT_COLORS, COLORS
 
 # 导入文件数据处理器
 from core.data_processor import FileDataProcessor
+from core.lda_recording import LdaRecording
 
 # 导入自定义模块
 from .modules.spike_plot import SpikesDataPlot
@@ -582,6 +583,11 @@ class SpikesDetectorDialog(QDialog):
                 return
             
             # 更新数据
+            if isinstance(data, LdaRecording):
+                data = data.currents_in_na()
+                if not data:
+                    QMessageBox.warning(self, "Spike detection", "No calibrated current channel is available.")
+                    return
             self.data = data
             
             # 获取采样率
@@ -734,6 +740,11 @@ class SpikesDetectorDialog(QDialog):
             sampling_rate: 采样率
             source_file_path: 源文件路径（从main window传递）
         """
+        if isinstance(data, LdaRecording):
+            data = data.currents_in_na()
+            if not data:
+                QMessageBox.warning(self, "Spike detection", "Select a calibrated current channel first.")
+                return
         # 保存源文件路径
         if source_file_path is not None:
             self.source_file_path = source_file_path

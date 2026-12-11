@@ -18,6 +18,7 @@ from matplotlib.patches import Rectangle
 from matplotlib.lines import Line2D
 from PyQt6.QtCore import QObject, pyqtSignal, Qt, QTimer
 from PyQt6.QtWidgets import QApplication
+from core.lda_recording import LdaRecording
 
 class PlotInteractionController(QObject):
     """Matplotlib 画布交互控制器类"""
@@ -236,9 +237,18 @@ class PlotInteractionController(QObject):
         else:
             self.draw_timer.start(35)
 
+    def _splitter_owns(self, event):
+        """鼠标在子图分隔条上或正在拖动分隔条：交给 SubplotSplitter 处理"""
+        splitter = getattr(self.visualizer, 'splitter', None)
+        if splitter is None:
+            return False
+        return splitter.dragging or (event.button == 1 and splitter.hit_test(event) is not None)
+
     def on_button_press(self, event):
         """按键按下处理：左键拖拽平移、右键框选放大、双击恢复全图"""
         if self.is_toolbar_active():
+            return
+        if self._splitter_owns(event):
             return
         if event.inaxes is None:
             return
@@ -278,6 +288,9 @@ class PlotInteractionController(QObject):
 
     def on_motion_notify(self, event):
         """鼠标移动处理：左键绝对像素 Pan 平移、右键框选显示、Crosshair 准星 Blitting 绘制"""
+        splitter = getattr(self.visualizer, 'splitter', None)
+        if splitter is not None and splitter.dragging:
+            return   # 正在拖动子图分隔条：不画准星（blit 的背景是旧布局）
         if event.inaxes is None or event.xdata is None or event.ydata is None:
             self.on_leave(event)
             return
@@ -460,6 +473,26 @@ class PlotInteractionController(QObject):
             time_str = f"{t_sec:.4f} s ({t_sec * 1000.0:.1f} ms)"
             
         msg = f"Time: {time_str} | Value: {val:.4g}"
+        recording = self.visualizer.original_data
+        if isinstance(recording, LdaRecording):
+            def nearest(times):
+                right = min(int(times.searchsorted(t_sec)), len(times) - 1)
+                left = max(0, right - 1)
+                return min((left, right), key=lambda i: abs(times[i] - t_sec))
+
+            signal_time = recording["Time"]
+            parts = [f"Time: {time_str}"]
+            if signal_time[0] <= t_sec <= signal_time[-1]:
+                sample = nearest(signal_time)
+                for name in self.visualizer.visible_channels:
+                    if name in recording and name != "Time":
+                        parts.append(f"{name}: {recording[name][sample]:.5g}")
+            if len(recording.elapsed):
+                row = nearest(recording.elapsed)
+                for name, values in recording.positions.items():
+                    if name in self.visualizer.visible_channels:
+                        parts.append(f"{name}: {values[row]:.6g} @ {recording.elapsed[row]:.4f} s")
+            msg = " | ".join(parts)
         self.toolbar.set_message(msg)
 
     def reset_full_view(self, target_ax=None):

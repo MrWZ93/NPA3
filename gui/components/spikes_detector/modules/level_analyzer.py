@@ -23,12 +23,14 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDoubleSpinBox, QFile
 from core.level_analysis import (event_deviation, event_windows, fit_levels, idealize_events,
                                  level_summary, transition_counts)
 from core.plot_decimation import plot_line
-from gui.styles import MAIN_PLOT_COLOR, MAIN_PLOT_PALETTE, UI, button_css
+from gui.styles import UI, button_css, trace_color
 
 from .trace_interaction import (TraceInteractionController, TraceView, padded_ylim,
                                 visible_range)
 
-LEVEL_COLORS = ["#6b7480"] + MAIN_PLOT_PALETTE[1:] + MAIN_PLOT_PALETTE
+# 电平颜色（有含义的分类色，与电流/电压配色无关，保持原值）
+_LEVEL_PALETTE = ["#2181a8", "#d0794a", "#5a68b5", "#a8861c", "#1c7d57", "#c56d9a", "#a9423f"]
+LEVEL_COLORS = ["#6b7480"] + _LEVEL_PALETTE[1:] + _LEVEL_PALETTE
 IDEAL_COLOR = "#a9423f"
 EVENT_COLOR = "#d0794a"
 BASELINE_COLOR = "#1c7d57"
@@ -640,7 +642,7 @@ class LevelAnalyzer(QWidget):
         span = hi - lo or 1.0
         lo, hi = lo - 0.05 * span, hi + 0.05 * span
         bins = int(np.clip(np.sqrt(dev.size), 50, 300))
-        counts, edges, _ = ax.hist(dev, bins=bins, range=(lo, hi), color=MAIN_PLOT_COLOR, alpha=0.55,
+        counts, edges, _ = ax.hist(dev, bins=bins, range=(lo, hi), color=self._trace_color(), alpha=0.55,
                                    linewidth=0)
         width = edges[1] - edges[0]
         xs = np.linspace(lo, hi, 800)
@@ -727,7 +729,7 @@ class LevelAnalyzer(QWidget):
         for side in ("left", "bottom"):
             ax.spines[side].set_visible(True)
         self._marker_artists = []
-        plot_line(ax, x, time_data=t, sampling_rate=fs, color=MAIN_PLOT_COLOR, linewidth=0.6)
+        plot_line(ax, x, time_data=t, sampling_rate=fs, color=self._trace_color(), linewidth=0.6)
         step = max(1, n // MAX_OVERLAY_POINTS)
         if base is not None:
             ax.plot(t[::step], base[::step], color=BASELINE_COLOR, lw=0.9, label="baseline")
@@ -772,6 +774,11 @@ class LevelAnalyzer(QWidget):
         d = self.detector
         ch = getattr(d.window(), "selected_channel", None) if d is not None else None
         return str(ch) if ch else "Current"
+
+    def _trace_color(self):
+        """曲线颜色跟随所选通道：电流蓝、电压橙（与主界面一致）"""
+        d = self.detector
+        return trace_color(getattr(d.window(), "selected_channel", None) if d is not None else None)
 
     def _apply_auto_y(self):
         ax = self.ax_trace
@@ -821,7 +828,7 @@ class LevelAnalyzer(QWidget):
         pad = max(w[1] - w[0], int(0.002 * fs)) // 2
         a, b = max(0, w[0] - pad), min(len(x), w[1] + pad)
         t = (np.arange(a, b) / fs + off) * 1e3
-        ax.plot(t, x[a:b], color=MAIN_PLOT_COLOR, lw=0.8)
+        ax.plot(t, x[a:b], color=self._trace_color(), lw=0.8)
         b_ref = float(np.median(base[w[0]:w[1]])) if base is not None else float(e["baseline"])
         if base is not None:
             ax.plot(t, base[a:b], color=BASELINE_COLOR, lw=0.9)

@@ -9,7 +9,7 @@ displaying real-time noise reduction metrics (sigma drop, dB reduction).
 
 import numpy as np
 import scipy.signal as signal
-from gui.styles import button_css, UI
+from gui.styles import button_css, UI, trace_color, COMPARE_PALETTE
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
     QPushButton, QGroupBox, QRadioButton, QButtonGroup,
@@ -341,13 +341,13 @@ class FilterComparisonDialog(QDialog):
         
         if self.overlay_radio.isChecked():
             ax_main.plot(t, y_orig, color="#9aa3ad", alpha=0.6, linewidth=1.0, label="Original")
-            ax_main.plot(t, y_filt, color="#2181a8", linewidth=1.2, label="Filtered")
+            ax_main.plot(t, y_filt, color=trace_color(self.current_channel), linewidth=1.2, label="Filtered")
             ax_main.legend(loc="upper right", framealpha=0.85)
         elif self.orig_only_radio.isChecked():
             ax_main.plot(t, y_orig, color="#9aa3ad", linewidth=1.1, label="Original")
             ax_main.legend(loc="upper right", framealpha=0.85)
         elif self.filt_only_radio.isChecked():
-            ax_main.plot(t, y_filt, color="#2181a8", linewidth=1.2, label="Filtered")
+            ax_main.plot(t, y_filt, color=trace_color(self.current_channel), linewidth=1.2, label="Filtered")
             ax_main.legend(loc="upper right", framealpha=0.85)
             
         channel_name = self.current_channel or "Signal"
@@ -359,7 +359,7 @@ class FilterComparisonDialog(QDialog):
             diff = y_orig - y_filt
             ax_diff.set_facecolor(COLORS["card"])
             ax_diff.grid(True, linestyle="--", alpha=0.6)
-            ax_diff.plot(t, diff, color="#5a68b5", linewidth=0.9, label="Difference (Residual: Noise Removed)")
+            ax_diff.plot(t, diff, color=COMPARE_PALETTE[1], linewidth=0.9, label="Difference (Residual: Noise Removed)")
             ax_diff.legend(loc="upper right", framealpha=0.85)
             ax_diff.set_ylabel("Residual", fontweight="bold", fontsize=10)
             ax_diff.set_xlabel("Time (s)", fontweight="bold", fontsize=10)
@@ -390,7 +390,7 @@ class FilterComparisonDialog(QDialog):
         ax.grid(True, which="both", linestyle="--", alpha=0.6)
         
         ax.semilogy(f_orig, psd_orig, color="#9aa3ad", alpha=0.7, linewidth=1.1, label="Original PSD")
-        ax.semilogy(f_filt, psd_filt, color="#d0794a", linewidth=1.3, label="Filtered PSD")
+        ax.semilogy(f_filt, psd_filt, color=trace_color(self.current_channel), linewidth=1.3, label="Filtered PSD")
         
         # Mark 60 Hz harmonics up to Nyquist
         nyquist = self.sampling_rate / 2.0

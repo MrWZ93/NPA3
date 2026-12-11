@@ -29,7 +29,7 @@ from contextlib import contextmanager
 from typing import Any, Iterator, TypedDict
 
 from core.plot_decimation import MinMaxDecimator
-from gui.styles import MAIN_PLOT_COLOR, MAIN_PLOT_PALETTE
+from gui.styles import MAIN_PLOT_COLOR, CURRENT_COLOR, VOLTAGE_COLOR, COMPARE_PALETTE
 
 class PresetSpec(TypedDict):
     label: str
@@ -94,9 +94,9 @@ FIG4_ACCENTS = ["#2E3440", "#3F72AF", "#D6604D", "#2A9D8F", "#D98C2B", "#93638F"
 COLOR_SCHEMES = {
     "figure4": "Figure 4 Charcoal (I/G charcoal, V slate)",
     "figure4_accent": "Figure 4 Accent (cobalt / coral / teal …)",
-    "npa_blue": "NPA Blue (#2181a8)",
+    "npa_blue": "NPA (I blue, V orange)",
     "black": "Ink Black (#111827)",
-    "palette": "NPA Multi-color Palette",
+    "palette": "NPA Multi-color (I blue, V orange, others)",
 }
 
 
@@ -113,6 +113,7 @@ class ChannelViewSlice:
     # 可见窗口内的原始采样（均匀抽取，未做 min-max），用于全点直方图；None 时退回 y
     raw_y: np.ndarray | None = None
     raw_stride: int = 1
+    points_only: bool = False
 
 
 # ------------------------------------------------------------------------------
@@ -602,14 +603,21 @@ def extract_visible_slices(
             if isinstance(first_vals, np.ndarray) and len(time_fallback) == len(first_vals):
                 time_data = np.asarray(time_fallback, dtype=np.float64)
 
+        original = getattr(visualizer, "original_data", None)
+        positions = getattr(original, "positions", {})
         for ax, ch in zip(axes, plot_channels):
             vals = data.get(ch)
             if not isinstance(vals, np.ndarray) or len(vals) == 0:
                 continue
             x0, x1 = ax.get_xlim()
             y0, y1 = ax.get_ylim()
-            xs, ys = _slice_channel(vals, time_data, fs, x0, x1, target_width_px)
-            raw_vals, raw_step = _raw_window(vals, time_data, fs, x0, x1)
+            if ch in positions:
+                rows = (original.elapsed >= min(x0, x1)) & (original.elapsed <= max(x0, x1))
+                xs, ys = original.elapsed[rows], vals[rows]
+                raw_vals, raw_step = ys, 1
+            else:
+                xs, ys = _slice_channel(vals, time_data, fs, x0, x1, target_width_px)
+                raw_vals, raw_step = _raw_window(vals, time_data, fs, x0, x1)
             slices.append(
                 ChannelViewSlice(
                     raw_name=str(ch),
@@ -620,6 +628,7 @@ def extract_visible_slices(
                     height_ratio=float(heights.get(ch, 1.0)),
                     raw_y=raw_vals,
                     raw_stride=raw_step,
+                    points_only=ch in positions,
                 )
             )
         return slices
@@ -760,8 +769,13 @@ def _pick_line_color(scheme: str, idx: int, quantity: str = "") -> str:
         return FIG4_ACCENTS[idx % len(FIG4_ACCENTS)]
     if scheme == "black":
         return "#111827"
+    # NPA 配色与主界面一致：电流蓝、电压橙（配置键名 npa_blue 保持不变，旧配置可直接读取）
+    if quantity == "voltage":
+        return VOLTAGE_COLOR
+    if quantity == "current":
+        return CURRENT_COLOR
     if scheme == "palette":
-        return MAIN_PLOT_PALETTE[idx % len(MAIN_PLOT_PALETTE)]
+        return COMPARE_PALETTE[idx % len(COMPARE_PALETTE)]
     return MAIN_PLOT_COLOR
 
 
@@ -996,6 +1010,8 @@ def render_publication_figure(
             color = _pick_line_color(config.color_scheme, i, res.quantity)
             (line,) = ax.plot(
                 xs, ys, linewidth=trace_lw, color=color, alpha=0.95, antialiased=True,
+                linestyle="none" if sl.points_only else "-", marker="." if sl.points_only else "",
+                markersize=3 * k,
                 solid_joinstyle="round", zorder=2,
             )
             if len(xs) > 4000:
@@ -1039,10 +1055,10 @@ def render_publication_figure(
                 else:
                     ax.grid(False)
                 ax.set_ylabel(res.label)
-                # 矮面板（如电压条带）放不下竖排标签时改为横排，避免溢出到相邻面板
+                # 电压条带的标题保持竖排，与电流轴对齐。
                 label_pt = font_pt * 7.6 / 7.2
                 axes_h_pt = height_in * 72.0 * 0.78 * ratios[i] / sum(ratios)
-                if 0.55 * label_pt * len(res.label) > axes_h_pt:
+                if res.quantity != "voltage" and 0.55 * label_pt * len(res.label) > axes_h_pt:
                     ax.set_ylabel(res.label, rotation=0, ha="right", va="center")
 
                 # 电压条带（非最底栏）始终去掉时间轴，同 Figure 4e

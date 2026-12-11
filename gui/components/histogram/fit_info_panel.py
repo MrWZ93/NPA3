@@ -1,62 +1,97 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Fit Info Panel - 拟合信息面板
-提供拟合结果的显示和交互功能
+Fit Info Panel - 拟合结果面板
+
+结构（从上到下）：
+- 标题行：Copy（按设置复制表格，可直接粘贴到 Excel）+ ⚙（选择复制哪些列、是否带表头等，设置会保存）
+- Baseline：I₀ 与 σ₀、来源；Auto / Window… / Cursor / Lock；手动输入 "I₀" 或 "I₀ ± σ₀"；相对坐标开关
+- 拟合表格：G# / μ / σ / Δ / Δ std（Δ = μ − I₀，Δ std = √(σ² + σ₀²)）
+- Delete Selected / Hide Labels
+- Details：所选拟合的全部数值（含 μ 与 Δ 的标准误差）
+
+为兼容其它模块，保留 fit_list（count / item(i).data(UserRole) / clear）、info_label、stats_label。
 """
 
 from gui.styles import button_css
-from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
-                            QPushButton, QListWidget, QListWidgetItem, 
-                            QAbstractItemView, QMenu, QDialog, QFormLayout,
-                            QDoubleSpinBox, QTabWidget, QGroupBox, QSplitter,
-                            QFrame, QToolButton, QLineEdit, QMessageBox, QApplication)
-from PyQt6.QtCore import Qt, pyqtSignal, QSize, QPoint, QItemSelectionModel
-from PyQt6.QtGui import QColor, QBrush, QFont, QAction, QIcon
+from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QGridLayout,
+                            QPushButton, QAbstractItemView, QMenu, QDialog, QFormLayout,
+                            QDoubleSpinBox, QGroupBox, QFrame, QToolButton, QLineEdit,
+                            QApplication, QTableWidget, QTableWidgetItem, QHeaderView,
+                            QCheckBox, QWidgetAction, QSizePolicy)
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QBrush, QFont, QAction
+
+from .baseline import HistogramBaseline, fit_mu_se
+
+USER_ROLE = Qt.ItemDataRole.UserRole
+
+# 可复制的列：键 → (表头, 取值函数)
+COPY_FIELDS = [
+    ("fit_index", "Fit"),
+    ("amp", "Amplitude"),
+    ("mu", "mu"),
+    ("mu_se", "mu SE"),
+    ("sigma", "sigma"),
+    ("fwhm", "FWHM"),
+    ("delta", "delta"),
+    ("delta_std", "delta std"),
+    ("delta_se", "delta SE"),
+    ("range", "range"),
+]
+COPY_FIELD_LABELS = {
+    "fit_index": "Fit #",
+    "amp": "Amplitude",
+    "mu": "μ",
+    "mu_se": "SE of μ",
+    "sigma": "σ",
+    "fwhm": "FWHM",
+    "delta": "Δ (μ − I₀)",
+    "delta_std": "Δ std  √(σ²+σ₀²)",
+    "delta_se": "SE of Δ",
+    "range": "Fit range (min, max)",
+}
+DEFAULT_COPY_SETTINGS = {
+    "fields": ["mu", "sigma", "delta", "delta_std"],
+    "header": False,
+    "baseline_row": True,
+    "selected_only": False,
+}
+SETTINGS_KEY = "histogram_copy"
 
 
-class FitListItem(QListWidgetItem):
-    """拟合项目列表项"""
-    
-    def __init__(self, fit_index, amp, mu, sigma, fwhm, x_range, color, parent=None):
-        """初始化拟合列表项"""
-        # 生成显示文本
-        self.fit_index = fit_index
-        self.popt = (amp, mu, sigma)
-        self.fwhm = fwhm
-        self.x_range = x_range
-        self.color = color
-        
-        # 显示文本（添加sigma信息）
-        display_text = f"Fit {fit_index}: μ={mu:.4f}, σ={sigma:.4f}, FWHM={fwhm:.4f}"
-        
-        # 初始化父类
-        super(FitListItem, self).__init__(display_text, parent)
-        
-        # 设置颜色
-        self.setForeground(QBrush(QColor(color)))
-        
-        # 设置提示文本
-        tooltip = (f"Amplitude: {amp:.2f}\n"
-                  f"Peak position (μ): {mu:.4f}\n"
-                  f"Sigma (σ): {sigma:.4f}\n"
-                  f"FWHM: {fwhm:.4f}\n"
-                  f"Range: {x_range[0]:.3f} - {x_range[1]:.3f}")
-        self.setToolTip(tooltip)
-        
-        # 显示置置一些调试信息
-        print(f"Creating list item: {display_text}")
-        
-        # 存储额外数据
-        self.setData(Qt.ItemDataRole.UserRole, {
-            'fit_index': fit_index,
-            'amp': amp,
-            'mu': mu,
-            'sigma': sigma,
-            'fwhm': fwhm,
-            'x_range': x_range,
-            'color': color
-        })
+def _num(v, fmt="{:.4f}"):
+    return "—" if v is None else fmt.format(v)
+
+
+class _Row:
+    """兼容旧 QListWidgetItem 接口：item.data(UserRole) 返回该拟合的数据字典"""
+
+    def __init__(self, data):
+        self._data = data
+
+    def data(self, role=USER_ROLE):
+        return self._data if role == USER_ROLE else None
+
+    def setData(self, role, value):
+        if role == USER_ROLE:
+            self._data = value
+
+
+class _FitListAdapter:
+    """兼容旧代码中的 fit_info_panel.fit_list（count / item / clear）"""
+
+    def __init__(self, panel):
+        self._panel = panel
+
+    def count(self):
+        return len(self._panel.rows)
+
+    def item(self, i):
+        return _Row(self._panel.rows[i]) if 0 <= i < len(self._panel.rows) else None
+
+    def clear(self):
+        self._panel.clear_all_fits()
 
 
 class FitEditDialog(QDialog):
@@ -145,387 +180,538 @@ class FitEditDialog(QDialog):
 
 
 class FitInfoPanel(QWidget):
-    """拟合信息面板"""
-    
-    # 定义信号
-    fit_selected = pyqtSignal(int)  # 选中拟合项时发送索引
-    fit_deleted = pyqtSignal(int)   # 删除拟合项时发送索引
-    fits_deleted = pyqtSignal(list)  # 删除多个拟合项时发送索引列表
-    fit_edited = pyqtSignal(int, dict)  # 编辑拟合项时发送索引和新参数
-    export_all_fits = pyqtSignal()  # 导出所有拟合数据
-    copy_all_fits = pyqtSignal()    # 复制所有拟合数据
-    toggle_fit_labels = pyqtSignal(bool)  # 切换拟合标签的可见性
-    
+    """拟合结果面板"""
+
+    fit_selected = pyqtSignal(int)        # 选中拟合项时发送序号（-1 表示无）
+    fit_deleted = pyqtSignal(int)
+    fits_deleted = pyqtSignal(list)
+    fit_edited = pyqtSignal(int, dict)
+    export_all_fits = pyqtSignal()
+    copy_all_fits = pyqtSignal()          # 复制文字报告
+    toggle_fit_labels = pyqtSignal(bool)
+    # 基线 I₀
+    baseline_auto_requested = pyqtSignal()
+    baseline_window_requested = pyqtSignal()
+    baseline_cursor_requested = pyqtSignal()
+    baseline_lock_requested = pyqtSignal()
+    baseline_value_entered = pyqtSignal(float, object)   # (I₀, σ₀ 或 None)
+    baseline_relative_toggled = pyqtSignal(bool)
+    baseline_from_fit_requested = pyqtSignal(int)
+    items_changed = pyqtSignal()          # 行被增删/重建（需要重新计算 Δμ）
+
+    COLUMNS = ["", "μ", "σ", "Δ", "Δ std"]
+
     def __init__(self, parent=None):
-        super(FitInfoPanel, self).__init__(parent)
-        
-        # 打印调试信息
-        print("Initializing FitInfoPanel")
-        
-        # 创建布局
+        super().__init__(parent)
+        self.rows = []                    # 每个拟合的数据字典（按序号）
+        self._has_baseline = False
+        self._baseline_info = None        # Resolved 或 None
+        self.fit_list = _FitListAdapter(self)
+        self.copy_settings = self._load_copy_settings()
+
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(2, 2, 2, 2)  # 减少边距
-        layout.setSpacing(4)  # 减少间距
-        
-        # 标题和按钮区域 - 使用紧凑布局
-        title_layout = QHBoxLayout()
-        title_layout.setSpacing(4)
-        
-        title_label = QLabel("Fit Results")
-        title_label.setStyleSheet("font-weight: bold; font-size: 11px;")  # 稍微减小字体
-        
-        # Copy按钮
+        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setSpacing(6)
+
+        # ---- 标题行 ----
+        head = QHBoxLayout()
+        head.setSpacing(4)
+        # 标题已在外面的分组框上（Gaussian Fit Results），这里只放按钮
+        head.addStretch(1)
         self.copy_btn = QToolButton()
         self.copy_btn.setText("Copy")
-        self.copy_btn.setToolTip("Copy all fit data to clipboard")
-        self.copy_btn.setMaximumHeight(20)  # 限制按钮高度
-        self.copy_btn.setStyleSheet("QToolButton { font-size: 9px; padding: 2px; }")
-        
-        # μσ复制按钮
-        self.copy_mu_sigma_btn = QToolButton()
-        self.copy_mu_sigma_btn.setText("μσ")
-        self.copy_mu_sigma_btn.setToolTip("Copy μ, σ and FWHM values to clipboard for Excel")
-        self.copy_mu_sigma_btn.setMaximumHeight(20)  # 限制按钮高度
-        self.copy_mu_sigma_btn.setStyleSheet("QToolButton { font-size: 9px; padding: 2px; }")
-        
-        title_layout.addWidget(title_label)
-        title_layout.addStretch(1)
-        title_layout.addWidget(self.copy_btn)
-        title_layout.addWidget(self.copy_mu_sigma_btn)
-        
-        layout.addLayout(title_layout)
-        
-        # 提示信息 - 使用更紧凑的样式
-        self.info_label = QLabel("No fits yet. Select regions for Gaussian fitting.")
-        self.info_label.setStyleSheet("color: gray; font-style: italic; font-size: 10px;")  # 减小字体
+        self.copy_btn.setToolTip("Copy the fit table (tab-separated, paste into Excel).\n"
+                                 "Choose the columns with ⚙.")
+        self.copy_settings_btn = QToolButton()
+        self.copy_settings_btn.setText("⚙")
+        self.copy_settings_btn.setToolTip("Choose what Copy includes")
+        self.copy_settings_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.copy_settings_btn.setMenu(self._build_copy_menu())
+        for b in (self.copy_btn, self.copy_settings_btn):
+            b.setStyleSheet("QToolButton { font-size: 10px; padding: 2px 6px; }"
+                            "QToolButton::menu-indicator { image: none; width: 0px; }")
+            head.addWidget(b)
+        layout.addLayout(head)
+        # 旧名称：μσ 按钮已合并到 Copy
+        self.copy_mu_sigma_btn = self.copy_btn
+
+        # ---- 基线 ----
+        layout.addWidget(self._build_baseline_box())
+
+        # ---- 拟合表格 ----
+        self.info_label = QLabel("No fits yet. In the Histogram Analysis tab, drag over a peak to fit a level.")
+        self.info_label.setStyleSheet("color: gray; font-style: italic; font-size: 10px;")
         self.info_label.setWordWrap(True)
         self.info_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.info_label.setMaximumHeight(30)  # 限制高度
-        
         layout.addWidget(self.info_label)
-        
-        # 拟合列表 - 设置适当的最小高度，去除最大高度限制以支持窗口拉伸
-        self.fit_list = QListWidget()
-        self.fit_list.setAlternatingRowColors(True)
-        self.fit_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.fit_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.fit_list.setMinimumHeight(120)  # 设置合适的最小高度
-        # 去除最大高度限制，让列表可以随窗口拉伸
-        
-        # 设置大小策略，支持伸缩
-        from PyQt6.QtWidgets import QSizePolicy
-        self.fit_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        
-        layout.addWidget(self.fit_list, 1)  # 给列表分配最大权重
-        
-        # 操作按钮区域 - 使用更紧凑的布局，但给按钮更高的高度
-        button_layout = QHBoxLayout()
-        button_layout.setSpacing(6)
-        button_layout.setContentsMargins(0, 8, 0, 8)  # 适当的上下边距
-        
-        # 更高的按钮样式 - 改善字体颜色对比度
-        button_style = button_css("normal")
-        
-        # 删除选中项按钮 - 更高
+
+        self.table = QTableWidget(0, len(self.COLUMNS))
+        self.table.setHorizontalHeaderLabels(self.COLUMNS)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        self.table.setStyleSheet("QTableWidget { font-size: 11px; } "
+                                 "QHeaderView::section { font-size: 10px; padding: 2px 4px; }")
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        for c in range(1, len(self.COLUMNS)):
+            hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Stretch)
+        hh.setDefaultAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.table.verticalHeader().setDefaultSectionSize(20)
+        self.table.setMinimumHeight(100)
+        self.table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        layout.addWidget(self.table, 1)
+
+        # ---- 操作按钮 ----
+        buttons = QHBoxLayout()
+        buttons.setSpacing(6)
+        style = button_css("normal")
         self.delete_selected_btn = QPushButton("Delete Selected")
-        self.delete_selected_btn.setToolTip("Delete selected fit(s)")
-        self.delete_selected_btn.setEnabled(False)  # 初始禁用
-        self.delete_selected_btn.setStyleSheet(button_style)
-        
-        # 切换拟合标签可见性按钮 - 更高
+        self.delete_selected_btn.setEnabled(False)
+        self.delete_selected_btn.setStyleSheet(style)
         self.toggle_labels_btn = QPushButton("Hide Labels")
         self.toggle_labels_btn.setToolTip("Hide/Show fit labels in the plot")
         self.toggle_labels_btn.setCheckable(True)
-        self.toggle_labels_btn.setStyleSheet(button_style)
-        
-        # 添加按钮到布局
-        button_layout.addWidget(self.delete_selected_btn)
-        button_layout.addWidget(self.toggle_labels_btn)
-        
-        layout.addLayout(button_layout, 0)  # 不给按钮区域分配伸缩权重，保持固定高度，不挤压列表
-        
-        # 统计信息区域 - 设置合适的固定高度，不让它占用过多空间
-        self.stats_group = QGroupBox("Statistics")
-        self.stats_group.setStyleSheet("QGroupBox { font-size: 10px; }")  # 减小字体
-        self.stats_group.setMinimumHeight(60)  # 适当减小高度
-        self.stats_group.setMaximumHeight(80)  # 设置更小的最大高度，让更多空间给列表
-        
-        stats_layout = QVBoxLayout(self.stats_group)
-        stats_layout.setContentsMargins(4, 4, 4, 4)  # 减少内边距
-        
-        self.stats_label = QLabel("Select a fit to view its details")
+        self.toggle_labels_btn.setStyleSheet(style)
+        buttons.addWidget(self.delete_selected_btn)
+        buttons.addWidget(self.toggle_labels_btn)
+        layout.addLayout(buttons)
+
+        # ---- 详情 ----
+        self.stats_group = QGroupBox("Details")
+        self.stats_group.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.stats_group.setStyleSheet("QGroupBox { font-size: 10px; }")
+        sl = QVBoxLayout(self.stats_group)
+        sl.setContentsMargins(6, 4, 6, 4)
+        self.stats_label = QLabel("Select a fit to see all values")
         self.stats_label.setWordWrap(True)
-        self.stats_label.setStyleSheet("font-size: 9px;")  # 减小字体
-        stats_layout.addWidget(self.stats_label)
-        
-        layout.addWidget(self.stats_group, 0)  # 不给统计信息分配伸缩权重，保持固定尺寸
-        
-        # 确保布局能够适应窗口大小变化
-        layout.addStretch(0)  # 添加最小的伸缩空间
-        
-        # 保持列表和统计信息区域常驻显示，不隐藏
-        # 初始显示提示信息，但不隐藏列表和统计区域
-        self.info_label.show()
-        self.fit_list.show()
-        self.stats_group.show()
-        
-        # 打印调试信息
-        print("Connecting signals in FitInfoPanel")
-        
-        # 连接信号
-        self.fit_list.itemSelectionChanged.connect(self.on_selection_changed)
-        self.fit_list.customContextMenuRequested.connect(self.show_context_menu)
-        self.copy_btn.clicked.connect(self.copy_all_fits.emit)
-        self.copy_mu_sigma_btn.clicked.connect(self.copy_mu_sigma_values)
+        self.stats_label.setStyleSheet("font-size: 10px;")
+        self.stats_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        sl.addWidget(self.stats_label)
+        layout.addWidget(self.stats_group)
+
+        # ---- 信号 ----
+        self.table.itemSelectionChanged.connect(self.on_selection_changed)
+        self.table.customContextMenuRequested.connect(self.show_context_menu)
+        self.copy_btn.clicked.connect(self.copy_table)
         self.delete_selected_btn.clicked.connect(self.delete_selected_fits)
         self.toggle_labels_btn.clicked.connect(self.on_toggle_labels)
-        
-        # 打印调试信息
-        print("FitInfoPanel initialized")
-    
+        self._refresh_empty_state()
+
+    # ==================================================================
+    # 行数据
+    # ==================================================================
     def add_fit(self, fit_index, amp, mu, sigma, x_range, color):
-        """添加拟合项目到列表"""
-        # 计算FWHM
-        fwhm = 2.355 * sigma
-        
-        # 创建列表项
-        item = FitListItem(fit_index, amp, mu, sigma, fwhm, x_range, color)
-        
-        # 添加到列表
-        self.fit_list.addItem(item)
-        
-        # 如果是第一个项目，隐藏提示信息（但保持列表和统计信息可见）
-        if self.fit_list.count() == 1:
-            self.info_label.hide()  # 只隐藏提示信息，不隐藏列表
-            # 更新统计信息显示为未选择状态
-            self.stats_label.setText("No fits selected. All curves have the same thickness.")
-        
-        # 打印调试信息
-        print(f"Added fit to panel: {fit_index}, {amp:.2f}, {mu:.4f}, {sigma:.4f}, FWHM={fwhm:.4f}")
-        print(f"Current fit count: {self.fit_list.count()}")
-    
+        self.rows.append({
+            'fit_index': fit_index, 'amp': amp, 'mu': mu, 'sigma': abs(sigma),
+            'fwhm': 2.355 * abs(sigma), 'x_range': tuple(x_range), 'color': color,
+            'mu_se': None, 'delta': None, 'delta_std': None, 'delta_se': None, 'is_baseline': False,
+        })
+        self.rows.sort(key=lambda r: r['fit_index'])
+        self._rebuild_table()
+        self.items_changed.emit()
+
     def update_fit(self, fit_index, amp, mu, sigma, x_range, color):
-        """更新拟合项目"""
-        # 计算FWHM
-        fwhm = 2.355 * sigma
-        
-        # 查找对应项目
-        for i in range(self.fit_list.count()):
-            item = self.fit_list.item(i)
-            data = item.data(Qt.ItemDataRole.UserRole)
-            if data['fit_index'] == fit_index:
-                # 更新项目数据
-                new_data = data.copy()
-                new_data.update({
-                    'amp': amp,
-                    'mu': mu,
-                    'sigma': sigma,
-                    'fwhm': fwhm,
-                    'x_range': x_range,
-                    'color': color
-                })
-                
-                # 更新显示文本（添加sigma信息）
-                item.setText(f"Fit {fit_index}: μ={mu:.4f}, σ={sigma:.4f}, FWHM={fwhm:.4f}")
-                
-                # 更新提示文本
-                tooltip = (f"Amplitude: {amp:.2f}\n"
-                          f"Peak position (μ): {mu:.4f}\n"
-                          f"Sigma (σ): {sigma:.4f}\n"
-                          f"FWHM: {fwhm:.4f}\n"
-                          f"Range: {x_range[0]:.3f} - {x_range[1]:.3f}")
-                item.setToolTip(tooltip)
-                
-                # 更新存储数据
-                item.setData(Qt.ItemDataRole.UserRole, new_data)
-                
-                # 如果当前选中的是此项目，更新统计信息
-                if self.fit_list.currentRow() == i:
-                    self.update_stats_info(new_data)
-                
-                break
-    
+        for r in self.rows:
+            if r['fit_index'] == fit_index:
+                r.update({'amp': amp, 'mu': mu, 'sigma': abs(sigma), 'fwhm': 2.355 * abs(sigma),
+                          'x_range': tuple(x_range), 'color': color})
+        self._rebuild_table()
+        self.items_changed.emit()
+
     def remove_fit(self, fit_index):
-        """从列表中移除拟合项目"""
-        for i in range(self.fit_list.count()):
-            item = self.fit_list.item(i)
-            if item is None:
-                continue
-                
-            data = item.data(Qt.ItemDataRole.UserRole)
-            if data and data['fit_index'] == fit_index:
-                # 从列表中移除项目
-                taken_item = self.fit_list.takeItem(i)
-                
-                # 如果列表为空，显示提示信息（但不隐藏列表和统计区域）
-                if self.fit_list.count() == 0:
-                    self.info_label.show()
-                    # 保持列表和统计区域可见，不隐藏
-                    self.stats_label.setText("Select a fit to view its details")
-                
-                print(f"Removed fit {fit_index} from panel")
-                return True
-        
-        print(f"Could not find fit {fit_index} to remove from panel")
-        return False
-    
+        n = len(self.rows)
+        self.rows = [r for r in self.rows if r['fit_index'] != fit_index]
+        self._rebuild_table()
+        self.items_changed.emit()
+        return len(self.rows) != n
+
     def clear_all_fits(self):
-        """清除所有拟合项目 - 增强版"""
-        print("[FitInfoPanel] Clearing all fits from panel")
-        print(f"[FitInfoPanel] Current fit count before clear: {self.fit_list.count()}")
-        
-        # 清空列表
-        self.fit_list.clear()
-        
-        # 显示提示信息
-        self.info_label.show()
-        
-        # 保持列表和统计区域可见，不隐藏
-        self.stats_label.setText("Select a fit to view its details")
-        
-        # 取消任何高亮状态，发送-1表示没有选中任何拟合
+        self.rows = []
+        self._rebuild_table()
         self.fit_selected.emit(-1)
-        
-        print(f"[FitInfoPanel] Fit count after clear: {self.fit_list.count()}")
-        print("[FitInfoPanel] All fits cleared from panel")
-    
+        self.items_changed.emit()
+
+    def _refresh_empty_state(self):
+        empty = not self.rows
+        self.info_label.setVisible(empty)
+        if empty:
+            self.stats_label.setText("Select a fit to see all values")
+
+    def _rebuild_table(self):
+        selected = set(self._selected_indices())
+        blocked = self.table.blockSignals(True)
+        self.table.setRowCount(len(self.rows))
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        for i, r in enumerate(self.rows):
+            name = QTableWidgetItem(f"G{r['fit_index']}")
+            name.setForeground(QBrush(QColor(r['color'])))
+            f = QFont()
+            f.setBold(True)
+            name.setFont(f)
+            name.setData(USER_ROLE, r['fit_index'])
+            if r['is_baseline']:
+                delta_txt, std_txt = "I₀", ""
+            else:
+                delta_txt, std_txt = _num(r['delta']), _num(r['delta_std'])
+            cells = [name, QTableWidgetItem(_num(r['mu'])), QTableWidgetItem(_num(r['sigma'])),
+                     QTableWidgetItem(delta_txt), QTableWidgetItem(std_txt)]
+            tip = self._tooltip(r)
+            for c, it in enumerate(cells):
+                if c > 0:
+                    it.setTextAlignment(right)
+                it.setToolTip(tip)
+                self.table.setItem(i, c, it)
+        self.table.clearSelection()
+        for i, r in enumerate(self.rows):
+            if r['fit_index'] in selected:
+                self.table.selectRow(i)
+        self.table.blockSignals(blocked)
+        self._refresh_empty_state()
+        self._update_details()
+
+    @staticmethod
+    def _tooltip(r):
+        lines = [f"G{r['fit_index']}",
+                 f"μ = {r['mu']:.6g}" + (f"  (SE {r['mu_se']:.2g})" if r['mu_se'] is not None else ""),
+                 f"σ = {r['sigma']:.6g},  FWHM = {r['fwhm']:.6g}",
+                 f"Amplitude = {r['amp']:.4g}",
+                 f"Fit range: {r['x_range'][0]:.4g} – {r['x_range'][1]:.4g}"]
+        if r['is_baseline']:
+            lines.append("This fit is the baseline I₀")
+        elif r['delta'] is not None:
+            lines.append(f"Δ = μ − I₀ = {r['delta']:.6g}")
+            lines.append("Δ std = √(σ² + σ₀²) = " + (_num(r['delta_std'], "{:.4g}") if r['delta_std'] is not None
+                                                     else "— (σ₀ unknown)"))
+            if r['delta_se'] is not None:
+                lines.append(f"SE of Δ = {r['delta_se']:.2g}")
+        return "\n".join(lines)
+
+    # ==================================================================
+    # 选择 / 详情 / 右键菜单
+    # ==================================================================
+    def _selected_indices(self):
+        out = []
+        for idx in self.table.selectionModel().selectedRows() if self.table.selectionModel() else []:
+            it = self.table.item(idx.row(), 0)
+            if it is not None:
+                out.append(it.data(USER_ROLE))
+        return out
+
+    def _row_by_index(self, fit_index):
+        return next((r for r in self.rows if r['fit_index'] == fit_index), None)
+
     def on_selection_changed(self):
-        """处理选择变化"""
-        selected_items = self.fit_list.selectedItems()
-        
-        # 根据选择状态启用/禁用删除按钮
-        self.delete_selected_btn.setEnabled(len(selected_items) > 0)
-        
-        if len(selected_items) == 1:
-            # 单选情况：更新统计信息并发送选中信号
-            item = selected_items[0]
-            data = item.data(Qt.ItemDataRole.UserRole)
-            
-            # 更新统计信息
-            self.update_stats_info(data)
-            
-            # 发送选中信号
-            self.fit_selected.emit(data['fit_index'])
-        elif len(selected_items) > 1:
-            # 多选情况：显示多选状态的统计信息
-            self.stats_label.setText(f"<b>{len(selected_items)} fits selected</b><br>Select a single fit to view details")
-            # 取消所有高亮，允许所有曲线都不被选中
-            self.fit_selected.emit(-1)
-        else:
-            # 未选择任何项时，允许所有曲线都不被选中
-            self.stats_label.setText("No fits selected. All curves have the same thickness.")
-            # 取消所有高亮，所有曲线保持相同粗细
-            self.fit_selected.emit(-1)
-    
-    def update_stats_info(self, data):
-        """更新统计信息区域"""
-        amp = data['amp']
-        mu = data['mu']
-        sigma = data['sigma']
-        fwhm = data['fwhm']
-        x_min, x_max = data['x_range']
-        
-        # 设置统计信息文本
-        stats_text = (f"<b>Amplitude:</b> {amp:.2f}<br>"
-                     f"<b>Peak position (μ):</b> {mu:.4f}<br>"
-                     f"<b>Sigma (σ):</b> {sigma:.4f}<br>"
-                     f"<b>FWHM:</b> {fwhm:.4f}<br>"
-                     f"<b>Range:</b> {x_min:.3f} - {x_max:.3f}")
-        
-        self.stats_label.setText(stats_text)
-    
+        sel = self._selected_indices()
+        self.delete_selected_btn.setEnabled(bool(sel))
+        self._update_details()
+        self.fit_selected.emit(sel[0] if len(sel) == 1 else -1)
+
+    def _update_details(self):
+        sel = self._selected_indices()
+        if len(sel) != 1:
+            if not self.rows:
+                self.stats_label.setText("Select a fit to see all values")
+            elif sel:
+                self.stats_label.setText(f"{len(sel)} fits selected")
+            else:
+                self.stats_label.setText("Select a fit to see all values")
+            return
+        self.update_stats_info(self._row_by_index(sel[0]))
+
+    def update_stats_info(self, r):
+        if r is None:
+            return
+        se = f" <span style='color:#6b7480'>(SE {r['mu_se']:.2g})</span>" if r.get('mu_se') is not None else ""
+        html = (f"<b>G{r['fit_index']}</b> &nbsp; μ = {r['mu']:.6g}{se}<br>"
+                f"σ = {r['sigma']:.6g} &nbsp; FWHM = {r['fwhm']:.6g}<br>"
+                f"Amplitude = {r['amp']:.4g} &nbsp; range {r['x_range'][0]:.4g} – {r['x_range'][1]:.4g}")
+        if r.get('is_baseline'):
+            html += "<br><b>Baseline I₀</b>"
+        elif r.get('delta') is not None:
+            std = f" ± {r['delta_std']:.4g} (std)" if r.get('delta_std') is not None else " (σ₀ unknown, no std)"
+            html += f"<br><b>Δ = {r['delta']:.6g}</b>{std}"
+            if r.get('delta_se') is not None:
+                html += f"<br><span style='color:#6b7480'>SE of Δ = {r['delta_se']:.2g}</span>"
+        self.stats_label.setText(html)
+
     def show_context_menu(self, pos):
-        """显示上下文菜单"""
-        item = self.fit_list.itemAt(pos)
-        if item:
-            menu = QMenu(self)
-            
-            # 编辑操作
-            edit_action = QAction("Edit Parameters", self)
-            edit_action.triggered.connect(lambda: self.edit_fit_parameters(item))
-            
-            # 删除操作
-            delete_action = QAction("Delete Fit", self)
-            delete_action.triggered.connect(lambda: self.delete_fit(item))
-            
-            # 添加操作到菜单
-            menu.addAction(edit_action)
-            menu.addAction(delete_action)
-            
-            # 显示菜单
-            menu.exec(self.fit_list.mapToGlobal(pos))
-    
-    def edit_fit_parameters(self, item):
-        """编辑拟合参数"""
-        data = item.data(Qt.ItemDataRole.UserRole)
-        
-        # 创建编辑对话框
-        dialog = FitEditDialog(data, self)
-        result = dialog.exec()
-        
-        if result == QDialog.DialogCode.Accepted:
-            # 获取编辑后的数据
-            edited_data = dialog.get_edited_data()
-            
-            # 发送编辑信号
-            self.fit_edited.emit(data['fit_index'], edited_data)
-    
-    def delete_fit(self, item):
-        """删除单个拟合项目"""
-        data = item.data(Qt.ItemDataRole.UserRole)
-        
-        # 发送删除信号
-        self.fit_deleted.emit(data['fit_index'])
-        
+        it = self.table.itemAt(pos)
+        if it is None:
+            return
+        fit_index = self.table.item(it.row(), 0).data(USER_ROLE)
+        menu = QMenu(self)
+        a_base = menu.addAction("Set as Baseline (I₀)")
+        menu.addSeparator()
+        a_edit = menu.addAction("Edit Parameters")
+        a_del = menu.addAction("Delete Fit")
+        chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
+        if chosen is a_base:
+            self.baseline_from_fit_requested.emit(fit_index)
+        elif chosen is a_edit:
+            self.edit_fit_parameters(fit_index)
+        elif chosen is a_del:
+            self.fit_deleted.emit(fit_index)
+
+    def edit_fit_parameters(self, fit_index):
+        r = self._row_by_index(fit_index)
+        if r is None:
+            return
+        dialog = FitEditDialog(r, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.fit_edited.emit(fit_index, dialog.get_edited_data())
+
     def delete_selected_fits(self):
-        """删除所有选中的拟合项目"""
-        selected_items = self.fit_list.selectedItems()
-        if not selected_items:
-            return
-            
-        # 收集所有选中项的索引
-        fit_indices = []
-        for item in selected_items:
-            data = item.data(Qt.ItemDataRole.UserRole)
-            fit_indices.append(data['fit_index'])
-        
-        # 如果只选择了一个项目，使用单项删除信号
-        if len(fit_indices) == 1:
-            self.fit_deleted.emit(fit_indices[0])
-        else:
-            # 发送多项删除信号
-            self.fits_deleted.emit(fit_indices)
-            
+        sel = self._selected_indices()
+        if len(sel) == 1:
+            self.fit_deleted.emit(sel[0])
+        elif sel:
+            self.fits_deleted.emit(sel)
+
     def on_toggle_labels(self, checked):
-        """切换拟合标签的可见性"""
-        # 更新按钮文本
         self.toggle_labels_btn.setText("Show Labels" if checked else "Hide Labels")
-        
-        # 发送信号通知控制器
-        self.toggle_fit_labels.emit(not checked)  # 传递相反的值，因为checked=True表示按钮被按下，即隐藏标签
-    
+        self.toggle_fit_labels.emit(not checked)
+
+    # ==================================================================
+    # 复制
+    # ==================================================================
+    @staticmethod
+    def _load_copy_settings():
+        settings = dict(DEFAULT_COPY_SETTINGS)
+        try:
+            from .settings_manager import SettingsManager
+            saved = SettingsManager().load_settings(SETTINGS_KEY) or {}
+            valid = {k for k, _ in COPY_FIELDS}
+            if isinstance(saved.get("fields"), list):
+                fields = [f for f in saved["fields"] if f in valid]
+                settings["fields"] = fields or list(DEFAULT_COPY_SETTINGS["fields"])
+            for k in ("header", "baseline_row", "selected_only"):
+                if isinstance(saved.get(k), bool):
+                    settings[k] = saved[k]
+        except Exception as e:
+            print(f"Could not load copy settings: {e}")
+        return settings
+
+    def _save_copy_settings(self):
+        try:
+            from .settings_manager import SettingsManager
+            SettingsManager().save_settings(SETTINGS_KEY, self.copy_settings)
+        except Exception as e:
+            print(f"Could not save copy settings: {e}")
+
+    def _build_copy_menu(self):
+        menu = QMenu(self)
+        box = QWidget()
+        g = QVBoxLayout(box)
+        g.setContentsMargins(10, 6, 10, 6)
+        g.setSpacing(2)
+        head = QLabel("Copy these columns:")
+        head.setStyleSheet("font-weight: bold;")
+        g.addWidget(head)
+        self._copy_field_checks = {}
+        for key, _ in COPY_FIELDS:
+            cb = QCheckBox(COPY_FIELD_LABELS[key])
+            cb.setChecked(key in self.copy_settings["fields"])
+            cb.toggled.connect(self._on_copy_settings_changed)
+            g.addWidget(cb)
+            self._copy_field_checks[key] = cb
+        line = QFrame()
+        line.setFrameShape(QFrame.Shape.HLine)
+        line.setStyleSheet("color: #e1e4e9;")
+        g.addWidget(line)
+        self._copy_header_check = QCheckBox("Include header row")
+        self._copy_baseline_check = QCheckBox("Include the baseline fit (I₀) row")
+        self._copy_selected_check = QCheckBox("Only selected fits")
+        for cb, key in ((self._copy_header_check, "header"), (self._copy_baseline_check, "baseline_row"),
+                        (self._copy_selected_check, "selected_only")):
+            cb.setChecked(bool(self.copy_settings[key]))
+            cb.toggled.connect(self._on_copy_settings_changed)
+            g.addWidget(cb)
+        wa = QWidgetAction(menu)
+        wa.setDefaultWidget(box)
+        menu.addAction(wa)
+        menu.addSeparator()
+        report = menu.addAction("Copy text report (all values)")
+        report.triggered.connect(self.copy_all_fits.emit)
+        return menu
+
+    def _on_copy_settings_changed(self):
+        fields = [k for k, _ in COPY_FIELDS if self._copy_field_checks[k].isChecked()]
+        self.copy_settings = {
+            "fields": fields,
+            "header": self._copy_header_check.isChecked(),
+            "baseline_row": self._copy_baseline_check.isChecked(),
+            "selected_only": self._copy_selected_check.isChecked(),
+        }
+        self._save_copy_settings()
+
+    def copy_text(self):
+        """按复制设置生成制表符分隔的文本（每个拟合一行）"""
+        s = self.copy_settings
+        fields = s["fields"]
+        if not fields:
+            return ""
+        rows = self.rows
+        if s["selected_only"]:
+            sel = set(self._selected_indices())
+            if sel:
+                rows = [r for r in rows if r['fit_index'] in sel]
+        if not s["baseline_row"]:
+            rows = [r for r in rows if not r['is_baseline']]
+
+        def cell(r, key):
+            if key == "range":
+                return [f"{r['x_range'][0]:.6g}", f"{r['x_range'][1]:.6g}"]
+            if key == "fit_index":
+                return [f"G{r['fit_index']}"]
+            v = r.get(key)
+            if r['is_baseline'] and key in ("delta",):
+                v = 0.0
+            if r['is_baseline'] and key in ("delta_std", "delta_se"):
+                v = None
+            return ["" if v is None else f"{v:.6g}"]
+
+        lines = []
+        if s["header"]:
+            head = []
+            for key, name in COPY_FIELDS:
+                if key in fields:
+                    head += ["range min", "range max"] if key == "range" else [name]
+            lines.append("\t".join(head))
+        for r in rows:
+            vals = []
+            for key, _ in COPY_FIELDS:
+                if key in fields:
+                    vals += cell(r, key)
+            lines.append("\t".join(vals))
+        return "\n".join(lines)
+
+    def copy_table(self):
+        text = self.copy_text()
+        if text:
+            QApplication.clipboard().setText(text)
+        return text
+
+    # 旧接口
     def copy_mu_sigma_values(self):
-        """复制所有拟合结果的μ、σ和FWHM值到剪贴板，适合Excel格式"""
-        if self.fit_list.count() == 0:
+        return self.copy_table()
+
+    # ==================================================================
+    # 基线 I₀
+    # ==================================================================
+    def _build_baseline_box(self):
+        # 与下方 Details 相同的分组框外观（不另设底色）
+        box = QGroupBox("Baseline I₀")
+        box.setStyleSheet("QGroupBox { font-size: 10px; }")
+        v = QVBoxLayout(box)
+        v.setContentsMargins(6, 4, 6, 6)
+        v.setSpacing(4)
+
+        box.setToolTip(
+            "Δ = μ − I₀ for every fit; Δ std = √(σ² + σ₀²). Data and fits are not changed.\n"
+            "Auto: the fit whose μ is closest to 0 (closed state).\n"
+            "If the highlighted region has no baseline: Lock it beforehand, take it from\n"
+            "another stretch (Window…), a cursor, or type 'I₀ ± σ₀'.\n"
+            "Switching file or channel returns to Auto.")
+        self.baseline_label = QLabel("I₀: — (no fits yet)")
+        self.baseline_label.setStyleSheet("font-size: 11px;")
+        self.baseline_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        v.addWidget(self.baseline_label)
+        self.baseline_source_label = QLabel("")
+        self.baseline_source_label.setStyleSheet("font-size: 10px; color: #6b7480;")
+        v.addWidget(self.baseline_source_label)
+
+        def tool(text, tip):
+            b = QToolButton()
+            b.setText(text)
+            b.setToolTip(tip)
+            b.setStyleSheet("QToolButton { font-size: 10px; padding: 2px 6px; }")
+            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            return b
+
+        row = QHBoxLayout()
+        row.setSpacing(3)
+        self.baseline_auto_btn = tool("Auto", "Use the fit whose μ is closest to 0 (closed state)")
+        self.baseline_auto_btn.setCheckable(True)
+        self.baseline_auto_btn.setChecked(True)
+        self.baseline_window_btn = tool("Window…",
+                                        "Drag on the Full Data plot (Main View) over a stretch that is\n"
+                                        "baseline only; I₀ and σ₀ come from a Gaussian fit of that stretch.")
+        self.baseline_window_btn.setCheckable(True)
+        self.baseline_cursor_btn = tool("Cursor", "Use the selected cursor's amplitude as I₀ (σ₀ unknown)")
+        self.baseline_lock_btn = tool("Lock", "Keep the current automatic I₀ and σ₀ fixed\n"
+                                              "(do this before moving to a region without baseline)")
+        for b in (self.baseline_auto_btn, self.baseline_window_btn, self.baseline_cursor_btn, self.baseline_lock_btn):
+            row.addWidget(b)
+        v.addLayout(row)
+
+        self.baseline_value_edit = QLineEdit()
+        self.baseline_value_edit.setPlaceholderText("Type I₀ or I₀ ± σ₀, Enter")
+        self.baseline_value_edit.setToolTip("Same units and sign as the histogram.\n"
+                                            "Examples: 0.12   or   0.12 ± 0.008   or   0.12, 0.008")
+        self.baseline_value_edit.setStyleSheet("font-size: 10px;")
+        v.addWidget(self.baseline_value_edit)
+
+        self.baseline_relative_check = QCheckBox("Axis relative to I₀ (x − I₀)")
+        self.baseline_relative_check.setStyleSheet("font-size: 10px;")
+        self.baseline_relative_check.setToolTip("Show amplitude tick labels as x − I₀. Data, fits and cursors are unchanged.")
+        v.addWidget(self.baseline_relative_check)
+
+        self.baseline_auto_btn.clicked.connect(lambda: self.baseline_auto_requested.emit())
+        self.baseline_window_btn.clicked.connect(lambda: self.baseline_window_requested.emit())
+        self.baseline_cursor_btn.clicked.connect(lambda: self.baseline_cursor_requested.emit())
+        self.baseline_lock_btn.clicked.connect(lambda: self.baseline_lock_requested.emit())
+        self.baseline_value_edit.returnPressed.connect(self._on_baseline_value_entered)
+        self.baseline_relative_check.toggled.connect(self.baseline_relative_toggled.emit)
+        # 高度固定为内容所需：空间不够时压缩下面的表格，而不是把这里的按钮挤扁
+        box.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        return box
+
+    def _on_baseline_value_entered(self):
+        from .baseline import parse_value_sigma
+        try:
+            value, sigma = parse_value_sigma(self.baseline_value_edit.text())
+        except ValueError:
+            self.baseline_value_edit.setStyleSheet("font-size: 10px; border: 1px solid #b3372f;")
             return
-        
-        # 收集所有拟合的μ、σ和FWHM值，每行一个拟合结果
-        rows = []
-        
-        for i in range(self.fit_list.count()):
-            item = self.fit_list.item(i)
-            if item:
-                data = item.data(Qt.ItemDataRole.UserRole)
-                if data:
-                    # 每行格式：μ值 \t σ值 \t FWHM值
-                    row = f"{data['mu']:.4f}\t{data['sigma']:.4f}\t{data['fwhm']:.4f}"
-                    rows.append(row)
-        
-        # 创建适合Excel的格式（每行包含一个拟合的μ、σ和FWHM值）
-        clipboard_text = "\n".join(rows)
-        
-        # 复制到剪贴板
-        clipboard = QApplication.clipboard()
-        clipboard.setText(clipboard_text)
-        
-        print(f"Copied μ, σ and FWHM values to clipboard: {len(rows)} fits")
+        self.baseline_value_edit.setStyleSheet("font-size: 10px;")
+        self.baseline_value_edit.clear()
+        self.baseline_value_entered.emit(value, sigma)
+
+    def set_baseline_pick_active(self, active):
+        self.baseline_window_btn.setChecked(bool(active))
+        self.baseline_window_btn.setText("Cancel" if active else "Window…")
+
+    def apply_baseline(self, description, mode, relative, resolved, fits):
+        """刷新基线显示和每个拟合的 Δ、Δ std。resolved 为 baseline.Resolved 或 None"""
+        self._baseline_info = resolved
+        self._has_baseline = resolved is not None
+        self.baseline_label.setText(description)
+        self.baseline_source_label.setText(f"source: {resolved.label}" if resolved is not None else
+                                           ("source: auto (fit closest to 0)" if mode == 'auto' else ""))
+        self.baseline_auto_btn.setChecked(mode == 'auto')
+        self.baseline_lock_btn.setEnabled(mode == 'auto' and resolved is not None)
+        blocked = self.baseline_relative_check.blockSignals(True)
+        self.baseline_relative_check.setChecked(bool(relative))
+        self.baseline_relative_check.blockSignals(blocked)
+
+        for r in self.rows:
+            k = r['fit_index'] - 1
+            fit = fits[k] if 0 <= k < len(fits) else {}
+            r['mu_se'] = fit_mu_se(fit) if fit else None
+            r['is_baseline'] = bool(resolved is not None and resolved.fit_index is not None
+                                    and resolved.fit_index == k)
+            if resolved is None:
+                r['delta'] = r['delta_std'] = r['delta_se'] = None
+            elif r['is_baseline']:
+                r['delta'], r['delta_std'], r['delta_se'] = 0.0, None, None
+            else:
+                d, d_se = HistogramBaseline.delta(r['mu'], r['mu_se'], resolved.value, resolved.se)
+                r['delta'], r['delta_se'] = d, d_se
+                r['delta_std'] = HistogramBaseline.delta_std(r['sigma'], resolved.sigma)
+        self._rebuild_table()

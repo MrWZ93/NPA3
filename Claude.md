@@ -6,7 +6,7 @@
 **开发者：** mr.curlyw (zwang094@fiu.edu)  
 **当前版本：** 3.6 (分支 `event_detection`，基于 `v3.6_psd` ← `v3.5_ui_unify` ← `v3.4_conductance_dialogs` ← `ui_polish` ← `plot_decimation`，均未合并到 main)  
 **项目性质：** 个人持续优化项目  
-**最后更新：** 2026-11-24  
+**最后更新：** 2026-12-11（NPA4 开发中：`4.0.0a1`，分支 `npa4`，见下方"NPA4"一节和 `CHANGELOG.md`）  
 **开发语言：** Python 3.13  
 
 ## 项目描述
@@ -113,6 +113,7 @@ NPA3/
 | v3.6 | 分支 `v3.6_psd`（基于 `v3.5_ui_unify`），待实际使用验证后合并 | PSD Analyzer 计算修正并重做为单窗口；TDMS 自动读取采样率 |
 | — | 分支 `event_detection`（基于 `v3.6_psd`），待实际使用验证后合并 | Spikes Detector 自动检测重做为事件检测（双阈值 / CUSUM）+ 台阶识别 (`Levels`) + 显微镜图像预览 |
 | v3.7 | 计划中，视 v3.2 实测效果决定是否需要 | 后台线程载入文件 + 最近文件缓存 + 预读下一个文件 |
+| v4.0.0a1 | 分支 `npa4`（从 main `ac7353c` 建出）；第 1、2 期已提交，等用户验收 | NPA4：AI 协作的信号识别与审核工作台。第 1 期：分析库、运行包、本机接口、MCP、新 Spikes Detector、Gallery；第 2 期：修正、比对、审核区间、确认与归档、导出记录。见下方"NPA4"一节和 `CHANGELOG.md` |
 
 ### v3.2 说明：min-max 降采样绘图
 - 只影响主界面曲线的显示。`DataVisualizer.data` / `FileDataProcessor.current_data` 始终是完整数据，处理、分析、保存均不受影响。
@@ -256,7 +257,7 @@ NPA3/
 - **连续多电平、台阶间距只有约 3σ（漏检 + 拆分）**：电平约 3.938 / 3.947 / 3.957 / 3.975，基线落在第二个电平上（最低电平在基线之下）；+4.3σ 的电平达不到 5σ 进入线而漏检；退出线 2σ 恰好落在两个电平之间，噪声反复穿越导致拆分。阈值检测的前提（明确基线 + 事件远高于噪声）不成立。思路：(1) 平滑后检测、原始数据上测量（10 点平均可把 3σ 的间距变成约 9σ）；(2) 基线取最低电平；(3) Levels 增加"整条记录"模式：整段理想化，电平 0 即基线，离开电平 0 的段即事件，慢漂移用下沿基线扣除。
 - 另一个未做的选项：Event Detection 中显示"减去基线后的信号"。
 
-### NPA4：AI 协作的信号识别与审核工作台（设计中，2026-12-10）
+### NPA4：AI 协作的信号识别与审核工作台（第 1、2 期代码完成，2026-12-11）
 
 下一个大版本的核心功能。开发分支 `npa4`。设计文档：`docs/superpowers/specs/2026-12-10-npa4-review-workbench-design.md`（状态：第 0 步已于 2026-12-10 通过，第 4–6 节是第 1 期的实现依据）。**动代码之前先读这份文档，并等用户通过。**
 
@@ -280,7 +281,40 @@ NPA3/
 
 已知的衔接问题：笔记的文件 id 基于路径，不能当数据集指纹用；处理后的 H5 没有记录相对源文件的采样点偏移；Spikes Detector 内部用 nA 且丢弃电压通道。详见设计文档第 9 节。
 
-第 1 期设计文档：`docs/superpowers/specs/2026-12-10-npa4-phase1-design.md`（2026-12-10 用户已通过；1A、1B 已提交 `7aca5f3`；1C 新窗口的代码和测试已写完、未提交，等用户按该文档第 9 节在程序里验收；2026-12-10/11 已用真实 Claude 桌面端在 0073 上做完 AI 连接测试并推入两套结果（7.3），改了用户试用时发现的勾选和闪退问题（7.4），加了全局异常处理 `gui/error_guard.py`（7.5），1D Gallery 窗口的代码和测试已写完（7.8）；2026-12-11 用户决定 1E 取消、1F 缩小（7.9）：内置的 Threshold / CUSUM、台阶识别、手动标记不搬进新窗口，旧窗口和旧代码原样保留，非 LDA 文件仍打开旧窗口；第 1 期代码已收尾，等用户验收后提交，以上均未提交；第 2 期设计文档草案已写：`docs/superpowers/specs/2026-12-11-npa4-phase2-design.md`（修正、比对、审核区间，含 7.7 的两套结果对比），用户 2026-12-11 通过；第 1 期已提交 `290a6b0`，第 2 期文档已提交 `b8cbc98`；2A（库第 2 版、`core/analysis/matching.py`、`corrections.py`、`review.py`、服务层的修改方法，无界面）已提交 `562d392`，结果见该文档 8.1；2B（主窗口和 Gallery 里改类别、标误检、不确定、批注、撤销、恢复，`Corrected / Original` 切换）已写完未提交，等用户验收，结果见 8.2；下一步 2C：新运行与修正的比对、两套结果对比、AI 只读接口）。要点：审核工作台就是重做后的 Spikes Detector（单窗口、一条 trace、所有结果都是图层），主窗口不叠加图层；另有 Gallery 窗口成批查看信号（修改放第 2 期）；Manual Selection 原样保留不改；原分 1A–1F 六步，实际做了 1A–1D 和缩小后的 1F。新窗口只支持 LDA 的 TDMS；Range 选电压段时自动跳过变压后的电容瞬变（`core/analysis/settle.py`）；`gui/error_guard.py` 是全局异常处理（界面回调里的异常写入 `~/.npa/errors.log` 并提示，程序不退出）。
+**进度（2026-12-11）**
+
+| 期 | 设计文档（`docs/superpowers/specs/`） | 状态 |
+|---|---|---|
+| 0 | 总设计 `2026-12-10-npa4-review-workbench-design.md` 第 4–6、12 节 | 2026-12-10 通过 |
+| 1 | `2026-12-10-npa4-phase1-design.md` | 代码完成，已提交：`7aca5f3`（1A、1B）、`290a6b0`（收尾）。原分 1A–1F 六步，实际做了 1A–1D 和缩小后的 1F；1E 取消（该文档 7.9） |
+| 2 | `2026-12-11-npa4-phase2-design.md` | 代码完成（2026-12-11）。已提交：`562d392`（2A）、`68cf5c6`（2B）、`3c253ea`（2C–2E）。验收循环（用户改 → AI 读 → AI 推新版 → 看 Check）和界面在真实屏幕上的效果还没有由用户验收，清单在该文档 8.6 |
+| 3–5 | 未写 | 下一步是第 3 期（带出处的统计），先写文档、用户通过后再动代码 |
+
+版本号 `4.0.0a1`（`gui/__init__.py`）。提交和合并由用户决定。2026-12-11 用户决定把 `npa4` 推送到 `origin`（`github.com/MrWZ93/NPA3`）；AI 的工作环境不能推送，由用户在本机终端执行 `git push -u origin npa4`。面向使用者的更新日志在 `CHANGELOG.md`。
+
+**第 1 期做了什么**
+
+- 分析库（`core/analysis/store.py`，SQLite，`~/.npa/analysis/library.sqlite`，环境变量 `NPA_LIBRARY_DIR` 可改位置）、运行包 `npa-run-package/1` 的校验和导入（`exchange.py`）、本机接口（`api/http_bridge.py`，127.0.0.1 + 令牌，连接信息在 `~/.npa/bridge.json`）、MCP 适配层（`api/mcp_adapter.py`，入口 `npa_mcp.py`，依赖见 `requirements-mcp.txt`）。
+- 审核工作台就是重做后的 Spikes Detector（`gui/components/spikes_detector/window.py` 的 `SpikesWorkbench`）：单窗口、一条 trace、所有结果都是图层；主窗口不叠加图层。另有 Gallery 窗口成批查看信号（`gallery.py`）。
+- 新窗口只支持 LDA 的 TDMS；其他格式仍打开旧窗口。旧的 Threshold / CUSUM、台阶识别、Manual Selection 留在旧窗口里原样不动，可从新窗口右下的 `Classic Spikes Detector…` 打开。
+- Range 选电压段时自动跳过变压后的电容瞬变（`core/analysis/settle.py`）。
+- `gui/error_guard.py` 是全局异常处理：界面回调里的异常写入 `~/.npa/errors.log` 并提示，程序不退出。
+- 用真实的 Claude 桌面端在 0073 上做过 AI 连接测试，推入了两套结果（第 1 期设计文档 7.3）。
+
+**第 2 期做了什么**（各步结果见第 2 期设计文档 8.1–8.5）
+
+- 分析库第 2 版：`correction`、`review_region` 两张表；打开第 1 版的库会自动升级，并在旁边留 `library.sqlite.v1.bak`。
+- 修正存成断言（`core/analysis/corrections.py`、`review.py`、`matching.py`）：改类别、标误检、不确定、批注、改边界、拆分、合并、补漏检、排除区间；撤销和恢复都是追加记录。显示的是"算法结果 + 修正"，可切回只看算法结果。修正对同一数据集的所有运行生效。
+- 新运行与修正的比对：右栏 `Check` 页、左栏每次运行的小结、"需要裁决"的两种选择。两套结果对比：点横带、Inspect 的 `Other layers here`、表格筛选。
+- 审核区间和"已确认"（现算，不存）、确认和归档运行、按文件夹导出 / 导入记录（`core/analysis/records.py`，格式 `npa-records/1`）。
+- 本机接口 14 个方法、MCP 14 个工具。第 2 期新增的 4 个都是只读（`list_corrections`、`check_run`、`compare_layers`、`list_review_regions`）。写修正、审核、确认、归档、导出导入只有界面能做，服务层按操作者类别拦截（`api/service.py` 里不在 `METHODS` 表中的那些方法）。
+- 界面文件都在 `gui/components/spikes_detector/`：`session.py`（状态，不依赖 Qt）、`window.py`、`results_panel.py`、`trace_panel.py`、`events_table.py`、`inspect_panel.py`、`check_panel.py`、`review_panel.py`、`edit_tools.py`、`gallery.py`、`workbench_help.py`（窗口里的中英文说明）。
+
+**测试**
+
+- 全量：`QT_QPA_PLATFORM=offscreen python -m pytest --import-mode=importlib tests -q`。2026-12-11 在云端（Python 3.13）458 个通过、10 个跳过；用户电脑的 `venv` 里还没有跑过。
+- 界面只在无显示器模式下测动作和状态，真实屏幕上的效果由用户验收。
+- 真实数据的核对用临时库做，不写用户的库（`~/.npa/analysis/`）；T7 上的原始 TDMS 只读。
 
 第 0 步的结论（2026-12-10，用户已确认）：
 
@@ -292,7 +326,10 @@ NPA3/
 
 ## 最新开发进展
 
-### 2026年11月更新 (当前)
+### 2026年12月更新 (当前)
+- **NPA4（分支 `npa4`，版本 `4.0.0a1`）**：第 1 期和第 2 期的代码写完。AI 在 NPA 之外写算法，把结果作为图层推进来；用户在新的 Spikes Detector 里浏览、对比、修改、标审核范围；修改存成断言，新一版结果推进来时自动与它比对。逐项内容见 `CHANGELOG.md`，设计和每一步的结果见 `docs/superpowers/specs/` 下的三份 NPA4 文档。第 1、2 期都已提交（最后一个代码提交 `3c253ea`），界面效果和验收循环等用户验收。
+
+### 2026年11月更新
 - **v3.2–v3.6（待合并到 main）**: 大数据 min-max 降采样绘图、主界面样式与布局精简、Auto Y / Voltage Gain / Curve Fit 重做 / Conductance 换算、全应用统一样式、PSD Analyzer 修正与单窗口重做（详见上方 `版本计划` 与各版本说明）。
 - **分支 `event_detection`**:
   - Spikes Detector 自动检测重做为事件检测（双阈值 / CUSUM，含安静时段噪声与两遍分位数基线修正及中英文参数说明窗口），并新增第 4 个标签页 `Levels` 做多电平高斯混合拟合与理想化分析。

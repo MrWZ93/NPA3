@@ -159,11 +159,25 @@ NPA3/
 - Adjust subplot heights in the visualization control panel for better viewing of multi-channel data
 - Use the "Sync X-Axis" option to synchronize X-axis zooming and panning in multi-channel data
 
+## NPA4（开发中）| NPA4 (in development)
+
+分支 `npa4`，版本 `4.0.0a1`。新的 Spikes Detector 是一个审核工作台：AI 助手在 NPA 之外写识别算法，把结果作为图层推进来；你在程序里浏览、对比、修改、标出看过的范围；你的修改保存下来，下一版结果推进来时自动与它比对。只支持 LDA 的 TDMS 文件，其他格式仍打开原来的 Spikes Detector。
+
+- 使用说明：新 Spikes Detector 窗口右上角的 `?`。
+- 连接 AI：安装 `requirements-mcp.txt`，在 AI 客户端里把 `npa_mcp.py` 配成 MCP 服务器，在窗口里打开 `AI link`。
+- 逐项变化：`CHANGELOG.md`。设计文档：`docs/superpowers/specs/`。
+
+Branch `npa4`, version `4.0.0a1`. The new Spikes Detector is a review workbench: an AI assistant writes detection algorithms outside NPA and pushes the results in as layers; you browse, compare and correct them in the program and mark what you have reviewed; your corrections are kept, and the next version of the results is checked against them automatically. LDA TDMS files only; other formats still open the previous Spikes Detector.
+
+- Guide: the `?` button at the top right of the new Spikes Detector window.
+- Connecting an AI: install `requirements-mcp.txt`, register `npa_mcp.py` as an MCP server in the AI client, and turn on `AI link` in the window.
+- Changes item by item: `CHANGELOG.md`. Design documents: `docs/superpowers/specs/`.
+
 ## 版本信息 | Version Information
 
-当前版本：3.1
+当前版本：3.1（main）；开发中：4.0.0a1（分支 `npa4`）。更新日志见 `CHANGELOG.md`。
 
-Current Version: 3.1
+Current version: 3.1 (main); in development: 4.0.0a1 (branch `npa4`). See `CHANGELOG.md` for the changelog.
 
 ## 许可证 | License
 

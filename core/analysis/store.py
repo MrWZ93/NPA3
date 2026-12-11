@@ -14,7 +14,7 @@ from . import lda_file
 from .fingerprint import file_sha256
 from .model import Dataset, Event, Layer, Run
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 DEFAULT_DIRECTORY = os.path.join("~", ".npa", "analysis")
 
 _SCHEMA_V1 = """
@@ -55,6 +55,25 @@ CREATE INDEX event_layer_start ON event (layer_id, start_sample);
 CREATE INDEX event_layer_end ON event (layer_id, end_sample);
 CREATE INDEX event_parent ON event (parent_event_id);
 """
+
+
+# 第 2 版（第 2 期设计文档第 5 节）：修正和审核区间。只加表，不动已有数据。
+_SCHEMA_V2 = """
+CREATE TABLE correction (
+    id INTEGER PRIMARY KEY, dataset_id INTEGER NOT NULL REFERENCES dataset(id), layer_kind TEXT NOT NULL,
+    start_sample INTEGER NOT NULL, end_sample INTEGER NOT NULL, asserted_events_json TEXT,
+    action TEXT NOT NULL, before_json TEXT, target_run_id TEXT REFERENCES run(id), reason TEXT,
+    actor_name TEXT NOT NULL, created_at TEXT NOT NULL, superseded_by INTEGER REFERENCES correction(id),
+    status TEXT NOT NULL DEFAULT 'active');
+CREATE INDEX correction_lookup ON correction (dataset_id, layer_kind, status, start_sample);
+CREATE TABLE review_region (
+    id INTEGER PRIMARY KEY, dataset_id INTEGER NOT NULL REFERENCES dataset(id), layer_kind TEXT NOT NULL,
+    start_sample INTEGER NOT NULL, end_sample INTEGER NOT NULL, selection TEXT NOT NULL, scope TEXT NOT NULL,
+    target_run_id TEXT REFERENCES run(id), actor_name TEXT NOT NULL, created_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active', retracted_at TEXT);
+CREATE INDEX review_lookup ON review_region (dataset_id, layer_kind, status, start_sample);
+"""
+_MIGRATIONS = {2: _SCHEMA_V2}
 
 
 class UnsupportedDataset(Exception):
@@ -140,7 +159,7 @@ class Library:
                         if statement.strip():
                             conn.execute(statement)
                     conn.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", [
-                        ("schema_version", str(SCHEMA_VERSION)), ("library_id", secrets.token_hex(16)),
+                        ("schema_version", "1"), ("library_id", secrets.token_hex(16)),
                         ("created_at", now_iso())])
                     conn.execute("COMMIT")
                 except Exception:
@@ -149,6 +168,27 @@ class Library:
             version = int(self.meta("schema_version"))
             if version > SCHEMA_VERSION:
                 raise RuntimeError(f"Library schema {version} is newer than this program supports ({SCHEMA_VERSION})")
+            if version < SCHEMA_VERSION and has_meta:
+                self._backup(version)                    # 升级已有的库之前留一份
+            while version < SCHEMA_VERSION:
+                version += 1
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    for statement in _MIGRATIONS[version].split(";"):
+                        if statement.strip():
+                            conn.execute(statement)
+                    conn.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(version),))
+                    conn.execute("COMMIT")
+                except Exception:
+                    conn.execute("ROLLBACK")
+                    raise
+
+    def _backup(self, version):
+        """A consistent copy of the library file next to it, made once before a schema upgrade."""
+        target = f"{self.path}.v{version}.bak"
+        if not os.path.exists(target):
+            self._conn().execute("VACUUM INTO ?", (target,))
+        return target
 
     def meta(self, key):
         row = self._conn().execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
@@ -491,3 +531,102 @@ class Library:
         with np.load(os.path.join(self.directory, layer.array_file), allow_pickle=False) as data:
             starts, steps = data["start_sample"], data["step"]
             return [(int(starts[k]), int(steps[k]), np.array(data[f"values_{k}"])) for k in range(len(starts))]
+
+    # ------------------------------------------------------------ corrections (phase 2)
+    @staticmethod
+    def _correction(row):
+        events = _loads(row["asserted_events_json"])
+        if events is not None:
+            events = [(int(e["start_sample"]), int(e["end_sample"]), e.get("label"), bool(e.get("exact", False)))
+                      for e in events]
+        return {"id": row["id"], "dataset_id": row["dataset_id"], "layer_kind": row["layer_kind"],
+                "start_sample": row["start_sample"], "end_sample": row["end_sample"], "events": events,
+                "action": row["action"], "before": _loads(row["before_json"], {}),
+                "target_run_id": row["target_run_id"], "reason": row["reason"], "actor_name": row["actor_name"],
+                "created_at": row["created_at"], "superseded_by": row["superseded_by"], "status": row["status"]}
+
+    def add_correction(self, dataset_id, layer_kind, start, end, action, actor_name, events=None, before=None,
+                       target_run_id=None, reason=None, replaces=(), status="active"):
+        """Append one correction and mark the active ones it replaces as superseded. Returns its id.
+
+        events: None (a mark or a log entry) or [(start, end, label, exact)]. Nothing is ever deleted.
+        """
+        if not 0 <= int(start) < int(end):
+            raise ValueError("A correction needs start < end")
+        before = dict(before or {})
+        before["replaces"] = [int(i) for i in replaces]
+        asserted = None if events is None else _dumps([
+            {"start_sample": int(s), "end_sample": int(e), "label": label, "exact": bool(exact)}
+            for s, e, label, exact in events])
+        conn = self._conn()
+        with self._write_lock:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = conn.execute(
+                    "INSERT INTO correction (dataset_id, layer_kind, start_sample, end_sample, asserted_events_json,"
+                    " action, before_json, target_run_id, reason, actor_name, created_at, status)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (dataset_id, layer_kind, int(start), int(end), asserted, action, _dumps(before), target_run_id,
+                     reason, actor_name, now_iso(), status))
+                new_id = cursor.lastrowid
+                for old in before["replaces"]:
+                    conn.execute("UPDATE correction SET status = 'superseded', superseded_by = ?"
+                                 " WHERE id = ? AND dataset_id = ? AND status = 'active'", (new_id, old, dataset_id))
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        return new_id
+
+    def get_correction(self, correction_id):
+        row = self._conn().execute("SELECT * FROM correction WHERE id = ?", (correction_id,)).fetchone()
+        return self._correction(row) if row else None
+
+    def list_corrections(self, dataset_id, layer_kind=None, start=None, end=None, active_only=True):
+        """Corrections of a dataset in position order; `start`/`end` keep those overlapping [start, end)."""
+        clause, args = "dataset_id = ?", [dataset_id]
+        if layer_kind is not None:
+            clause += " AND layer_kind = ?"
+            args.append(layer_kind)
+        if active_only:
+            clause += " AND status = 'active'"
+        if start is not None:
+            clause += " AND end_sample > ?"
+            args.append(int(start))
+        if end is not None:
+            clause += " AND start_sample < ?"
+            args.append(int(end))
+        rows = self._conn().execute(
+            f"SELECT * FROM correction WHERE {clause} ORDER BY start_sample, end_sample, id", args).fetchall()
+        return [self._correction(row) for row in rows]
+
+    def retire_correction(self, correction_id, action, actor_name, reactivate=False):
+        """Supersede an active correction by appending a log entry (`undo` or `restore`). Returns the log id.
+
+        reactivate=True (undo): the corrections it had replaced become active again.
+        """
+        target = self.get_correction(correction_id)
+        if target is None or target["status"] != "active":
+            raise ValueError(f"Correction {correction_id} is not active")
+        conn = self._conn()
+        with self._write_lock:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = conn.execute(
+                    "INSERT INTO correction (dataset_id, layer_kind, start_sample, end_sample, action, before_json,"
+                    " target_run_id, actor_name, created_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'log')",
+                    (target["dataset_id"], target["layer_kind"], target["start_sample"], target["end_sample"], action,
+                     _dumps({"retires": correction_id, "replaces": []}), target["target_run_id"], actor_name, now_iso()))
+                log_id = cursor.lastrowid
+                conn.execute("UPDATE correction SET status = 'superseded', superseded_by = ? WHERE id = ?",
+                             (log_id, correction_id))
+                if reactivate:
+                    for old in target["before"].get("replaces", []):
+                        conn.execute("UPDATE correction SET status = 'active', superseded_by = NULL"
+                                     " WHERE id = ? AND superseded_by = ?", (old, correction_id))
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        return log_id
+

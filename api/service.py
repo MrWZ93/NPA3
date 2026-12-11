@@ -10,7 +10,8 @@ import threading
 
 import numpy as np
 
-from core.analysis import lda_file, trace_tools
+from core.analysis import lda_file, review, trace_tools
+from core.analysis.corrections import EditError
 from core.analysis.exchange import ActorNotAllowed, PackageError, import_package
 from core.analysis.store import UnsupportedDataset
 
@@ -342,6 +343,45 @@ class Service:
     def import_package_from_ui(self, package_path, dry_run=False):
         """The user picked a package folder in the GUI: the manifest may name a user as the actor."""
         return self._import(os.path.abspath(package_path), dry_run, "ui")
+
+    # ------------------------------------------------------------ corrections (GUI only)
+    # 这些方法不在 METHODS 里，本机接口调不到；再检查一次操作者类别（设计规则 2）。
+    @staticmethod
+    def _user(actor_kind):
+        if actor_kind != "user":
+            raise ApiError("actor_not_allowed", "Only the user can change, undo or restore results", 403)
+
+    @staticmethod
+    def _edit(call, *args, **kwargs):
+        try:
+            return call(*args, **kwargs)
+        except EditError as error:
+            raise invalid(str(error)) from None
+        except ValueError as error:
+            raise invalid(str(error)) from None
+
+    def effective_layer(self, layer_id):
+        """A stored interval layer with the user's corrections applied: (Effective, context)."""
+        return self._edit(review.effective, self.library, layer_id)
+
+    def apply_edit(self, layer_id, action, remove=(), add=(), reason=None, actor_kind="user", actor_name="user"):
+        self._user(actor_kind)
+        return self._edit(review.apply_edit, self.library, layer_id, action, actor_name, remove, add, reason)
+
+    def add_mark(self, layer_id, action, start, end, reason=None, actor_kind="user", actor_name="user"):
+        self._user(actor_kind)
+        return self._edit(review.add_mark, self.library, layer_id, action, start, end, actor_name, reason)
+
+    def undo_correction(self, correction_id, actor_kind="user", actor_name="user"):
+        self._user(actor_kind)
+        return self._edit(review.undo, self.library, correction_id, actor_name)
+
+    def restore_original(self, layer_id, start, end, actor_kind="user", actor_name="user"):
+        self._user(actor_kind)
+        return self._edit(review.restore_original, self.library, layer_id, start, end, actor_name)
+
+    def check_run_for_ui(self, run_id, tolerance=review.DEFAULT_TOLERANCE):
+        return self._edit(review.check_run, self.library, run_id, tolerance)
 
     # ------------------------------------------------------------ interface
     def navigate(self, params, **actor):

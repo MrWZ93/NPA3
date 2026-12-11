@@ -13,12 +13,12 @@ from core.analysis.store import Library, UnsupportedDataset, decode_cursor, enco
 def test_create_and_reopen(tmp_path):
     lib = Library(str(tmp_path / "lib"))
     library_id = lib.library_id
-    assert lib.meta("schema_version") == "1" and len(library_id) == 32
+    assert lib.meta("schema_version") == "2" and len(library_id) == 32
     assert os.path.isdir(os.path.join(lib.directory, "arrays"))
     tables = {r[0] for r in sqlite3.connect(lib.path).execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"meta", "dataset", "dataset_location", "code_snapshot", "code_file", "run", "layer",
-            "layer_dependency", "event"} <= tables
-    assert not {"correction", "review_region"} & tables          # 第 2 期才建
+            "layer_dependency", "event", "correction", "review_region"} <= tables
+    assert not os.path.exists(lib.path + ".v1.bak")              # 新建的库不需要备份
     lib.close()
     again = Library(str(tmp_path / "lib"))
     assert again.library_id == library_id

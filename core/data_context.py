@@ -40,9 +40,8 @@ class ChannelInfo:
     def calibration_text(self):
         if self.gain is not None:
             return f"× {self.gain:g} {self.unit}/{self.raw_unit}"
-        if self.lock_reason:
-            return self.lock_reason
-        return "Not calibrated"
+        status = self.lock_reason or "Not calibrated"
+        return f"{status} · {self.unit}" if self.unit else status
 
     @property
     def file_only(self):
@@ -127,7 +126,9 @@ def channel_info(data, name, user_units=None, local_units=None, *, derived=False
         return ChannelInfo(file.unit, derived, visible, True, file.source, ignored_unit=ignored,
                            gain=file.gain, raw_unit=file.raw_unit or "V", lock_reason=reason)
 
-    annotations = (local_units or {}) if file.conflict or generic else saved
+    # A file-local None masks an overflowing preference without deleting it.
+    local = local_units or {}
+    annotations = local if file.conflict or generic or name in local else saved
     annotation = annotations.get(name)
     raw = file.unit if not file.conflict else ""
     acquisition_unit = getattr(data, "raw_units", {}).get(name, file.raw_unit or raw)

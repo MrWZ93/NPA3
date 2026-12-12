@@ -1376,7 +1376,11 @@ class FileExplorerApp(QMainWindow):
         local_units = local_units or {}
         channels = DataContext(data, 1, user_units=self._user_units(), local_units=local_units).channels
         records = self._records(channels)
-        calibrated = apply_calibration(data, records)
+        skipped = []
+        calibrated = apply_calibration(data, records, skipped=skipped)
+        for name in skipped:
+            del records[name]
+            local_units[name] = None
         if processor is not None:
             self.data_processor = processor
         self.current_file_path = file_path
@@ -1440,8 +1444,13 @@ class FileExplorerApp(QMainWindow):
             self.notes_tab.load_file_note(file_path)
         self.statusBar.showMessage(f"Loaded file: {os.path.basename(file_path)}")
         self._update_data_ui(data_replaced=True)
+        if skipped:
+            QMessageBox.warning(
+                self, "Channel Calibration",
+                "The saved calibration would produce non-finite values for "
+                + ", ".join(skipped) + ". These channels retain their raw values and units.")
         return True
-    
+
     def on_processed_file_selected(self, item):
         """处理后文件选中处理"""
         file_path = self.processed_files_widget.file_paths.get(item.text())
@@ -1947,6 +1956,8 @@ class FileExplorerApp(QMainWindow):
         for name, info in before.items():
             if info.lock_reason or name not in changes:
                 continue
+            if not info.file_only:
+                local.pop(name, None)  # A new valid edit replaces a file-local fallback.
             target = local if info.file_only else units
             change = changes[name]
             if change and change.get("unit"):

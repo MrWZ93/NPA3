@@ -18,6 +18,25 @@ def config_directory(directory=None):
         directory or os.environ.get('NPA_CONFIG_DIR') or os.path.join('~', '.npa')))
 
 
+def _retain_legacy_scales(previous, settings):
+    """Daily still uses the on-disk multipliers, including for hidden channels."""
+    if not isinstance(previous, dict) or not isinstance(settings, dict):
+        return settings
+    old = previous.get("channel_overrides")
+    new = settings.get("channel_overrides", {})
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return settings
+    channels = new.copy()
+    for name, override in old.items():
+        if isinstance(override, dict) and "scale_factor" in override:
+            current = channels.get(name)
+            if isinstance(current, dict):
+                channels[name] = {**current, "scale_factor": override["scale_factor"]}
+            else:
+                channels[name] = override
+    return {**settings, "channel_overrides": channels}
+
+
 # Match the existing UI defaults (the old unused persisted rate was 1000 Hz).
 DEFAULT_CONFIG = {
     'recent_folders': [],
@@ -120,6 +139,8 @@ class ConfigManager:
     def update_config(self, key, value):
         """更新单个配置项"""
         latest_config = self.load_config()
+        if key == "figure_export":
+            value = _retain_legacy_scales(latest_config.get(key), value)
         latest_config[key] = value
         self.config = latest_config
         return self.save_config()

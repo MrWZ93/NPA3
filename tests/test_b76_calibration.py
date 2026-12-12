@@ -276,10 +276,11 @@ def test_external_h5_unit_is_editable(window, tmp_path, unit):
     assert window.visualizer.data["Current"][0] == 2
 
 
-def test_copy_figure_legacy_scale_ignored(window, caplog):
+def test_copy_figure_legacy_scale_ignored(window, caplog, monkeypatch):
     from core.figure_exporter import FigureExportConfig, render_publication_figure
     from gui.components.copy_figure_dialog import ChannelUnitEditor
 
+    monkeypatch.setattr("core.figure_exporter._legacy_scale_warned", False)
     name = "private/subfolder/Current"
     window._apply_timeseries("trace.csv", {name: np.full(128, .2)}, {}, False)
     window.set_channel_calibration({name: dict(gain=10, unit="nA")})
@@ -287,7 +288,9 @@ def test_copy_figure_legacy_scale_ignored(window, caplog):
     slices = extract_visible_slices(window.visualizer)
     ax = render_publication_figure(slices, cfg).axes[0]
     np.testing.assert_array_equal(ax.lines[0].get_ydata(), window.visualizer.data[name])
-    assert "scale_factor" in caplog.text and "private" not in caplog.text
+    FigureExportConfig.from_dict({"channel_overrides": {name: {"scale_factor": .1},
+                                                        "Other": {"scale_factor": -1}}})
+    assert caplog.text.count("scale_factor") == 1 and "private" not in caplog.text
     assert "scale_factor" not in cfg.channel_overrides[name].to_dict()
     assert not hasattr(ChannelUnitEditor(name, lambda: None, window), "gain_edit")
 
@@ -507,3 +510,92 @@ def test_external_h5_custom_raw_label(window, tmp_path):
     window.set_channel_calibration(current(10))
     assert window.visualizer.data["Current"][0] == 20
     assert window._calibration["Current"]["raw_unit"] == "counts"
+
+
+def test_copy_figure_keeps_shared_scales(window, isolated_user_data, monkeypatch):
+    from gui.components.copy_figure_dialog import CopyFigureDialog
+
+    path = isolated_user_data.config_dir / "config.json"
+    window._apply_timeseries("trace.csv", {"Current": np.full(128, .2)}, {}, False)
+    window.config_manager.update_config("figure_export", {"channel_overrides": {
+        "Current": {"scale_factor": .1}, "Hidden": {"scale_factor": -1}}})
+
+    def daily_scale(name):
+        override = json.loads(path.read_text())["figure_export"]["channel_overrides"][name]
+        return float(override.get("scale_factor", 1.0))
+
+    def save(dialog):
+        # Another window wrote a setting while this dialog was open.
+        disk = json.loads(path.read_text())
+        disk["figure_export"]["channel_overrides"]["Other"] = {"scale_factor": "0.25"}
+        path.write_text(json.dumps(disk))
+        dialog.time_symbol_edit.setText("elapsed")
+        dialog.save_settings()
+
+    assert daily_scale("Current") == .1
+    monkeypatch.setattr(CopyFigureDialog, "exec", save)
+    window.open_copy_figure_dialog()
+    config = json.loads(path.read_text())["figure_export"]
+    assert config["time_symbol"] == "elapsed"
+    assert daily_scale("Current") == .1
+    overrides = config["channel_overrides"]
+    assert overrides["Current"]["scale_factor"] == .1
+    assert overrides["Hidden"]["scale_factor"] == -1
+    assert overrides["Other"]["scale_factor"] == "0.25"
+    assert "scale_factor" not in window._get_figure_export_config().channel_overrides["Current"].to_dict()
+
+
+def test_overflow_skips_only_failed_memory(window, tmp_path, monkeypatch):
+    source = tmp_path / "raw.h5"
+    a = np.full(128, 2.0 ** 990)  # Exact mean, but overflows float64 when scaled.
+    b = np.full(128, .2)
+    memory = {"A": dict(gain=1e12, unit="mV"), "B": dict(gain=10, unit="nA")}
+    window.config_manager.update_config("channel_units", memory)
+    with h5py.File(source, "w") as h:
+        for name, samples in (("A", a), ("B", b)):
+            h.create_dataset(name, data=samples).attrs["unit_string"] = "V"
+
+    def check_view(ctx, reason):
+        for name, expected, unit, gain in (("A", a, "V", None), ("B", b * 10, "nA", 10)):
+            np.testing.assert_array_equal(window.visualizer.data[name], expected)
+            assert (ctx.channels[name].unit, ctx.channels[name].gain) == (unit, gain)
+            assert window.visualizer.channel_infos[name].unit == unit
+        text = window.details_tab.info_label.toPlainText()
+        assert reason in text and "× 10 nA/V" in text and "mV/V" not in text
+        tab = window.processing_tab
+        tab.operation_buttons["Conductance"].click()
+        widgets = tab.param_widgets
+        for key, choice in (("current_channel", "B"), ("voltage_channel", "A"),
+                            ("voltage_source", "channel")):
+            widgets[key].setCurrentIndex(widgets[key].findData(choice))
+        assert widgets["voltage_scale"].currentData() == 1
+        assert widgets["current_scale"].currentData() == 1e-9
+
+    check_view(verified_load(window, source), "Not calibrated · V")
+    QMessageBox.warning.assert_called_once()
+    message = QMessageBox.warning.call_args.args[-1]
+    assert "A" in message and "finite" in message
+    # Editing B must neither retry A nor remove A's saved calibration.
+    window.set_channel_calibration({"B": dict(gain=5, unit="nA")})
+    assert window.visualizer.data["B"][0] == 1
+    window.set_channel_calibration({"B": memory["B"]})
+    assert window._user_units() == memory
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))
+    window.processing_tab.filename_input.setText("partial")
+    window.save_processed_data()
+    result = tmp_path / "partial.h5"
+    with h5py.File(result) as h:
+        assert dict(h["A"].attrs) == {"unit_string": "V", "unit_source": "file"}
+        assert dict(h["B"].attrs) == {"unit_string": "nA", "unit_source": "user",
+                                       "calibration_gain": 10, "raw_unit": "V"}
+        assert json.loads(h.attrs["processing_json"])["calibration"] == {
+            "B": dict(gain=10, unit="nA", raw_unit="V")}
+        replay = replay_saved_h5(source, result)
+        for name, expected in (("A", a), ("B", b * 10)):
+            assert replay[name].dtype == h[name].dtype == expected.dtype
+            assert replay[name].tobytes() == h[name][:].tobytes() == expected.tobytes()
+    check_view(verified_load(window, result), "unit only, no gain recorded · V")
+    ctx = load(window, tmp_path / "other.h5", {"A": (b, "V")})
+    assert (ctx.channels["A"].unit, ctx.channels["A"].gain) == ("mV", 1e12)
+    np.testing.assert_array_equal(ctx.data["A"], b * 1e12)
+    QMessageBox.warning.assert_called_once()

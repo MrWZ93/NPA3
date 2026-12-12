@@ -156,6 +156,9 @@ def compose_axis_label(symbol: str, unit: str) -> str:
     return sym or (f"({u})" if u else "")
 
 
+_legacy_scale_warned = False
+
+
 @dataclass
 class ChannelOverride:
     """单个通道在导出时的显示覆盖配置。
@@ -194,7 +197,9 @@ class ChannelOverride:
             scale = float(data.get("scale_factor", 1.0))
         except (TypeError, ValueError, OverflowError):
             scale = None
-        if scale != 1:
+        global _legacy_scale_warned
+        if scale != 1 and not _legacy_scale_warned:
+            _legacy_scale_warned = True
             logging.getLogger(__name__).warning(
                 "Ignoring legacy Copy Figure scale_factor. Use Channel Calibration instead.")
         try:

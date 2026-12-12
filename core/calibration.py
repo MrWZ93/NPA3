@@ -31,8 +31,12 @@ def calibration(gain, unit, raw_unit="V"):
     return dict(gain=gain, unit=unit.strip(), raw_unit=raw_unit)
 
 
-def apply_calibration(source, records):
-    """Share unchanged arrays. Never rescale a previous result in place."""
+def apply_calibration(source, records, *, skipped=None):
+    """Only file loading may collect and skip nonfinite remembered calibrations."""
+    # UI edits, cached source creation/reuse and historical replay must all use
+    # this conversion to keep dtype and bytes identical for verification.
+    # New dataset attributes must also enter the expected attrs in h5_save.
+    # Share unchanged arrays and never rescale a previous result in place.
     if not records:
         return source
     if isinstance(source, np.ndarray):
@@ -51,6 +55,9 @@ def apply_calibration(source, records):
         with np.errstate(over="ignore", invalid="ignore"):
             scaled = np.asarray(inputs[name], dtype=float) * gain
         if not np.isfinite(scaled).all():
+            if skipped is not None:
+                skipped.append(name)
+                continue
             raise ValueError("Calibration must produce finite values. Check the gain and raw samples.")
         if isinstance(source, np.ndarray):
             outputs[name][:] = scaled

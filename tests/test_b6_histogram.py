@@ -308,3 +308,26 @@ def test_cursor_failure_logs_code_location_without_private_values(dialog, monkey
     assert record.getMessage() == "Could not add a cursor"
     assert "ValueError" in caplog.text and "in fail_draw" in caplog.text
     assert str(private_file) not in caplog.text
+
+
+def test_plot_reconnect_preserves_listeners_and_separates_fit_ranges(dialog):
+    main, analysis = dialog.plot_canvas, dialog.subplot3_canvas
+    selected, regions = [], []
+    main.cursor_selected.connect(selected.append)
+    analysis.cursor_selected.connect(selected.append)
+    main.region_selected.connect(lambda lo, hi: regions.append((lo, hi)))
+
+    dialog._connect_plot_signals()
+    dialog._connect_plot_signals()
+    for canvas in (main, analysis):
+        assert canvas.receivers(canvas.cursor_selected) == 2
+        canvas.cursor_selected.emit(-1)
+    assert selected == [-1, -1]
+    assert main.receivers(main.region_selected) == 2
+    main.region_selected.emit(.25, 1.75)
+    assert regions == [(.25, 1.75)]
+
+    fit_both(dialog)
+    analysis.fitting_manager.region_selected.emit(.8, 1.2)
+    assert len(dialog.shared_fit_data.get_fits()[0]) == 2
+    assert regions == [(.25, 1.75)]

@@ -18,7 +18,7 @@ from PyQt6.QtGui import QIcon
 from .data_manager import HistogramDataManager
 from .fitting_manager import FitDataManager
 from .ui_builder import HistogramUIBuilder
-from .signal_connector import HistogramSignalConnector, DialogEventHandler
+from .signal_connector import DialogEventHandler
 from .histogram_controller import HistogramController
 from .export_tools import IntegratedDataExporter, ImageClipboardManager
 from .dialog_config import DialogConfig, UITexts
@@ -106,14 +106,75 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
         
     def _connect_signals(self):
         """连接信号和槽"""
-        # 创建控制器（会自动连接大部分信号）
         self.controller = HistogramController(self.data_manager, self)
-        
-        # 使用信号连接器连接剩余信号
-        self.signal_connector = HistogramSignalConnector(self)
-        self.signal_connector.connect_all_signals()
-        
-        # 基线 I₀
+        try:
+            self._connect_control_signals()
+            self._connect_fit_signals()
+            self._connect_cursor_signals()
+            self._connect_plot_signals()
+        except Exception:
+            logger.exception("Could not connect histogram signals", exc_info=safe_exc_info())
+
+        self._connect_baseline_signals()
+        self._connect_region_signals()
+        self.cursor_info_panel.toggle_cursors_visibility_requested.connect(self.on_toggle_cursors_visibility)
+
+        # 保留第二条位置回调，和 Controller 的直接连接共用 50 ms 队列。
+        for canvas in (self.plot_canvas, self.subplot3_canvas):
+            if hasattr(canvas, 'cursor_position_updated'):
+                canvas.cursor_position_updated.connect(self.on_cursor_position_updated)
+
+    def _connect_control_signals(self):
+        self.file_channel_control.channel_changed.connect(self.on_channel_changed)
+        control = self.histogram_control
+        control.bins_changed.connect(self.on_bins_changed)
+        control.highlight_size_changed.connect(self.on_highlight_size_changed)
+        control.highlight_position_changed.connect(self.on_highlight_position_changed)
+        control.log_x_changed.connect(self.controller.on_log_x_changed)
+        control.log_y_changed.connect(self.controller.on_log_y_changed)
+        control.kde_changed.connect(self.controller.on_kde_changed)
+        control.invert_data_changed.connect(self.on_invert_data_changed)
+        self.tab_widget.currentChanged.connect(self.on_tab_changed)
+        self.export_tools.export_comprehensive_requested.connect(self.on_export_comprehensive)
+        self.export_tools.copy_image_requested.connect(self.on_copy_images)
+
+    def _connect_fit_signals(self):
+        self.clear_all_btn.clicked.connect(self.on_clear_fits_requested)
+        panel = self.fit_info_panel
+        panel.fit_deleted.connect(self.controller.on_fit_deleted)
+        panel.fits_deleted.connect(self.controller.on_fits_deleted)
+        panel.fit_edited.connect(self.controller.on_fit_edited)
+        panel.fit_selected.connect(self.controller.on_fit_selected)
+        panel.copy_all_fits.connect(self.on_copy_fit_info)
+        panel.toggle_fit_labels.connect(self.controller.on_toggle_fit_labels)
+
+    def _connect_cursor_signals(self):
+        panel = self.cursor_info_panel
+        panel.add_cursor_requested.connect(self.add_cursor)
+        panel.clear_cursors_requested.connect(self.clear_cursors)
+        panel.cursor_selected.connect(self.select_cursor)
+        panel.cursor_deleted.connect(self.delete_cursor)
+        panel.cursors_deleted.connect(self.delete_cursors)
+        panel.cursor_position_changed.connect(self.update_cursor_position)
+
+    def _connect_plot_signals(self):
+        # 仅主图的选区代表时间范围，分析页的幅值框选由 FittingManager 处理。
+        if hasattr(self.plot_canvas, 'cursor_selected'):
+            self._reconnect_plot_signal(self.plot_canvas.cursor_selected, self.on_plot_cursor_selected)
+        if hasattr(self.plot_canvas, 'region_selected'):
+            self._reconnect_plot_signal(self.plot_canvas.region_selected, self.on_region_selected)
+        if hasattr(self.subplot3_canvas, 'cursor_selected'):
+            self._reconnect_plot_signal(self.subplot3_canvas.cursor_selected, self.on_plot_cursor_selected)
+
+    @staticmethod
+    def _reconnect_plot_signal(signal, slot):
+        try:
+            signal.disconnect(slot)
+        except TypeError:
+            pass  # 首次连接时还没有这个槽。
+        signal.connect(slot)
+
+    def _connect_baseline_signals(self):
         panel = self.fit_info_panel
         panel.baseline_auto_requested.connect(self.on_baseline_auto)
         panel.baseline_window_requested.connect(self.on_baseline_window)
@@ -124,7 +185,7 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
         panel.baseline_from_fit_requested.connect(self.on_baseline_from_fit)
         panel.items_changed.connect(self._schedule_baseline_refresh)
         
-        # 高亮区域：Start / End 输入框、Full Data 缩放
+    def _connect_region_signals(self):
         hc = self.histogram_control
         hc.region_times_edited.connect(self.on_region_times_edited)
         hc.zoom_to_region_requested.connect(self.plot_canvas.zoom_to_region)
@@ -132,16 +193,7 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
         self.plot_canvas.highlight_changed.connect(self._on_highlight_changed)
         # Invert 的状态由本对话框自己记录（控制器的处理函数可能先于这里修改画布状态）
         self._baseline_inverted = bool(self.histogram_control.invert_data_check.isChecked())
-        
-        # 连接cursor可见性切换信号
-        self.cursor_info_panel.toggle_cursors_visibility_requested.connect(self.on_toggle_cursors_visibility)
-        
-        # 关键新增：连接cursor位置更新信号到本对话框的处理方法
-        if hasattr(self.plot_canvas, 'cursor_position_updated'):
-            self.plot_canvas.cursor_position_updated.connect(self.on_cursor_position_updated)
-        if hasattr(self.subplot3_canvas, 'cursor_position_updated'):
-            self.subplot3_canvas.cursor_position_updated.connect(self.on_cursor_position_updated)
-    
+
     # ================ 核心业务方法 ================
     
     def mark_data_stale(self, can_refresh=True):
@@ -212,18 +264,6 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
         """高亮区域位置变化处理"""
         self.controller.on_highlight_position_changed(position_percent)
         self._clear_shared_fits_on_data_change()
-    
-    def on_log_x_changed(self, enabled):
-        """X轴对数变化处理"""
-        self.controller.on_log_x_changed(enabled)
-    
-    def on_log_y_changed(self, enabled):
-        """Y轴对数变化处理"""
-        self.controller.on_log_y_changed(enabled)
-
-    def on_kde_changed(self, enabled):
-        """KDE变化处理"""
-        self.controller.on_kde_changed(enabled)
     
     def on_invert_data_changed(self, enabled):
         """数据取反变化处理"""
@@ -326,22 +366,6 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
     
     # ================ 拟合相关方法 ================
     
-    def on_fit_deleted(self, fit_index):
-        """单个拟合删除处理"""
-        self.controller.on_fit_deleted(fit_index)
-    
-    def on_fits_deleted(self, fit_indices):
-        """批量拟合删除处理"""
-        self.controller.on_fits_deleted(fit_indices)
-    
-    def on_fit_edited(self, fit_index, new_params):
-        """拟合编辑处理"""
-        self.controller.on_fit_edited(fit_index, new_params)
-    
-    def on_fit_selected(self, fit_index):
-        """拟合选择处理"""
-        self.controller.on_fit_selected(fit_index)
-    
     def on_copy_fit_info(self):
         """复制拟合信息处理"""
         try:
@@ -358,10 +382,6 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
                 self.status_bar.showMessage("No fit information available")
         except Exception as e:
             self.event_handler.show_error_message("Copy Error", f"Error copying fit information: {str(e)}")
-    
-    def on_toggle_fit_labels(self, visible):
-        """切换拟合标签可见性"""
-        self.controller.on_toggle_fit_labels(visible)
     
     # ================ Cursor相关方法 ================
     

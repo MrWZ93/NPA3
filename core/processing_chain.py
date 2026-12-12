@@ -5,6 +5,7 @@ import json
 import h5py
 import numpy as np
 
+from core.calibration import apply_calibration
 from core.h5_save import verify_replay_arrays
 from core.provenance import read_provenance, restored_params
 from core.loaders.common import _is_time_channel
@@ -64,7 +65,9 @@ def replay_saved_steps(source, steps, sampling_rate, *, saved_h5):
     if steps is None:
         raise ValueError("Processing history is incomplete")
     decoded = [dict(step, params=restored_params(step["params"])) for step in steps]
-    replay = run_chain(source, decoded, sampling_rate)[0]
+    record = read_provenance(saved_h5.attrs)
+    records = record["processing"].get("calibration", {}) if record else {}
+    replay = run_chain(apply_calibration(source, records), decoded, sampling_rate)[0]
     verify_replay_arrays(saved_h5, replay)
     return replay
 

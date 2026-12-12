@@ -139,7 +139,6 @@ def test_iv_units(app, v_unit, v_factor, i_unit, i_factor):
     i = 7.5 * v - 0.13 + np.random.default_rng(41).normal(0, sigma, v.size)
     dialog = SimpleFitterDialog()
     try:
-        dialog._v_gain.setValue(1)
         dialog._inv_i.setChecked(False)
         dialog._inv_v.setChecked(False)
         dialog._v_unit.setCurrentText(v_unit)
@@ -164,7 +163,6 @@ def test_iv_report_equivalent_unit(app, unit, factor):
     dialog = SimpleFitterDialog()
     try:
         v = np.linspace(-0.1, 0.1, 51)
-        dialog._v_gain.setValue(1)
         dialog._v_unit.setCurrentText("V")
         dialog._i_unit.setCurrentText(unit)
         dialog.set_data(DataContext({"Voltage": v, "Current": (2 * v + 0.1) * factor}, 1000))
@@ -189,7 +187,6 @@ def test_iv_display_copy_and_export(app, tmp_path, monkeypatch, vu, vf, iu, cf):
     monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
     dialog = SimpleFitterDialog()
     try:
-        dialog._v_gain.setValue(1)
         dialog._v_unit.setCurrentText(vu)
         dialog._i_unit.setCurrentText(iu)
         dialog.set_data(DataContext({"Voltage": v * vf, "Current": i * cf}, 1000, "test.csv"))
@@ -254,7 +251,6 @@ def test_pore_fit_report(app, monkeypatch, g, model):
     dialog = SimpleFitterDialog()
     try:
         v = np.linspace(-0.1, 0.1, 51)
-        dialog._v_gain.setValue(1)
         dialog._v_unit.setCurrentText("V")
         dialog._i_unit.setCurrentText("nA")
         dialog._kappa.setValue(10.5)
@@ -322,7 +318,6 @@ def test_pore_model_switch_and_persistence(app, monkeypatch):
     dialog = SimpleFitterDialog()
     try:
         assert dialog._pore_model.currentText() == perry
-        dialog._v_gain.setValue(1)
         dialog._v_unit.setCurrentText("V")
         dialog._i_unit.setCurrentText("nA")
         v = np.linspace(-0.1, 0.1, 51)

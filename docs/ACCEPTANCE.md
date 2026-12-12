@@ -11,7 +11,9 @@
 | LDA TDMS，含校准变化和采集间隙 | 加载并处理，再保存 H5 | 信号按样本区间校准，独立时钟的位移观测保留 | [test_lda_recording.py](../tests/test_lda_recording.py) · `test_piecewise_calibration_after_gap_and_optional_stage`、`test_hidden_stage_survives_processing_and_h5` |
 | 灰度 OME-TIFF、RGB 位图和损坏图像 | 分别打开 | 支持的图像取得像素和可用元数据，损坏或缺失图像返回失败 | [test_image_loader.py](../tests/test_image_loader.py) · `test_load_ome_tiff_grayscale_and_metadata`、`test_load_rgb_png_jpg_bmp_and_exif_transpose`、`test_load_invalid_or_missing_image_returns_error` |
 | 先加载有效记录 | 再打开空 CSV、不可读 CSV 或读到一半出错的 H5 | 失败不生成替代波形。空 CSV 在主窗口提示错误，保留原文件和显示数据 | [test_b7_provenance.py](../tests/test_b7_provenance.py) · `test_main_window_rejects_empty_csv`、`test_reject_unreadable_csv`、`test_h5_read_error_cannot_be_a_channel` |
-| 普通 H5、TDMS 和无单位信号 | 补单位、换文件、清除记忆、选择冲突单位并另存 | 文件单位优先，冲突选择限当前文件，读回保留来源和数值，普通 TDMS 忽略采集单位 | [test_b73_units.py](../tests/test_b73_units.py) · `test_memory_and_roundtrip`、`test_conflict_and_legacy`、`test_conflict_is_local_and_saved_unit_is_explained`、`test_saved_user_unit_is_locked`、`test_ordinary_tdms_ignores_acquisition_units`、`test_gui_save_after_replay` |
+| B7.6 原始 0.2 V | 在 View → Channel Calibration… 设 10 nA/V，切换通道限制，再保存、重开并重放 | 物理值 = 原始值 × gain，显示 2 nA。gain = 1 等同只标单位，无处理时原始文件不能保存。通用名和冲突标定只随当前文件重载 | [test_b76_calibration.py](../tests/test_b76_calibration.py) · `test_consumers`、`test_limit_reload_preserves_calibration`、`test_local_reload_round_trip`、`test_generations` |
+| 旧配置与多步预设 | 分别用恒压、通道或通道均值计算电导，切换量纲并测试复制图像 | 通道或通道均值使用非 1 旧除数时整组拒绝应用预设，保留原结果。恒压忽略旧除数。量纲不匹配须重新选通道。Copy Figure 忽略旧独立倍率。新版保留共享旧键，同值确认后不再提示 | [test_b76_calibration.py](../tests/test_b76_calibration.py) · `test_whole_preset_rejected`、`test_presets`、`test_cross_quantity_live_edit`、`test_copy_figure_legacy_scale_ignored`、`test_legacy_gain_notice` |
+| 普通 H5、TDMS 和无单位信号 | 补单位、换文件、清除记忆、选择冲突单位并另存 | NPA 文件单位优先，冲突选择限当前文件，读回保留来源和数值，普通 TDMS 的采集电压仅作原始单位提示 | [test_b73_units.py](../tests/test_b73_units.py) · `test_memory_and_roundtrip`、`test_conflict_and_legacy`、`test_conflict_is_local_and_saved_unit_is_explained`、`test_saved_user_unit_is_locked`、`test_ordinary_tdms_ignores_acquisition_units`、`test_gui_save_after_replay` |
 | 通用名与普通通道混合，另有历史配置 | 补单位后换文件，另存单列数组 | 通用名只对当前文件生效，换文件重新提示，普通名称沿用，单列 H5 保留标注 | [test_b73_review.py](../tests/test_b73_review.py) · `test_generic_units_only_apply_to_open_file`、`test_generic_ignores_old_preference_and_saves_vector` |
 | 普通和 LDA H5，默认只载入前 2 个数据通道，可在 View 页关闭限制 | 处理后同名保存，分别取消、确认，另试全部载入或覆盖其他文件 | 仅部分载入且覆盖源文件时列出将删除的通道，超过 5 个显示前 5 个和总数。仅列出待删除通道时默认 No，其余确认框沿用原默认按钮。取消后原件逐字节不变，确认后未载入通道已删除，已处理数组和 LDA 位置数据一致 | [test_b73_save.py](../tests/test_b73_save.py) · `test_overwrite_prompt_and_result`、`test_overwrite_prompt_scope` |
 | 只读文件、只读目录、权限位和符号链接 | 确认覆盖，模拟根属性被篡改、带路径的底层异常，另测不同 umask 下新建文件 | 只读或核验失败时原件不变，无路径泄漏。新文件使用系统默认权限，覆盖保留权限位，符号链接指向的真实文件得到更新 | [test_b73_save.py](../tests/test_b73_save.py) · `test_read_only_target_in_ui`、`test_read_only_folder_is_private`、`test_new_file_mode`、`test_existing_mode_and_symlink`、`test_root_attribute_mismatch`、`test_untrusted_exception_message_is_private` |
@@ -75,7 +77,7 @@
 
 | 准备条件 | 操作 | 预期结果 |
 |---|---|---|
-| 真屏，同一组 nA 与未标注 pA 的信号和 2 nS 线性 I–V | 先保留 nA 谱和拟合，再从提示条补 pA，Refresh，在 View → Channel Units… 复查，试选 (none) 并打开单位冲突和通用名样例 | 提示条不挡操作，文件单位只读，用户来源可见，清除后再次提示，冲突两种来源均可读，通用名注明仅限本文件。两谱重合，拟合自动选 pA 并显示 2 nS，手改 nA 后出现单位提示和 2000 nS |
+| 真屏，同一组 nA 与未标注 pA 的信号和 2 nS 线性 I–V | 先保留 nA 谱和拟合，再从提示条补 pA，Refresh，在 View → Channel Calibration… 复查，试选 (none) 并打开单位冲突和通用名样例 | 提示条不挡操作，NPA 文件单位只读，第三方 H5 的原始单位可标定，用户来源可见，清除后再次提示，冲突两种来源均可读，通用名注明仅限本文件。两谱重合，拟合自动选 pA 并显示 2 nS，手改 nA 后出现单位提示和 2000 nS |
 | 真屏、外接鼠标或触控板、Histogram 可见游标 | 在不同缩放比例和窗口尺寸下拖动，Shift 选区、右拖缩放、双击复位 | 不抢焦点、不误移动游标，能复位，标签与手势提示可读 |
 | 两份合成记录、并排打开分析窗口 | 切换文件并检查来源、横幅和 Refresh，调整窗口大小 | 用户能区分当前数据与旧快照，按钮、比较项和图轴不被截断 |
 | 含已知频率信号的 PSD，另有一条 I–V 拟合 | Shift 拖频带，复制 Curve Fit 结果到文本编辑器 | 频带和 RMS 单位可读，粘贴文本与屏幕 G 值及 nS 单位一致 |

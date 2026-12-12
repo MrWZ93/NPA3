@@ -6,7 +6,7 @@ NPA 是用于查看、处理和分析纳米孔电信号的桌面工具。当前�
 - 图像查看支持 TIFF、PNG、JPEG 和 BMP。图像模式不提供时序分析。
 - LDA TDMS 使用 Spikes 工作台。其他时序格式使用 Classic Spikes。
 
-**跨文件比较前先核对单位。** 没有单位的通道可在 View → Channel Units… 补单位，补的单位参与换算，并在另存 H5 时写入文件。两条都没有单位的 PSD 曲线仍可同图显示，Curve Fit 也需要核对单位选择器。详见[已知局限](docs/KNOWN_LIMITATIONS.md)。
+**跨文件比较前先核对通道标定。** 在 View 页点击 **Calibration…** 或通过 **View → Channel Calibration…** 设置乘数和物理单位。程序在处理前计算物理值 = 原始值 × gain。例如 0.2 V 乘 10 nA/V 得到 2 nA。gain = 1 等同只标单位。主图、分析和导出使用相同的标定值，已打开的分析窗口需点击 **Refresh**。旧电压除数 10 在单位相同时应填乘数 0.1。详见[已知局限](docs/KNOWN_LIMITATIONS.md)。
 
 ## 安装和启动
 

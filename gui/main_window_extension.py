@@ -41,7 +41,7 @@ def setup_menu_bar(self):
     self._timeseries_menu_actions = [psd, fit, self.spikes_action, histogram]
 
     view = bar.addMenu('View')
-    self.units_action = action(view, 'Channel Units…', self.edit_channel_units)
+    self.units_action = action(view, 'Channel Calibration…', self.edit_channel_units)
     self.copy_figure_action = action(view, 'Copy Figure', self.copy_current_view, 'Ctrl+Shift+C')
     shortcut = self.copy_figure_action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
     self.copy_figure_btn.setToolTip(f'Copy current view as a publication figure ({shortcut})')

@@ -8,7 +8,7 @@ import os
 
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QDoubleValidator, QImage, QPixmap, QResizeEvent
+from PyQt6.QtGui import QImage, QPixmap, QResizeEvent
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -43,7 +43,6 @@ from core.figure_exporter import (
     render_publication_figure,
     resolve_channel,
     save_figure_to_file,
-    unit_conversion_factor,
 )
 from gui.styles import button_css, dialog_style
 
@@ -61,7 +60,7 @@ def _fmt_factor(val: float) -> str:
 
 
 class ChannelUnitEditor(QGroupBox):
-    """单通道导出设置：显示开关、物理量、数据单位 → 显示单位、额外倍数、轴标签、相对高度。"""
+    """单通道导出设置：显示开关、物理量、数据单位 → 显示单位、轴标签、相对高度。"""
 
     def __init__(self, raw_name: str, on_change, parent=None, *, data_unit=None):
         super().__init__(clean_channel_label(raw_name), parent)
@@ -101,17 +100,6 @@ class ChannelUnitEditor(QGroupBox):
         self.display_unit_combo.setToolTip("Unit shown on the exported axis (values are converted)")
         self.display_unit_combo.currentTextChanged.connect(self._emit)
 
-        self.gain_edit = QLineEdit("1")
-        validator = QDoubleValidator(-1e12, 1e12, 9, self.gain_edit)
-        validator.setNotation(QDoubleValidator.Notation.ScientificNotation)
-        self.gain_edit.setValidator(validator)
-        self.gain_edit.setMaximumWidth(80)
-        self.gain_edit.setToolTip(
-            "Extra multiplier applied on top of the unit conversion\n"
-            "(e.g. 0.1 for a ×10 amplifier voltage monitor, −1 to invert polarity)"
-        )
-        self.gain_edit.textChanged.connect(self._emit)
-
         self.height_spin = QDoubleSpinBox()
         self.height_spin.setRange(0.0, 5.0)
         self.height_spin.setSingleStep(0.1)
@@ -141,14 +129,12 @@ class ChannelUnitEditor(QGroupBox):
         grid.addWidget(arrow, 1, 2)
         grid.addWidget(self.display_unit_combo, 1, 3, 1, 2)
 
-        grid.addWidget(QLabel("Multiply ×"), 2, 0)
-        grid.addWidget(self.gain_edit, 2, 1)
         grid.addWidget(QLabel("Height:"), 2, 3)
         grid.addWidget(self.height_spin, 2, 4)
 
-        grid.addWidget(QLabel("Label:"), 3, 0)
-        grid.addWidget(self.label_edit, 3, 1, 1, 4)
-        grid.addWidget(self.summary_label, 4, 0, 1, 5)
+        grid.addWidget(QLabel("Label:"), 2, 0)
+        grid.addWidget(self.label_edit, 2, 1, 1, 2)
+        grid.addWidget(self.summary_label, 3, 0, 1, 5)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
 
@@ -173,25 +159,16 @@ class ChannelUnitEditor(QGroupBox):
         self.quantity_combo.blockSignals(False)
         self._fill_units(res.quantity, res.data_unit, res.display_unit)
         self.symbol_edit.setText(res.symbol)
-        self.gain_edit.setText(_fmt_factor(ov.scale_factor) if ov is not None else "1")
         self.height_spin.setValue(ov.height_ratio if ov is not None else 0.0)
         self.label_edit.setText(ov.label if ov is not None else "")
         self._loading = False
         self._update_summary()
-
-    def gain(self) -> float:
-        try:
-            val = float(self.gain_edit.text().strip().replace("×", ""))
-        except ValueError:
-            return 1.0
-        return val if (np.isfinite(val) and val != 0.0) else 1.0
 
     def get_override(self) -> ChannelOverride:
         return ChannelOverride(
             override_input_units=True,
             visible=self.isChecked(),
             label=self.label_edit.text().strip(),
-            scale_factor=self.gain(),
             quantity=str(self.quantity_combo.currentData()),
             symbol=self.symbol_edit.text().strip(),
             data_unit=normalize_unit(self.data_unit_combo.currentText()),
@@ -211,16 +188,10 @@ class ChannelUnitEditor(QGroupBox):
     def _update_summary(self) -> None:
         ov = self.get_override()
         res = resolve_channel(self.raw_name, ov, self.data_unit)
-        conv = unit_conversion_factor(res.quantity, res.data_unit, res.display_unit)
-        parts = []
+        conversion = "no scaling"
         if res.data_unit and res.display_unit and res.data_unit != res.display_unit:
-            parts.append(f"{res.data_unit}→{res.display_unit} ×{_fmt_factor(conv)}")
-        if ov.scale_factor != 1.0:
-            parts.append(f"user ×{_fmt_factor(ov.scale_factor)}")
-        total = f"total ×{_fmt_factor(res.factor)}"
-        self.summary_label.setText(
-            ("  ·  ".join(parts + [total]) if parts else "no scaling") + f"   →   axis: “{res.label}”"
-        )
+            conversion = f"{res.data_unit}→{res.display_unit} ×{_fmt_factor(res.factor)}"
+        self.summary_label.setText(f"{conversion}   →   axis: “{res.label}”")
         self.label_edit.setPlaceholderText(compose_axis_label(res.symbol, res.display_unit) or "auto")
 
     def _emit(self, *_args) -> None:
@@ -434,8 +405,8 @@ class CopyFigureDialog(QDialog):
         axis_layout.addLayout(title_row)
         left_layout.addWidget(axis_group)
 
-        # 3. 通道单位与倍数
-        channels_title = QLabel("Channels — units & scaling")
+        # 3. 通道单位与标签
+        channels_title = QLabel("Channels — units & labels")
         channels_title.setStyleSheet("font-weight: 600;")
         left_layout.addWidget(channels_title)
         for sl in self._slices:

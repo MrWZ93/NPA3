@@ -5,6 +5,7 @@
 """
 
 import os
+import json
 import secrets
 import sys
 import subprocess
@@ -29,6 +30,8 @@ from gui.background_job import BackgroundJob
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
 from core.processing_ops import ProcessingOp
+from core.calibration import (apply_calibration, calibration, rebind_conductance,
+                              uses_legacy_voltage_gain, validate_conductance)
 from core.data_context import DataContext
 from core.data_processor import FileDataProcessor
 from core.processing_chain import run_chain
@@ -152,7 +155,7 @@ class FileExplorerApp(QMainWindow):
             # 清理资源
             if self.data_processor is not None:
                 self.data_processor.replace_data(None)
-            self._source_data = None
+            self._source_data = self._calibrated_source = None
             if self.visualizer is not None:
                 self.visualizer.current_time_axis = None
 
@@ -232,6 +235,26 @@ class FileExplorerApp(QMainWindow):
         self._sync_undo_action()
         self._update_data_ui()
         self._ui_ready = True
+        self._warn_legacy_voltage_gain()
+
+    def _warn_legacy_voltage_gain(self):
+        # The older application still reads this key from the shared config.
+        config = self.config_manager.config
+        try:
+            gain = float(config.get("voltage_gain", 1))
+        except (TypeError, ValueError, OverflowError):
+            return
+        key = "acknowledged_legacy_voltage_gain"
+        if not np.isfinite(gain) or gain <= 0 or gain == 1 or config.get(key) == gain:
+            return
+        reply = QMessageBox.warning(
+            self, "Channel Calibration",
+            f"Legacy Voltage gain = {gain:g} no longer applies in this version.\n"
+            "Conductance and Curve Fit now use voltage without dividing it by that value.\n"
+            f"For the same units, the old divisor {gain:g} corresponds to a multiplier of {1/gain:g}. "
+            "Set it for the voltage channel in View → Channel Calibration…")
+        if reply == QMessageBox.StandardButton.Ok:
+            self.config_manager.update_config(key, gain)
 
     def _configure_window(self):
         # 创建配置管理器
@@ -356,6 +379,7 @@ class FileExplorerApp(QMainWindow):
         
         # 创建可视化控制标签页
         self.viz_controls_tab = VisualizationControlsTab()
+        self.viz_controls_tab.calibration_button.clicked.connect(self.edit_channel_units)
         
         def scrollable(widget):
             """内容超出面板高度时可以滚动，而不是把控件挤压在一起"""
@@ -434,8 +458,9 @@ class FileExplorerApp(QMainWindow):
         self.center_layout.addWidget(self.plot_card, 1)  # 可视化区域占据全部剩余空间
         self._view_mode = "timeseries"
         self._current_is_processed = False
-        self._source_data = None
+        self._source_data = self._calibrated_source = None
         self._local_units = {}
+        self._calibration = {}
         self.processing_steps = []
 
     def _build_right_panel(self):
@@ -574,17 +599,18 @@ class FileExplorerApp(QMainWindow):
             action.setEnabled(not is_image)
         channels = self.visualizer.channel_infos if not is_image and self.visualizer.data is not None else {}
         self.units_action.setEnabled(bool(channels))
+        self.viz_controls_tab.calibration_button.setEnabled(bool(channels))
         conflicts = [f"{name} · H5 says {info.conflict}" for name, info in channels.items()
                      if info.conflict and not info.unit]
         missing = [name for name, info in channels.items()
                    if not info.unit and not info.custom_label and not info.conflict]
-        prompt = "Some channels have no units. Set units…"
+        prompt = "Some channels have no units. Calibrate…"
         if conflicts:
-            prompt = "Channel units conflict. Set units…"
+            prompt = "Channel units conflict. Calibrate…"
         elif missing and any(info.custom_label for info in channels.values()):
             names = ", ".join(missing)
             if len(names) <= 48:
-                prompt = f"No units for {names}. Set units…"
+                prompt = f"No units for {names}. Calibrate…"
         self.unit_banner.setText(prompt)
         self.unit_banner.setToolTip("\n".join(conflicts + missing))
         self.unit_banner.setVisible(bool(conflicts or missing))
@@ -1293,7 +1319,7 @@ class FileExplorerApp(QMainWindow):
             self._verification_dialog = None
             dialog.deleteLater()
 
-    def _start_file_load(self, file_path, is_processed=False, image=False, preset=None):
+    def _start_file_load(self, file_path, is_processed=False, image=False, preset=None, local_units=None):
         # Cancel BEFORE rejecting: ignored requests also supersede pending clicks.
         self.processed_files_widget.cancel_pending_load()
         if self._busy():
@@ -1316,8 +1342,8 @@ class FileExplorerApp(QMainWindow):
             if image:
                 self._apply_image(file_path, data, info)
             else:
-                self.data_processor = processor
-                self._apply_timeseries(file_path, data, info, is_processed)
+                self._apply_timeseries(file_path, data, info, is_processed,
+                                       processor=processor, local_units=local_units)
             # Failed opens leave the previous recording and its check active.
             self._discard_verification()
             if not image:
@@ -1341,18 +1367,29 @@ class FileExplorerApp(QMainWindow):
             f"Loaded image: {os.path.basename(file_path)} ({image_data.width}×{image_data.height})")
         self._update_data_ui(data_replaced=True)
 
-    def _load_timeseries_file(self, file_path, is_processed=False):
+    def _load_timeseries_file(self, file_path, is_processed=False, *, local_units=None):
         """True means accepted; load_finished reports completion on the GUI thread."""
-        return self._start_file_load(file_path, is_processed)
+        return self._start_file_load(file_path, is_processed, local_units=local_units)
 
-    def _apply_timeseries(self, file_path, data, info, is_processed):
+    def _apply_timeseries(self, file_path, data, info, is_processed, *, processor=None, local_units=None):
+        # Check remembered multipliers before replacing a previously valid view.
+        local_units = local_units or {}
+        channels = DataContext(data, 1, user_units=self._user_units(), local_units=local_units).channels
+        records = self._records(channels)
+        calibrated = apply_calibration(data, records)
+        if processor is not None:
+            self.data_processor = processor
         self.current_file_path = file_path
         self._current_is_processed = bool(is_processed)
-        self.data_processor.replace_data(data)
         self._reset_processing(data)
+        self._file_details = info
+        self._local_units = local_units
+        self._calibration = records
+        data = self._calibrated_source = calibrated
+        self.data_processor.replace_data(data)
         self._set_view_mode("timeseries")
 
-        self.details_tab.update_info(info)
+        self._show_calibration()
 
         rate_input = self.viz_controls_tab.sampling_rate_input
         sampling_rate = rate_input.value()
@@ -1413,13 +1450,14 @@ class FileExplorerApp(QMainWindow):
     
     @property
     def processed_data(self):
-        if self.processing_steps or self._current_is_processed:
+        if self.processing_steps or self._current_is_processed or self._calibration:
             return self.data_processor.current_data
         return None
 
     def _reset_processing(self, source):
-        self._source_data = source
+        self._source_data = self._calibrated_source = source
         self._local_units = {}
+        self._calibration = {}
         self.processing_steps = []
         self.processing_tab.set_steps([])
         self.processing_tab.filename_input.clear()
@@ -1498,6 +1536,13 @@ class FileExplorerApp(QMainWindow):
                 if (operation not in self.processing_tab.operation_mappings.values()
                         or not isinstance(step["params"], dict)):
                     raise ValueError
+                params = step["params"]
+                if operation == ProcessingOp.CONDUCTANCE:
+                    if uses_legacy_voltage_gain(params):
+                        QMessageBox.warning(self, "Channel Calibration",
+                                            "This preset uses a legacy voltage gain; set channel calibration instead")
+                        return False
+                    params.pop("voltage_gain", None)
                 step["operation"] = operation
                 step["params"]["sampling_rate"] = self.viz_controls_tab.sampling_rate_input.value()
         except (KeyError, TypeError, ValueError):
@@ -1539,6 +1584,12 @@ class FileExplorerApp(QMainWindow):
             QMessageBox.warning(self, "Error", "Please select and load a file first")
             return False
 
+        try:
+            validate_conductance(steps, self._source_channels(self._user_units(), self._local_units))
+        except ValueError as exc:
+            QMessageBox.warning(self, "Conductance", str(exc))
+            return False
+
         # Bind random draws once, including when applying a preset. Prefix
         # replays, undo and H5 replay must all use the same noise samples.
         for step in steps:
@@ -1547,7 +1598,7 @@ class FileExplorerApp(QMainWindow):
                     and params.get("negative_strategy", "smart_fill") == "smart_fill"
                     and "fill_seed" not in params):
                 params["fill_seed"] = secrets.randbits(32)
-        source = self._source_data if self.processing_steps else current
+        source = self._calibrated_source if self._calibrated_source is not None else current
         rate = self.viz_controls_tab.sampling_rate_input.value()
         axis = self.visualizer.get_current_time_axis() if preview else None
 
@@ -1569,7 +1620,8 @@ class FileExplorerApp(QMainWindow):
                     dialog.deleteLater()
                 if not accepted:
                     return True
-            self._source_data = source
+            if self._source_data is None:
+                self._source_data = self._calibrated_source = source
             self._apply_processed_result(steps, data, message)
             return True
 
@@ -1680,7 +1732,8 @@ class FileExplorerApp(QMainWindow):
 
         success, message = self.data_processor.save_processed_data(
             self.processed_data, save_path, user_units=self._user_units(),
-            local_units=self._local_units, steps=self.processing_steps, cancelled_wait=not waited)
+            local_units=self._local_units, steps=self.processing_steps, cancelled_wait=not waited,
+            calibration=self._calibration)
 
         if success:
             if warn_loss:
@@ -1752,15 +1805,14 @@ class FileExplorerApp(QMainWindow):
         self.data_processor.max_data_channels = 2 if limit_two else None
         self.config_manager.update_config('limit_two_channels', limit_two)
 
-        has_unsaved_processing = bool(self.processing_steps) or (
-            self.processed_data is not None and not self._current_is_processed)
         if (
             self._view_mode == "timeseries"
             and self.current_file_path
             and os.path.isfile(self.current_file_path)
-            and not has_unsaved_processing
+            and not self.processing_steps
         ):
-            self._load_timeseries_file(self.current_file_path, is_processed=self._current_is_processed)
+            self._load_timeseries_file(self.current_file_path, is_processed=self._current_is_processed,
+                                       local_units=self._local_units.copy())
             return
 
         self.statusBar.showMessage(
@@ -1855,36 +1907,104 @@ class FileExplorerApp(QMainWindow):
             channels = {"Data": channels["Channel 1"]}
         self.viz_controls_tab.update_available_channels(names, channels)
 
+    def _source_channels(self, units, local):
+        source = self._source_data if self._source_data is not None else self.data_processor.current_data
+        return DataContext(source, self.data_processor.sampling_rate, user_units=units, local_units=local).channels
+
+    @staticmethod
+    def _records(channels):
+        return {name: calibration(info.gain, info.unit, info.raw_unit)
+                for name, info in channels.items()
+                if not info.lock_reason and info.gain not in (None, 1)}
+
+    def _show_calibration(self):
+        details = dict(self._file_details)
+        for name, info in self._source_channels(self._user_units(), self._local_units).items():
+            details[f"Calibration · {name}"] = info.calibration_text
+        history = getattr(self._source_data, "provenance", None)
+        if history:
+            details["Processing history"] = json.dumps(history["processing"], ensure_ascii=False)
+        self.details_tab.update_info(details)
+
     def edit_channel_units(self):
         if self._busy() or self.visualizer.data is None:
             return
-        dialog = ChannelUnitsDialog(self.analysis_context().channels, self)
+        channels = self._source_channels(self._user_units(), self._local_units)
+        dialog = ChannelUnitsDialog(channels, self)
         if dialog.exec():
-            self.set_channel_units(dialog.values())
+            self.set_channel_calibration(dialog.calibrations())
         dialog.deleteLater()
 
     def set_channel_units(self, changes):
+        self.set_channel_calibration({k: dict(gain=1, unit=v) for k, v in changes.items()})
+
+    def set_channel_calibration(self, changes):
+        if self._busy() or self._source_data is None:
+            return
         units = self._user_units().copy()
         local = self._local_units.copy()
-        for name, info in self.analysis_context().channels.items():
-            if info.file_unit or name not in changes:
+        before = self._source_channels(units, local)
+        for name, info in before.items():
+            if info.lock_reason or name not in changes:
                 continue
             target = local if info.file_only else units
-            if changes[name]:
-                target[name] = changes[name]
+            change = changes[name]
+            if change and change.get("unit"):
+                record = calibration(change.get("gain"), change["unit"])
+                target[name] = (record["unit"] if record["gain"] == 1 else
+                                dict(gain=record["gain"], unit=record["unit"]))
             else:
                 target.pop(name, None)
         if units == self._user_units() and local == self._local_units:
             return
-        self._local_units = local
-        if units != self._user_units():
-            self.config_manager.update_config("channel_units", units)
-            if not self.config_manager.last_save_succeeded:
-                QMessageBox.warning(self, "Channel Units", "Could not save units for the next session.")
-        self._display_channels(self.viz_controls_tab.available_channels)
-        self.visualizer.refresh_unit_labels()
-        self.update_channel_selector(self.visualizer.data, keep_selection=True)
-        self._update_data_ui(data_replaced=True)
+        after = self._source_channels(units, local)
+        records = self._records(after)
+        try:
+            steps = rebind_conductance(self.processing_steps, before, after)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Conductance", str(exc))
+            return False
+        source = self._source_data
+        rate = self.viz_controls_tab.sampling_rate_input.value()
+
+        def gains(mapping):
+            return {k: v["gain"] for k, v in mapping.items()}
+
+        def publish(result=None):
+            self._local_units = local
+            self._calibration = records
+            if units != self._user_units():
+                self.config_manager.update_config("channel_units", units)
+                if not self.config_manager.last_save_succeeded:
+                    QMessageBox.warning(self, "Channel Calibration", "Could not save calibration for the next session.")
+            self._show_calibration()
+            if result is not None:
+                self._calibrated_source, processed, message = result
+                self._apply_processed_result(steps, processed, message)
+            else:
+                self._display_channels(self.viz_controls_tab.available_channels)
+                self.visualizer.refresh_unit_labels()
+                self.update_channel_selector(self.visualizer.data, keep_selection=True)
+                self._update_data_ui(data_replaced=True)
+            return True
+
+        same_gains = gains(records) == gains(self._calibration)
+        if steps == self.processing_steps and same_gains:
+            return publish()
+        previous = self._calibrated_source
+
+        def work():
+            calibrated = previous if same_gains else apply_calibration(source, records)
+            return calibrated, *run_chain(calibrated, steps, rate)
+
+        if steps:
+            return self._start_job("process", work, publish, "Recalibrating…")
+        try:
+            calibrated = apply_calibration(source, records)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Channel Calibration", str(exc))
+            return False
+        return publish((calibrated, calibrated, "Calibration updated"))
 
     def analysis_context(self):
         return DataContext(self.visualizer.data, self.viz_controls_tab.sampling_rate_input.value(),

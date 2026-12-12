@@ -269,7 +269,8 @@ def test_clean_process_replay(window, tmp_path, monkeypatch, wait_for_background
         h["Z"] = np.arange(5000.)
     assert window._load_timeseries_file(str(source))
     wait_for_background(window)
-    window.set_channel_units({"Current": "pA", "Voltage": "V"})
+    window.set_channel_calibration({"Current": {"gain": 10, "unit": "pA"},
+                                    "Voltage": {"gain": 1 / 7, "unit": "V"}})
     window.viz_controls_tab.sampling_rate_input.setValue(30000)
     tab = window.processing_tab
     tab.operation_buttons["Low-pass"].click()
@@ -279,7 +280,7 @@ def test_clean_process_replay(window, tmp_path, monkeypatch, wait_for_background
     tab.operation_buttons["Conductance"].click()
     widgets = tab.param_widgets
     widgets["voltage_source"].setCurrentIndex(widgets["voltage_source"].findData("channel"))
-    widgets["voltage_gain"].setValue(7)
+    assert "voltage_gain" not in widgets
     widgets["keep_current"].setChecked(keep_current)
     assert window.process_data()
     wait_for_background(window)
@@ -289,12 +290,15 @@ def test_clean_process_replay(window, tmp_path, monkeypatch, wait_for_background
     window.save_processed_data()
     target = tmp_path / "result.h5"
     with h5py.File(target) as h:
-        steps = json.loads(h.attrs["processing_json"])["steps"]
+        recipe = json.loads(h.attrs["processing_json"])
+        assert recipe["calibration"]["Voltage"] == dict(gain=1 / 7, unit="V", raw_unit="V")
+        assert recipe["calibration"]["Current"] == dict(gain=10, unit="pA", raw_unit="V")
+        steps = recipe["steps"]
         assert h.attrs["sampling_rate"] == 45000
         assert steps[0]["params"]["sampling_rate"] == 30000
         params = steps[1]["params"]
         assert params["current_scale"] == 1e-12 and params["voltage_scale"] == 1
-        assert params["voltage_gain"] == 7 and params["output_scale"] == 1e9
+        assert "voltage_gain" not in params and params["output_scale"] == 1e9
         assert "Z" not in h and "Conductance (nS)" in h
         assert ("Current" in h) == keep_current
 

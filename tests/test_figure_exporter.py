@@ -63,7 +63,7 @@ def test_clean_channel_label_and_config_roundtrip():
         time_unit="ms",
         channel_overrides={
             "Dev1/Current (nA)": ChannelOverride(
-                visible=True, label="I (pA)", scale_factor=1000.0
+                visible=True, label="I (pA)", display_unit="pA"
             )
         },
     )
@@ -72,7 +72,7 @@ def test_clean_channel_label_and_config_roundtrip():
     assert restored.preset == "paper_single"
     assert restored.dpi == 600
     assert restored.zero_time is False
-    assert restored.channel_overrides["Dev1/Current (nA)"].scale_factor == 1000.0
+    assert restored.channel_overrides["Dev1/Current (nA)"].display_unit == "pA"
 
 
 def test_scale_time_axis_units_and_zeroing():
@@ -116,7 +116,7 @@ def test_extract_visible_slices_from_visualizer_dict_and_zoom():
     assert len(slices[0].x) < 300
 
 
-def test_render_classic_axes_style_and_multiplier_non_destructive(tmp_path):
+def test_render_classic_axes_style_and_conversion_non_destructive(tmp_path):
     from io import BytesIO
     from PIL import Image
     from core.figure_exporter import (
@@ -141,7 +141,7 @@ def test_render_classic_axes_style_and_multiplier_non_destructive(tmp_path):
         show_grid=False,
         show_title=False,
         channel_overrides={
-            "Dev1/Current (nA)": ChannelOverride(visible=True, label="Current (pA)", scale_factor=1000.0)
+            "Dev1/Current (nA)": ChannelOverride(visible=True, label="Current (pA)", display_unit="pA")
         },
     )
 
@@ -216,10 +216,10 @@ def test_unit_guess_conversion_and_resolve():
     r0 = resolve_channel("Untitled/Current", None)
     assert (r0.label, r0.factor) == ("I (nA)", 1.0)
 
-    # 放大器 ×10 电压监视: 数据 V → 显示 mV，额外 ×0.1 → 总倍数 100
-    ov = ChannelOverride(quantity="voltage", data_unit="V", display_unit="mV", scale_factor=0.1)
+    # 电压通道按 V → mV 换算
+    ov = ChannelOverride(quantity="voltage", data_unit="V", display_unit="mV")
     r1 = resolve_channel("Untitled/Voltage", ov)
-    assert np.isclose(r1.factor, 100.0)
+    assert np.isclose(r1.factor, 1000.0)
     assert r1.label == "V (mV)"
 
     # 自定义符号与完整标签
@@ -240,7 +240,7 @@ def test_config_roundtrip_new_fields_and_legacy_dict():
         color_scheme="figure4_accent",
         channel_overrides={
             "Untitled/Voltage": ChannelOverride(
-                quantity="voltage", data_unit="V", display_unit="mV", scale_factor=0.1, height_ratio=0.3
+                quantity="voltage", data_unit="V", display_unit="mV", height_ratio=0.3
             )
         },
     )
@@ -250,8 +250,8 @@ def test_config_roundtrip_new_fields_and_legacy_dict():
     assert restored.panel_letters and restored.shade_negative_voltage
     assert restored.color_scheme == "figure4_accent"
     ov = restored.channel_overrides["Untitled/Voltage"]
-    assert (ov.quantity, ov.data_unit, ov.display_unit, ov.scale_factor, ov.height_ratio) == (
-        "voltage", "V", "mV", 0.1, 0.3
+    assert (ov.quantity, ov.data_unit, ov.display_unit, ov.height_ratio) == (
+        "voltage", "V", "mV", 0.3
     )
 
     # 旧版配置 (仅 visible/label/scale_factor, color_scheme=npa_blue, linewidth=1.1)
@@ -268,7 +268,7 @@ def test_render_figure4_units_levels_and_shading():
     import matplotlib.colors as mcolors
 
     t = np.linspace(10.0, 12.0, 2000)
-    v = np.where((t > 10.6) & (t < 11.2), -1.5, 1.5)    # ×10 monitor, V
+    v = np.where((t > 10.6) & (t < 11.2), -.15, .15)    # calibrated V
     i = 0.05 * np.sin(np.linspace(0, 30, t.size))       # nA
     slices = [
         ChannelViewSlice("Untitled/Voltage", t, v, (10.0, 12.0), (-2.0, 2.0), 1.0),
@@ -280,7 +280,7 @@ def test_render_figure4_units_levels_and_shading():
         shade_negative_voltage=True,
         channel_overrides={
             "Untitled/Voltage": ChannelOverride(quantity="voltage", data_unit="V", display_unit="mV",
-                                                scale_factor=0.1, height_ratio=0.3),
+                                                height_ratio=0.3),
             "Untitled/Current": ChannelOverride(quantity="current", data_unit="nA", display_unit="pA"),
         },
     )

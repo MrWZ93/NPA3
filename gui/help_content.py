@@ -41,11 +41,21 @@ def show_navigation_help(window):
     unloaded channels. The prompt lists their names or a preview and count.
     Save to a new file to keep the original. NPA writes and checks a temporary
     file before replacing the destination. A failed save leaves the original intact.</p>
-    <p>Use View → Channel Units… to label signals without changing their values.
-    Generic names such as Group/ai0, CH1 and Unnamed: 1 use the unit for this file only.
+    <p>Choose Calibration… on View or View → Channel Calibration… before processing.
+    Physical value = raw value × gain. Ordinary CSV and TDMS signals use acquisition volts
+    (V assumed when unknown). For 10 nA/V choose gain 10 and nA. For a 10× voltage
+    output choose 0.1 V/V or 100 mV/V. Gain 1 labels unchanged values. Choose (none)
+    to clear calibration. Use Process for baseline correction. Changes reapply the chain
+    to the original samples. Refresh open analyses to use the new values.
+    Gain must be between 1e-12 and 1e12, inclusive, and the result must be finite.
+    LDA and NPA H5 physical values are locked. Third-party H5 units can be calibrated.
+    Copy Figure converts display units and ignores legacy multipliers.
+    Calibration is remembered by channel name.
+    Generic names such as Group/ai0, CH1 and Unnamed: 1 use calibration for this file only.
     Custom labels such as (counts) skip the missing-unit prompt. You can still set a
     physical unit in the menu.
-    Process → Conductance accepts µV, mV and V.</p>
+    Process → Conductance accepts µV, mV and V. A preset that divides a voltage channel
+    or its mean by a legacy gain other than 1 is rejected in full. Constant voltage ignores the old gain.</p>
     <h3>Mouse gestures</h3>
     <p>These rules apply when Matplotlib toolbar Pan/Zoom is off. Wheel up zooms
     in; wheel down zooms out, anchored at the pointer. Wheel zooms X;

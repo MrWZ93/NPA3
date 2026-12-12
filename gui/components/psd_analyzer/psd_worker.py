@@ -4,10 +4,10 @@
 PSD计算工作线程模块
 """
 
+import logging
 from gui.export_tools import open_csv, csv_writer
 import os
 import numpy as np
-import traceback
 from datetime import datetime
 from scipy import signal
 import csv
@@ -16,6 +16,8 @@ from PyQt6.QtCore import QThread, pyqtSignal
 from PyQt6.QtWidgets import QMessageBox
 
 from .psd_core import compute_psd, PSDCancelled
+
+logger = logging.getLogger(__name__)
 
 
 class PSDWorker(QThread):
@@ -49,7 +51,7 @@ class PSDWorker(QThread):
         except PSDCancelled:
             pass
         except Exception as e:
-            traceback.print_exc()
+            logger.warning("PSD calculation failed (%s)", type(e).__name__)
             self.error.emit(str(e))
 
 
@@ -125,7 +127,7 @@ def export_psd_to_csv(file_path, frequencies, psd, is_db_scale, normalized, plot
     except Exception as e:
         if parent:
             QMessageBox.warning(parent, "Error", f"Error exporting PSD data: {str(e)}")
-        traceback.print_exc()
+        logger.warning("PSD CSV export failed (%s)", type(e).__name__)
         return False
 
 
@@ -177,7 +179,7 @@ def export_psd_to_json(file_path, frequencies, psd, is_db_scale, normalized, plo
     except Exception as e:
         if parent:
             QMessageBox.warning(parent, "Error", f"Error exporting PSD data: {str(e)}")
-        traceback.print_exc()
+        logger.warning("PSD JSON export failed (%s)", type(e).__name__)
         return False
 
 
@@ -216,5 +218,5 @@ def export_psd_to_npy(file_path, frequencies, psd, plot_params, parent=None):
     except Exception as e:
         if parent:
             QMessageBox.warning(parent, "Error", f"Error exporting PSD data: {str(e)}")
-        traceback.print_exc()
+        logger.warning("PSD NPY export failed (%s)", type(e).__name__)
         return False

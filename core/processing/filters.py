@@ -1,7 +1,11 @@
+import logging
+
 import numpy as np
 from scipy import signal
 
 from .base import DataProcessorBase
+
+logger = logging.getLogger(__name__)
 
 
 class FilterProcessor(DataProcessorBase):
@@ -387,5 +391,5 @@ class NotchFilterProcessor(DataProcessorBase):
                         filtered_data = signal.filtfilt(b, a, filtered_data)
                     processed_data[:, i] = filtered_data
         
-        print(f"陷波滤波应用: 移除频率 {frequencies_to_remove} Hz")
+        logger.debug("Applied notch filter")
         return processed_data

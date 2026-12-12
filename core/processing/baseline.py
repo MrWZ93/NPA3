@@ -1,6 +1,10 @@
+import logging
+
 import numpy as np
 
 from .base import DataProcessorBase
+
+logger = logging.getLogger(__name__)
 
 
 class BaselineCorrectionProcessor(DataProcessorBase):
@@ -15,8 +19,7 @@ class BaselineCorrectionProcessor(DataProcessorBase):
         sampling_rate = params.get("sampling_rate", self.sampling_rate)
         selected_channel = params.get("channel", None)
         
-        print(f"BASELINE_CORRECTION: fit_start={fit_start_time}s, fit_end={fit_end_time}s, method={correction_method}")
-        print(f"BASELINE_CORRECTION: preserve_mean={preserve_mean}")
+        logger.debug("Starting baseline correction")
         
         processed_data = {}
         
@@ -64,32 +67,29 @@ class BaselineCorrectionProcessor(DataProcessorBase):
         # 获取时间轴数据
         if current_time_axis is not None and len(current_time_axis) == len(data):
             time_data = current_time_axis
-            print(f"BASELINE_CORRECTION: 使用可视化时间轴")
+            logger.debug("Using visual time axis")
         elif "Time" in all_data:
             time_data = all_data["Time"]
-            print(f"BASELINE_CORRECTION: 使用数据中的Time通道")
+            logger.debug("Using recorded time axis")
         else:
             time_data = np.arange(len(data)) / sampling_rate
-            print(f"BASELINE_CORRECTION: 使用采样率生成时间轴")
-        
-        print(f"BASELINE_CORRECTION: 时间轴范围: {np.min(time_data):.3f}s 到 {np.max(time_data):.3f}s")
-        print(f"BASELINE_CORRECTION: 数据长度: {len(data)}, 时间轴长度: {len(time_data)}")
-        
+            logger.debug("Generating time axis from sampling rate")
+
         # 计算相对时间（从0开始）- 与用户参考代码一致
+        if not len(time_data):
+            # Preserve the empty-axis error previously raised by range diagnostics.
+            np.min(time_data)
         time_start = time_data[0]
         relative_time = time_data - time_start
-        
-        print(f"BASELINE_CORRECTION: time_start = {time_start:.3f}s")
-        print(f"BASELINE_CORRECTION: 相对时间范围: {np.min(relative_time):.3f}s 到 {np.max(relative_time):.3f}s")
-        
+
         # 根据基线校正方法选择拟合区域
         if baseline_method == "first_n_seconds" and first_n_seconds is not None:
             # 方法1：选择前N秒（与用户参考代码一致）
-            print(f"BASELINE_CORRECTION: 使用前N秒方式，N = {first_n_seconds:.3f}s")
+            logger.debug("Fitting initial interval")
             fit_mask = relative_time <= first_n_seconds  # 与用户参考代码完全一致
         else:
             # 方法2：选择时间范围（高级方式）
-            print(f"BASELINE_CORRECTION: 使用时间范围方式: {fit_start_time:.3f}s 到 {fit_end_time:.3f}s")
+            logger.debug("Fitting selected interval")
             fit_mask = (relative_time >= fit_start_time) & (relative_time <= fit_end_time)
         
         if not np.any(fit_mask):
@@ -100,19 +100,14 @@ class BaselineCorrectionProcessor(DataProcessorBase):
         
         fit_time = relative_time[fit_mask]
         fit_data = data[fit_mask]
-        
-        print(f"BASELINE_CORRECTION: 拟合区域数据点数量: {len(fit_data)}")
-        print(f"BASELINE_CORRECTION: 拟合时间范围: {np.min(fit_time):.3f}s 到 {np.max(fit_time):.3f}s")
-        
+
         # 进行线性拟合 - 与用户参考代码一致
         if correction_method == "linear":
             # 使用线性拟合 (y = ax + b)
             coeffs = np.polyfit(fit_time, fit_data, 1)
             slope = coeffs[0]  # 斜率
             intercept = coeffs[1]  # 截距
-            
-            print(f"BASELINE_CORRECTION: 线性拟合结果: 斜率 = {slope:.6f}, 截距 = {intercept:.6f}")
-            
+
             # 计算拟合线在所有时间点的值（使用相对时间）- 与用户参考代码一致
             fitted_line = slope * relative_time + intercept
             
@@ -124,15 +119,9 @@ class BaselineCorrectionProcessor(DataProcessorBase):
         if preserve_mean:
             original_mean = np.mean(data)
             processed_data = data - fitted_line + intercept
-            print(f"BASELINE_CORRECTION: 保持原始均值: {intercept:.6f}")
         else:
             processed_data = data - fitted_line
-            print(f"BASELINE_CORRECTION: 直接减去基线")
-        
-        print(f"BASELINE_CORRECTION: Channel {channel} 基线校正完成")
-        print(f"BASELINE_CORRECTION: 处理前数据范围: [{np.min(data):.6f}, {np.max(data):.6f}]")
-        print(f"BASELINE_CORRECTION: 处理后数据范围: [{np.min(processed_data):.6f}, {np.max(processed_data):.6f}]")
-        
+
         return processed_data
     
     def _correct_baseline_array_reference_style(self, data, time_axis, fit_start_time, fit_end_time,
@@ -206,7 +195,6 @@ class BaselineCorrectionProcessor(DataProcessorBase):
             slope, intercept = coeffs[0], coeffs[1]
             fitted_baseline = slope * full_time + intercept
         
-        print(f"BASELINE_CORRECTION: 拟合系数: {coeffs}")
         return fitted_baseline
     
     def _fit_baseline(self, fit_time, fit_data, full_time, method):
@@ -222,5 +210,4 @@ class BaselineCorrectionProcessor(DataProcessorBase):
             coeffs = np.polyfit(fit_time, fit_data, 1)
         
         fitted_baseline = np.polyval(coeffs, full_time)
-        print(f"BASELINE_CORRECTION: 拟合系数: {coeffs}")
         return fitted_baseline

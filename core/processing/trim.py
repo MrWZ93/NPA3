@@ -1,6 +1,15 @@
+import logging
+
 import numpy as np
 
 from .base import DataProcessorBase
+
+logger = logging.getLogger(__name__)
+
+
+def _check_trimmed_axis(axis):
+    # The old range diagnostic rejected empty time slices. Keep that precondition.
+    _ = axis[0]
 
 
 class TrimProcessor(DataProcessorBase):
@@ -15,9 +24,9 @@ class TrimProcessor(DataProcessorBase):
         trim_mode = params.get("trim_mode", "positive")  # 默认正剪切
         negative_strategy = params.get("negative_strategy", "smart_fill")  # 默认智能填补
         
-        print(f"TRIM: Operation=trim, mode={trim_mode}, start_time={start_time}, end_time={end_time}")
+        logger.debug("Starting trim")
         if trim_mode == "negative":
-            print(f"TRIM: Negative strategy={negative_strategy}")
+            logger.debug("Using negative trim")
         
         processed_data = {}
         
@@ -46,7 +55,7 @@ class TrimProcessor(DataProcessorBase):
                     # 创建保持原始时间值的Time通道
                     trimmed_time_axis = current_time_axis[start_sample:end_sample]
                     processed_data["Time"] = trimmed_time_axis
-                    print(f"TRIM: Created Time channel with original time values: {trimmed_time_axis[0]:.3f}s - {trimmed_time_axis[-1]:.3f}s")
+                    _check_trimmed_axis(trimmed_time_axis)
             
             for channel in data.keys():
                 channel_data = data[channel]
@@ -89,7 +98,7 @@ class TrimProcessor(DataProcessorBase):
                             "Time": trimmed_time_axis,
                             "Data": processed_data
                         }
-                        print(f"TRIM: Added Time channel with original time values: {trimmed_time_axis[0]:.3f}s - {trimmed_time_axis[-1]:.3f}s")
+                        _check_trimmed_axis(trimmed_time_axis)
             else:  # negative trim
                 processed_data = self._negative_trim_array_data(
                     data, start_time, end_time, sampling_rate, current_time_axis, negative_strategy
@@ -100,7 +109,6 @@ class TrimProcessor(DataProcessorBase):
     def _positive_trim_channel_data(self, channel, data, start_time, end_time, sampling_rate, 
                           current_time_axis, has_time_channel, all_data):
         """正剪切：保留指定区间内的数据，保持原始时间轴"""
-        print(f"POSITIVE_TRIM: Processing channel={channel}, data_length={len(data)}")
         
         if current_time_axis is not None and len(current_time_axis) == len(data):
             # 使用可视化组件提供的时间轴
@@ -127,7 +135,7 @@ class TrimProcessor(DataProcessorBase):
             
             # 直接返回裁切后的原始时间轴数据（不重置为从0开始）
             trimmed_data = data[start_sample:end_sample]
-            print(f"POSITIVE_TRIM: Channel {channel} kept samples {start_sample} to {end_sample-1}, time range: {trimmed_data[0]:.3f}s - {trimmed_data[-1]:.3f}s")
+            _check_trimmed_axis(trimmed_data)
             return trimmed_data
         
         else:
@@ -151,7 +159,6 @@ class TrimProcessor(DataProcessorBase):
         end_sample = max(start_sample + 1, min(end_sample, len(data)))
         
         trimmed_data = data[start_sample:end_sample]
-        print(f"POSITIVE_TRIM: Channel {channel} kept samples {start_sample} to {end_sample-1}")
         
         return trimmed_data
     
@@ -168,7 +175,6 @@ class TrimProcessor(DataProcessorBase):
     def _negative_trim_channel_data(self, channel, data, start_time, end_time, sampling_rate,
                                   current_time_axis, has_time_channel, all_data, strategy):
         """负剪切：删除指定区间内的数据，保留区间外数据"""
-        print(f"NEGATIVE_TRIM: Processing channel={channel}, data_length={len(data)}, strategy={strategy}")
         
         # 计算区间的索引
         if current_time_axis is not None and len(current_time_axis) == len(data):
@@ -177,7 +183,7 @@ class TrimProcessor(DataProcessorBase):
             end_indices = np.where(time_axis <= end_time)[0]
             
             if len(start_indices) == 0 or len(end_indices) == 0:
-                print(f"NEGATIVE_TRIM: Time range outside data range, returning original data")
+                logger.debug("Trim interval outside data range")
                 return data.copy()
             
             start_sample = start_indices[0]
@@ -188,7 +194,7 @@ class TrimProcessor(DataProcessorBase):
             end_indices = np.where(data <= end_time)[0]
             
             if len(start_indices) == 0 or len(end_indices) == 0:
-                print(f"NEGATIVE_TRIM: Time range outside data range, returning original data")
+                logger.debug("Trim interval outside data range")
                 return data.copy()
             
             start_sample = start_indices[0]
@@ -213,15 +219,12 @@ class TrimProcessor(DataProcessorBase):
                     time_gap = after_data[0] - before_data[-1]  # 删除区间造成的时间间隔
                     # 将后半部分的时间平移,使时间轴连续
                     processed_data = np.concatenate([before_data, after_data - time_gap])
-                    print(f"NEGATIVE_TRIM: Channel {channel} time shifted by {time_gap:.6f}s to make continuous")
-                    print(f"NEGATIVE_TRIM: Time range after shift: {processed_data[0]:.3f}s - {processed_data[-1]:.3f}s")
+                    logger.debug("Shifted time axis after deletion")
                 else:
                     processed_data = np.concatenate([before_data, after_data])
             else:
                 processed_data = np.concatenate([before_data, after_data])
-            
-            print(f"NEGATIVE_TRIM: Channel {channel} deleted samples {start_sample}-{end_sample-1}, new length={len(processed_data)}")
-            
+
         else:  # smart_fill
             # 策略二：智能数据填补
             processed_data = self._smart_fill_data(data, start_sample, end_sample, channel)
@@ -279,7 +282,7 @@ class TrimProcessor(DataProcessorBase):
     
     def _smart_fill_data(self, data, start_sample, end_sample, channel_name):
         """智能数据填补：基于前后10个数据点的统计特征生成新数据"""
-        print(f"SMART_FILL: Filling interval [{start_sample}, {end_sample}) for {channel_name}")
+        logger.debug("Filling removed interval")
         
         # 获取前10个和后10个数据点
         before_start = max(0, start_sample - 10)
@@ -320,9 +323,7 @@ class TrimProcessor(DataProcessorBase):
         # 生成新数据
         fill_length = end_sample - start_sample
         fill_data = np.random.normal(fill_mean, fill_std, fill_length)
-        
-        print(f"SMART_FILL: Generated {fill_length} points with mean={fill_mean:.6f}, std={fill_std:.6f}")
-        
+
         # 填补数据
         processed_data = data.copy()
         processed_data[start_sample:end_sample] = fill_data

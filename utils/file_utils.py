@@ -5,6 +5,7 @@
 支持复制文件、复制路径以及在系统文件管理器中打开文件所在目录
 """
 
+import logging
 import os
 import sys
 import subprocess
@@ -12,6 +13,8 @@ from PyQt6.QtCore import QUrl, QMimeData, Qt
 from PyQt6.QtWidgets import QApplication, QMenu
 from PyQt6.QtGui import QDesktopServices
 from gui.export_tools import copy_mime_to_clipboard, copy_text_to_clipboard
+
+logger = logging.getLogger(__name__)
 
 
 def copy_file_to_clipboard(file_path: str) -> bool:
@@ -25,7 +28,7 @@ def copy_file_to_clipboard(file_path: str) -> bool:
         copy_mime_to_clipboard(mime_data)
         return True
     except Exception as e:
-        print(f"Error copying file to clipboard: {e}")
+        logger.warning("File clipboard copy failed (%s)", type(e).__name__)
         return False
 
 
@@ -38,7 +41,7 @@ def copy_path_to_clipboard(file_path: str) -> bool:
         copy_text_to_clipboard(abs_path)
         return True
     except Exception as e:
-        print(f"Error copying path to clipboard: {e}")
+        logger.warning("Path clipboard copy failed (%s)", type(e).__name__)
         return False
 
 
@@ -57,7 +60,7 @@ def open_file_location(file_path: str) -> bool:
             QDesktopServices.openUrl(QUrl.fromLocalFile(dir_path))
         return True
     except Exception as e:
-        print(f"Error opening file location: {e}")
+        logger.warning("Opening file location failed (%s)", type(e).__name__)
         return False
 
 

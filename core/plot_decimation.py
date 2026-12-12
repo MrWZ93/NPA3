@@ -18,8 +18,12 @@
 分析、处理、保存都不经过这里。
 """
 
+import logging
+
 import numpy as np
 from matplotlib.lines import Line2D
+
+logger = logging.getLogger(__name__)
 
 # 点数不超过该值的通道不做任何降采样，完全按原方式绘制
 MIN_POINTS_FOR_DECIMATION = 50_000
@@ -280,7 +284,7 @@ class DecimatedLine(Line2D):
         try:
             self.refresh_for_view()
         except Exception as e:  # 降采样出错时保持上一次的数据，不影响界面
-            print(f"Decimation refresh failed: {e}")
+            logger.warning("Decimation refresh failed (%s)", type(e).__name__)
         super().draw(renderer)
 
 

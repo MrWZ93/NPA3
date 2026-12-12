@@ -1,3 +1,4 @@
+import logging
 import os
 from datetime import datetime
 
@@ -6,12 +7,14 @@ import numpy as np
 from core.lda_recording import SCHEMA, read_lda_tdms
 from .common import _is_time_channel
 
+logger = logging.getLogger(__name__)
+
 try:
     import nptdms
     TDMS_SUPPORT = True
 except ImportError:
     TDMS_SUPPORT = False
-    print("nptdms library not installed, TDMS format support will not be available")
+    logger.warning("TDMS support unavailable without nptdms")
 
 
 def _load_tdms(self, file_path, max_data_channels=None):

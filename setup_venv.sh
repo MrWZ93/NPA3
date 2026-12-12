@@ -4,6 +4,7 @@
 # 设置脚本停止条件（任何命令失败则退出）
 set -e
 
+python3 -c 'import sys; sys.version_info[:2] == (3, 13) or print("提示：建议使用 Python 3.13。")'
 echo "开始创建NPA项目的Python虚拟环境..."
 
 # 创建venv目录
@@ -14,16 +15,8 @@ source venv/bin/activate
 
 # 安装依赖包
 echo "安装必要的依赖包..."
-pip install --upgrade pip
-pip install numpy pandas matplotlib scipy h5py PyQt6
-
-# 尝试安装可选依赖
-echo "尝试安装可选依赖..."
-pip install nptdms || echo "nptdms安装失败，TDMS支持将不可用"
-pip install pyabf || echo "pyabf安装失败，ABF支持将不可用"
-
-echo "创建requirements.txt文件..."
-pip freeze > requirements.txt
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 
 echo "虚拟环境创建完成！"
 echo "使用以下命令激活虚拟环境:"

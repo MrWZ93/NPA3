@@ -5,20 +5,13 @@
 """
 
 import sys
-import os
 import signal
 from PyQt6.QtWidgets import QApplication, QSplashScreen, QMessageBox
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QPixmap, QIcon
+from PyQt6.QtGui import QPixmap
 from gui.main_window import FileExplorerApp
 from gui.styles import app_style, light_palette, StyleHelper
-# 删除主题切换功能
-# from gui.themes import apply_theme
-from utils.config_manager import ConfigManager
-from gui.main_window_extension import extend_main_window
 from gui.error_guard import install_error_guard
-# 删除主题切换功能
-# from gui.integrate_theme_switcher import apply_patches
 
 def check_dependencies():
     """检查依赖项是否已安装"""
@@ -54,9 +47,6 @@ if __name__ == "__main__":
     # 处理信号，确保硬关销点也有效
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     
-    # 检查是否运行在虚拟环境中
-    in_venv = sys.prefix != sys.base_prefix
-    
     # 创建应用程序
     app = QApplication(sys.argv)
     app.setStyle("Fusion")  # 使用Fusion样式，它在所有平台上看起来都很现代
@@ -70,9 +60,6 @@ if __name__ == "__main__":
     app.setStyleSheet(app_style())
     # 所有窗口的 matplotlib 图使用同一套图表样式（即使还没载入任何文件）
     StyleHelper.apply_plot_style()
-    
-    # 删除主题切换功能
-    config_manager = ConfigManager()
     
     # 显示闪屏
     splash = create_splash_screen()
@@ -95,31 +82,8 @@ if __name__ == "__main__":
             f"\n\npip install {' '.join(missing_deps)}"
         )
     
-    # 修复导入问题
-    try:
-        # 尝试修夌ConfigManager导入
-        import types
-        import gui.main_window
-        from utils.config_manager import ConfigManager
-        
-        # 如果主窗口模块中没有ConfigManager，添加它
-        if not hasattr(gui.main_window, 'ConfigManager'):
-            setattr(gui.main_window, 'ConfigManager', ConfigManager)
-            print("修复 ConfigManager 导入")
-    except Exception as e:
-        print(f"导入修复时出错: {str(e)}")
-    
-    # 扩展主窗口类
-    FileExplorerApp = extend_main_window(FileExplorerApp)
-    
-    # 删除主题切换功能
-    # apply_patches()
-    
     # 显示主窗口
     window = FileExplorerApp()
-    
-    # 设置菜单栏
-    window.setup_menu_bar()
     
     # 等待一小段时间后关闭闪屏
     QTimer.singleShot(1500, splash.close)
@@ -131,9 +95,7 @@ if __name__ == "__main__":
     def cleanup():
         # 强制清理任何可能还在运行的线程
         import threading
-        import pandas as pd
-        
-        # 强制Pandas清理已打开的资源
+        # Give remaining Python threads a short opportunity to finish.
         try:
             for thread in threading.enumerate():
                 if thread is not threading.main_thread():

@@ -1,0 +1,514 @@
+"""B4 navigation and real nonmodal window lifecycle contracts."""
+from pathlib import Path
+from unittest.mock import Mock
+
+import numpy as np
+import pytest
+from PyQt6 import sip
+from PyQt6.QtCore import QCoreApplication, QEvent, Qt, QTimer
+from PyQt6.QtGui import QImage, QKeySequence
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QTextBrowser
+
+
+@pytest.fixture
+def window(monkeypatch):
+    from gui.main_window import FileExplorerApp
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(QMessageBox, 'warning', Mock())
+    win = FileExplorerApp()
+    win.show()
+    yield win
+    win._job = None
+    for dialog in win.findChildren(QDialog):
+        dialog.close()
+    win.close()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
+def data(offset=0):
+    voltage = np.linspace(-1, 1, 128)
+    return {'Voltage': voltage, 'Current': voltage * 2 + offset}
+
+
+def load(window, path='/synthetic/first.csv', processed=False, offset=0):
+    values = data(offset)
+    window.data_processor.current_data = values
+    window._apply_timeseries(path, values, {}, processed)
+    return values
+
+
+def open_tool(window, monkeypatch, kind):
+    from gui.main_window import PSDAnalyzerDialog, SimpleFitterDialog
+    cls, method = ((PSDAnalyzerDialog, window.open_psd_analyzer) if kind == 'psd'
+                   else (SimpleFitterDialog, window.open_curve_fitter))
+    monkeypatch.setattr(cls, 'exec', Mock(side_effect=AssertionError('exec blocks the main window')))
+    method()
+    return window._analysis_windows[kind]
+
+
+@pytest.mark.parametrize('kind', ['psd', 'curve_fit'])
+def test_nonmodal_single_instance_source_and_foreground(window, monkeypatch, kind):
+    load(window)
+    dialog = open_tool(window, monkeypatch, kind)
+    assert dialog.isVisible() and not dialog.isModal()
+    assert dialog.parent() is window
+    assert 'first.csv' in dialog.windowTitle()
+    assert dialog.testAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    raised, activated = Mock(), Mock()
+    monkeypatch.setattr(dialog, 'raise_', raised)
+    monkeypatch.setattr(dialog, 'activateWindow', activated)
+    assert open_tool(window, monkeypatch, kind) is dialog
+    raised.assert_called_once()
+    activated.assert_called_once()
+    heartbeat = []
+    QTimer.singleShot(0, lambda: heartbeat.append(True))
+    QApplication.processEvents()
+    assert heartbeat == [True]
+    assert QApplication.activeModalWidget() is None
+    window.tabs.setCurrentIndex(1)
+    assert window.tabs.currentIndex() == 1
+
+
+@pytest.mark.parametrize('kind', ['psd', 'curve_fit'])
+@pytest.mark.parametrize('replacement', ['reload', 'processed_file', 'apply', 'image'])
+def test_replacement_marks_stale_without_refresh(window, monkeypatch, tmp_path, kind, replacement):
+    load(window)
+    dialog = open_tool(window, monkeypatch, kind)
+    old = (dialog._data if kind == 'psd' else dialog._raw_data)['Current'].copy()
+    if replacement == 'image':
+        from core.image_loader import load_image
+        path = tmp_path / 'image.png'
+        image = QImage(10, 10, QImage.Format.Format_RGB32)
+        image.fill(Qt.GlobalColor.white)
+        image.save(str(path))
+        ok, image_data, info = load_image(str(path))
+        assert ok
+        window._apply_image(str(path), image_data, info)
+    elif replacement == 'apply':
+        window._apply_processed_result('Filter', data(10), '', False)
+    else:
+        load(window, '/synthetic/first.csv' if replacement == 'reload' else '/other.h5',
+             processed=replacement == 'processed_file', offset=10)
+    assert dialog.windowTitle().endswith('[Data changed - reopen to refresh]')
+    assert 'first.csv' in dialog.windowTitle()
+    np.testing.assert_array_equal((dialog._data if kind == 'psd' else dialog._raw_data)['Current'], old)
+    if replacement != 'image':
+        assert open_tool(window, monkeypatch, kind) is dialog
+        assert dialog.windowTitle().count('Data changed') == 1
+
+
+@pytest.mark.parametrize('kind', ['psd', 'curve_fit'])
+def test_close_reopen_and_parent_close_delete_windows(window, monkeypatch, kind):
+    load(window)
+    first = open_tool(window, monkeypatch, kind)
+    first.close()
+    # Reopen before DeferredDelete must not reuse a closing object.
+    load(window, '/synthetic/second.csv', offset=4)
+    second = open_tool(window, monkeypatch, kind)
+    assert second is not first
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert sip.isdeleted(first)
+    assert window._analysis_windows[kind] is second
+    assert 'second.csv' in second.windowTitle() and 'Data changed' not in second.windowTitle()
+    window.close()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert sip.isdeleted(second)
+    assert not window._analysis_windows
+    assert window.spikes_button.text() == window.spikes_action.text() == 'Spikes Detector'
+    assert window.center_stack.currentWidget() is window.empty_state
+
+
+@pytest.mark.parametrize('kind', ['psd', 'curve_fit'])
+def test_tool_local_load_updates_source_and_clears_own_stale(window, monkeypatch, tmp_path, kind):
+    from core.data_processor import FileDataProcessor
+    load(window)
+    dialog = open_tool(window, monkeypatch, kind)
+    load(window, '/other.csv')
+    assert 'Data changed' in dialog.windowTitle()
+    monkeypatch.setattr(FileDataProcessor, 'load_file', lambda *args: (True, data(3), {}))
+    if kind == 'psd':
+        assert dialog.load_file(str(tmp_path / 'local.csv'))
+    else:
+        dialog._on_file_selected(str(tmp_path / 'local.csv'), FileDataProcessor())
+    assert dialog.windowTitle().endswith('local.csv')
+    assert 'Data changed' not in dialog.windowTitle()
+    assert window.current_file_path == '/other.csv'
+
+
+@pytest.mark.parametrize('kind', ['psd', 'curve_fit'])
+def test_empty_source_and_busy_guard(window, monkeypatch, kind):
+    dialog = open_tool(window, monkeypatch, kind)
+    assert dialog.windowTitle().endswith('No file loaded')
+    raised = Mock()
+    monkeypatch.setattr(dialog, 'raise_', raised)
+    window._job = object()
+    assert open_tool(window, monkeypatch, kind) is dialog
+    raised.assert_not_called()
+    assert '忙碌' in window.statusBar.currentMessage()
+
+
+def test_failed_load_does_not_mark_tools_stale(window, monkeypatch, wait_for_background):
+    from core.data_processor import FileDataProcessor
+    load(window)
+    dialog = open_tool(window, monkeypatch, 'psd')
+    monkeypatch.setattr(FileDataProcessor, 'load_file', lambda *args: (False, None, {'Error': 'bad'}))
+    window._load_timeseries_file('/bad.csv')
+    wait_for_background(window)
+    assert 'Data changed' not in dialog.windowTitle()
+    assert 'first.csv' in dialog.windowTitle()
+
+
+def actions(window):
+    return {action.text(): action for menu in window.menuBar().actions()
+            for action in menu.menu().actions()}
+
+
+def test_menu_structure_shortcuts_and_idempotence(window):
+    assert [a.text() for a in window.menuBar().actions()] == ['File', 'Tools', 'View', 'Help']
+    window.setup_menu_bar()
+    assert [a.text() for a in window.menuBar().actions()] == ['File', 'Tools', 'View', 'Help']
+    entries = actions(window)
+    for label, key in [('Open Folder…', QKeySequence.StandardKey.Open),
+                       ('Save Processed', QKeySequence.StandardKey.Save),
+                       ('Quit', QKeySequence.StandardKey.Quit),
+                       ('Help', QKeySequence.StandardKey.HelpContents)]:
+        assert entries[label].shortcut() == QKeySequence(key)
+    assert entries['Recent Folders'].menu() is window.recent_folders_menu
+    for name in ['PSD Analyzer', 'Curve Fit', 'Histogram', 'Spikes Detector',
+                 'Copy Figure', 'Figure Style', 'Toggle Left Sidebar', 'Toggle Right Sidebar', 'About']:
+        assert name in entries
+    assert not entries['Save Processed'].isEnabled()
+    load(window, processed=True)
+    assert entries['Save Processed'].isEnabled()
+    load(window)
+    assert not entries['Save Processed'].isEnabled()
+    window._apply_processed_result('Filter', data(1), '', False)
+    assert entries['Save Processed'].isEnabled()
+
+
+@pytest.mark.parametrize('label', ['Open Folder…', 'Save Processed', 'PSD Analyzer', 'Curve Fit', 'Histogram'])
+def test_menu_busy_guard(window, monkeypatch, label):
+    load(window, processed=True)
+    monkeypatch.setattr(QFileDialog, 'getExistingDirectory', Mock(side_effect=AssertionError('busy dialog')))
+    window._job = object()
+    actions(window)[label].trigger()
+    assert '忙碌' in window.statusBar.currentMessage()
+    assert not window.findChildren(QDialog)
+
+
+def test_spikes_three_states_synchronized(window, monkeypatch):
+    from core.analysis import lda_file
+    monkeypatch.setattr(lda_file, 'is_lda_tdms', lambda path: path.endswith('lda.tdms'))
+    for path, expected in [(None, 'Spikes Detector'), ('/legacy.csv', 'Spikes Detector (Legacy)'),
+                           ('/lda.tdms', 'Spikes Workbench'), (None, 'Spikes Detector')]:
+        if path:
+            load(window, path)
+        else:
+            window.current_file_path = None
+            window.visualizer.data = None
+            window._update_data_ui()
+        assert window.spikes_button.text() == expected
+        assert window.spikes_action.text() == expected
+        assert window.spikes_button.toolTip() == window.spikes_action.toolTip()
+        assert 'LDA TDMS opens Spikes Workbench' in window.spikes_button.toolTip()
+        assert 'other files open the legacy detector' in window.spikes_button.toolTip()
+
+
+def test_empty_state_and_process_copy(window):
+    assert window.center_stack.currentWidget() is window.empty_state
+    assert 'Open Folder' in window.empty_state.text()
+    assert 'Process' in window.tabs.tabToolTip(1)
+    assert 'Data Processing' not in window.tabs.tabToolTip(1)
+    load(window)
+    assert window.center_stack.currentWidget() is window.visualizer
+    window.current_file_path = None
+    window.visualizer.data = None
+    window._update_data_ui()
+    assert window.center_stack.currentWidget() is window.empty_state
+
+
+def test_help_has_gestures_shortcuts_tools_and_current_copy(window, monkeypatch):
+    captured = []
+    monkeypatch.setattr(QDialog, 'exec', lambda dlg: captured.extend(dlg.findChildren(QTextBrowser)))
+    window.show_help()
+    assert captured, 'Long Help must use a scrollable browser'
+    html = captured[0].toHtml()
+    plain = captured[0].toPlainText()
+    assert html.count('<table') >= 2
+    for text in ['Mouse gestures', 'Keyboard shortcuts', 'Shift+wheel', 'Shift+left drag',
+                 'Pan/Zoom', 'Highlighted Region', 'I-V', 'Spikes Workbench',
+                 'Spikes Detector (Legacy)', 'Tools', 'Process', 'State Label']:
+        assert text in plain
+    assert 'Processing tab' not in plain
+    assert 'Data Processing tab' not in plain
+
+
+@pytest.mark.parametrize('entry', ['left', 'right'])
+def test_file_list_loads_update_spikes_title_and_empty_state(window, lda, tmp_path, entry, wait_for_background):
+    from PyQt6.QtWidgets import QListWidgetItem
+    csv = tmp_path / 'legacy.csv'
+    np.savetxt(csv, np.column_stack((np.arange(128), np.linspace(0, 1, 128))),
+               delimiter=',', header='Time,Current', comments='')
+    for path, label in [(lda['path'], 'Spikes Workbench'), (str(csv), 'Spikes Detector (Legacy)')]:
+        if entry == 'left':
+            item = QListWidgetItem(Path(path).name)
+            item.setData(Qt.ItemDataRole.UserRole, path)
+            window.file_list.addItem(item)
+            window.on_file_selected(item)
+        else:
+            window.processed_files_widget.add_file(path)
+            item = next(window.processed_files_widget.files_list.item(i)
+                        for i in range(window.processed_files_widget.files_list.count())
+                        if window.processed_files_widget.files_list.item(i).text() == Path(path).name)
+            window.on_processed_file_selected(item)
+        wait_for_background(window)
+        assert window.current_file_path == path
+        assert window.spikes_button.text() == window.spikes_action.text() == label
+        assert Path(path).name in window.windowTitle()
+        assert window.center_stack.currentWidget() is window.visualizer
+
+
+@pytest.mark.parametrize('kind', ['psd', 'curve_fit'])
+def test_escape_releases_reference(window, monkeypatch, kind):
+    dialog = open_tool(window, monkeypatch, kind)
+    QTest.keyClick(dialog, Qt.Key.Key_Escape)
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert sip.isdeleted(dialog)
+    assert not window._analysis_windows
+
+
+@pytest.mark.parametrize('close_parent', [False, True])
+def test_psd_close_waits_for_worker_without_blocking(window, monkeypatch, close_parent):
+    import threading
+    import time
+    from gui.components.psd_analyzer.psd_worker import PSDWorker
+    entered, release = threading.Event(), threading.Event()
+
+    def run(worker):
+        entered.set()
+        release.wait(5)
+
+    monkeypatch.setattr(PSDWorker, 'run', run)
+    load(window)
+    dialog = open_tool(window, monkeypatch, 'psd')
+    dialog.set_data({'Current': np.linspace(0, 1, 4096)}, 1000, 'first.csv')
+    dialog._compute_timer.stop()
+    dialog._start_compute()
+    assert entered.wait(2)
+    worker = dialog._worker
+    try:
+        start = time.monotonic()
+        assert not (window.close() if close_parent else dialog.close())
+        assert time.monotonic() - start < 0.5
+        assert worker._cancel
+        assert not sip.isdeleted(dialog)
+        assert window._analysis_windows['psd'] is dialog
+        dialog._schedule_compute()
+        assert not dialog._compute_timer.isActive()
+        dialog._start_compute()
+        assert dialog._worker is worker
+        heartbeat = []
+        QTimer.singleShot(0, lambda: heartbeat.append(True))
+        QApplication.processEvents()
+        assert heartbeat == [True]
+    finally:
+        release.set()
+        worker.wait(2000)
+    for _ in range(20):
+        QTest.qWait(10)
+        if sip.isdeleted(dialog):
+            break
+    assert sip.isdeleted(dialog)
+    assert not window._analysis_windows
+    assert window.isVisible() is (not close_parent)
+
+
+def test_spikes_routing_stays_file_based(window, monkeypatch):
+    from core.analysis import lda_file
+    monkeypatch.setattr(lda_file, 'is_lda_tdms', lambda path: path.endswith('lda.tdms'))
+    workbench, legacy = Mock(), Mock()
+    monkeypatch.setattr(window, '_open_spikes_workbench', workbench)
+    monkeypatch.setattr(window, '_open_classic_spikes_detector', legacy)
+    load(window, '/lda.tdms', processed=True)
+    window.spikes_action.trigger()
+    workbench.assert_called_once_with('/lda.tdms')
+    legacy.assert_not_called()
+    load(window, '/legacy.csv')
+    window.spikes_button.click()
+    legacy.assert_called_once()
+    window._job = object()
+    window.spikes_action.trigger()
+    legacy.assert_called_once()
+
+
+def test_menu_roles_and_sidebar_actions(window):
+    from PyQt6.QtGui import QAction
+    entries = actions(window)
+    assert entries['About'].menuRole() == QAction.MenuRole.AboutRole
+    assert entries['Quit'].menuRole() == QAction.MenuRole.QuitRole
+    for menu_name in ['File', 'Help']:
+        menu = next(a.menu() for a in window.menuBar().actions() if a.text() == menu_name)
+        assert any(not a.isSeparator() and a.menuRole() == QAction.MenuRole.NoRole for a in menu.actions())
+    before = window.splitter.sizes()[0] > 0
+    entries['Toggle Left Sidebar'].trigger()
+    assert (window.splitter.sizes()[0] > 0) != before
+    entries['Toggle Left Sidebar'].trigger()
+    assert (window.splitter.sizes()[0] > 0) == before
+
+
+def test_stage_contract():
+    from gui import APP_STAGE
+    assert APP_STAGE == 'B4'
+
+
+@pytest.mark.parametrize('name', ['core/oscilloscope_loader.py', 'utils/file_system_model.py',
+                                'gui/integrate_theme_switcher.py', 'core/temp_test_csv.py', 'debug_csv_load.py'])
+def test_dead_file_removed(name):
+    root = Path(__file__).resolve().parents[1]
+    assert not (root / name).exists()
+
+
+def test_main_startup_has_no_dead_extension():
+    import ast
+    root = Path(__file__).resolve().parents[1]
+    tree = ast.parse((root / 'main.py').read_text())
+    assert not any(isinstance(node, ast.Name) and node.id in ('extend_main_window', 'in_venv')
+                   for node in ast.walk(tree))
+    assert 'window.setup_menu_bar()' not in (root / 'main.py').read_text()
+
+
+def test_all_menu_entries_dispatch_existing_callbacks(monkeypatch):
+    from gui.main_window import FileExplorerApp
+    mapping = {'Open Folder…': 'browse_folder', 'Save Processed': 'save_processed_data',
+               'Set Default Path': 'set_default_path', 'PSD Analyzer': 'open_psd_analyzer',
+               'Curve Fit': 'open_curve_fitter', 'Histogram': 'open_histogram',
+               'Spikes Detector': 'open_spikes_detector', 'Copy Figure': 'copy_current_view',
+               'Figure Style': 'open_copy_figure_dialog', 'Help': 'show_help', 'About': 'show_about'}
+    called = []
+    for label, method in mapping.items():
+        def callback(self, checked=False, name=method):
+            called.append(name)
+        monkeypatch.setattr(FileExplorerApp, method, callback)
+    app = QApplication.instance() or QApplication([])
+    win = FileExplorerApp()
+    try:
+        for label, method in mapping.items():
+            entry = actions(win)[label]
+            entry.setEnabled(True)
+            entry.trigger()
+            assert called[-1] == method
+        assert called == list(mapping.values())
+    finally:
+        win.close()
+
+
+def test_image_disables_timeseries_menu_and_toolbar(window, tmp_path):
+    from core.image_loader import load_image
+    path = tmp_path / 'cell.png'
+    image = QImage(10, 10, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.white)
+    image.save(str(path))
+    ok, image_data, info = load_image(str(path))
+    assert ok
+    window._apply_image(str(path), image_data, info)
+    assert window.center_stack.currentWidget() is window.image_viewer
+    assert not window.spikes_button.isEnabled() and not window.spikes_action.isEnabled()
+    assert window.spikes_button.toolTip() == window.spikes_action.toolTip()
+    assert window.spikes_button.toolTip() == 'Available for time-series data files'
+    assert all(not action.isEnabled() for action in window._timeseries_menu_actions)
+    assert not window.save_processed_action.isEnabled()
+    load(window)
+    assert all(action.isEnabled() for action in window._timeseries_menu_actions)
+    assert 'LDA TDMS opens Spikes Workbench' in window.spikes_button.toolTip()
+    assert window.spikes_button.toolTip() == window.spikes_action.toolTip()
+
+
+def test_help_ignores_top_level_actions_without_menus(window, monkeypatch):
+    from PyQt6.QtGui import QAction
+    window.menuBar().addAction(QAction('Standalone', window))
+    captured = []
+    monkeypatch.setattr(QDialog, 'exec', lambda dlg: captured.extend(dlg.findChildren(QTextBrowser)))
+    window.show_help()
+    assert 'Keyboard shortcuts' in captured[0].toPlainText()
+
+
+def test_copy_results_timer_is_safe_after_delete(window, monkeypatch):
+    import sys
+    errors = []
+    monkeypatch.setattr(sys, 'excepthook', lambda kind, value, tb: errors.append(value))
+    dialog = open_tool(window, monkeypatch, 'curve_fit')
+    dialog._last_result_text = 'Fit result'
+    dialog._copy_btn.setEnabled(True)
+    dialog._copy_btn.click()
+    assert dialog._copy_btn.text() == 'Copied'
+    dialog.close()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert sip.isdeleted(dialog)
+    QTest.qWait(1300)
+    assert errors == []
+
+
+def test_copy_results_timer_restores_live_button(window, monkeypatch):
+    dialog = open_tool(window, monkeypatch, 'curve_fit')
+    dialog._last_result_text = 'Fit result'
+    dialog._copy_btn.setEnabled(True)
+    dialog._copy_btn.click()
+    assert dialog._copy_btn.text() == 'Copied'
+    QTest.qWait(1300)
+    assert dialog._copy_btn.text() == 'Copy Results'
+
+
+def test_cursor_delayed_refresh_does_not_run_after_delete(monkeypatch):
+    from gui.components.histogram.cursor_info_panel import CursorInfoPanel
+    app = QApplication.instance() or QApplication([])
+    calls = []
+
+    class Panel(CursorInfoPanel):
+        def _delayed_refresh(self):
+            calls.append(sip.isdeleted(self))
+            super()._delayed_refresh()
+
+    panel = Panel()
+    panel.refresh_cursor_list([])
+    panel.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert sip.isdeleted(panel)
+    QTest.qWait(150)
+    assert calls == []
+
+
+def test_cursor_delayed_refresh_still_runs_while_alive():
+    from gui.components.histogram.cursor_info_panel import CursorInfoPanel
+    app = QApplication.instance() or QApplication([])
+    calls = []
+
+    class Panel(CursorInfoPanel):
+        def _delayed_refresh(self):
+            calls.append(True)
+            super()._delayed_refresh()
+
+    panel = Panel()
+    try:
+        panel.refresh_cursor_list([])
+        QTest.qWait(150)
+        assert calls == [True]
+    finally:
+        panel.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize('kind', ['psd', 'curve_fit'])
+def test_failed_local_load_preserves_source_and_stale(window, monkeypatch, kind):
+    from core.data_processor import FileDataProcessor
+    load(window)
+    dialog = open_tool(window, monkeypatch, kind)
+    load(window, '/second.csv')
+    title = dialog.windowTitle()
+    monkeypatch.setattr(FileDataProcessor, 'load_file', lambda *args: (False, None, {'Error': 'bad'}))
+    if kind == 'psd':
+        assert not dialog.load_file('/bad.csv')
+    else:
+        dialog._on_file_selected('/bad.csv', FileDataProcessor())
+    assert dialog.windowTitle() == title

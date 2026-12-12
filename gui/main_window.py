@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                             QDialog, QApplication, QFormLayout, QSpinBox, QDoubleSpinBox, QToolBar,
                             QMenu, QSizePolicy, QFrame, QFileIconProvider, QStyle,
                             QScrollArea, QStackedWidget)
-from PyQt6.QtGui import QFont, QIcon, QAction, QPainter, QPixmap, QColor, QPen, QKeySequence, QShortcut
+from PyQt6.QtGui import QFont, QIcon, QAction, QPainter, QPixmap, QColor, QPen
 # 导入样式
 from gui.styles import app_style, main_window_style, STATUS_BAR_STYLE, StyleHelper, COLORS, UI
 from gui import APP_VERSION, APP_STAGE
@@ -48,6 +48,7 @@ from utils.file_utils import show_file_context_menu
 
 from gui.components.fitter_dialog import SimpleFitterDialog
 from gui.components.histogram import HistogramDialog
+from gui.main_window_extension import setup_menu_bar, show_about
 
 import logging
 
@@ -74,6 +75,15 @@ def _detect_release_branch():
         return None
 
 
+def _uses_spikes_workbench(path):
+    """One routing predicate for the existing entry and its visible label."""
+    try:
+        from core.analysis import lda_file
+        return bool(path) and lda_file.is_lda_tdms(path)
+    except Exception:
+        return False
+
+
 class FileExplorerApp(QMainWindow):
     """主应用窗口"""
     load_finished = pyqtSignal(str, bool)
@@ -87,6 +97,17 @@ class FileExplorerApp(QMainWindow):
             self.statusBar.showMessage("正在等待后台任务结束后关闭…")
             event.ignore()
             return
+        # PSD may still be cancelling a calculation. Wait for its finished signal
+        # before destroying the parent and its child windows.
+        waiting = False
+        for dialog in list(self._analysis_windows.values()):
+            if not dialog.close():
+                waiting = True
+        if waiting:
+            self._close_pending = True
+            event.ignore()
+            return
+        self._close_pending = False
         # Save window size
         self.config_manager.update_config('window_size', [self.width(), self.height()])
         
@@ -120,6 +141,9 @@ class FileExplorerApp(QMainWindow):
 
             if hasattr(self, 'image_viewer'):
                 self.image_viewer.clear()
+            self.current_file_path = None
+            self.processed_data = None
+            self._update_data_ui()
             
             # 检查是否有活动的线程
             import threading
@@ -144,6 +168,7 @@ class FileExplorerApp(QMainWindow):
         super(FileExplorerApp, self).__init__()
         self._job = None
         self._close_pending = False
+        self._analysis_windows = {}
         self.setAcceptDrops(True)
         
         # 创建配置管理器
@@ -285,8 +310,8 @@ class FileExplorerApp(QMainWindow):
         self.tabs.tabBar().setDrawBase(False)
         
         self.tabs.setTabToolTip(0, "File Details")
-        self.tabs.setTabToolTip(1, "Data Processing")
-        self.tabs.setTabToolTip(2, "Visualization Controls")
+        self.tabs.setTabToolTip(1, "Process: transform or filter the loaded data")
+        self.tabs.setTabToolTip(2, "View: adjust channels and display settings")
         self.tabs.setTabToolTip(3, "Notes")
         
         # ---------------- 中间：数据可视化 ----------------
@@ -316,6 +341,11 @@ class FileExplorerApp(QMainWindow):
         self.center_stack = QStackedWidget()
         self.center_stack.addWidget(self.visualizer)
         self.center_stack.addWidget(self.image_viewer)
+        self.empty_state = QLabel("No file loaded\nUse File → Open Folder, then select a file to begin.")
+        self.empty_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_state.setWordWrap(True)
+        self.center_stack.addWidget(self.empty_state)
+        self.center_stack.setCurrentWidget(self.empty_state)
         plot_card_layout.addWidget(self.center_stack, 1)
         
         # 旧版的 "Data Visualization" 标题不再显示（文件名已显示在图上方），保留属性以兼容旧代码
@@ -435,9 +465,67 @@ class FileExplorerApp(QMainWindow):
         channels = self._saved_visible_channels()
         self.visualizer.visible_channels = channels.copy()
         self.viz_controls_tab.selected_channels = channels.copy()
-        file_menu = self.menuBar().addMenu("File")
-        self.recent_folders_menu = file_menu.addMenu("Recent Folders")
-        self._refresh_recent_folders()
+        self.setup_menu_bar()
+        self._update_data_ui()
+
+    def setup_menu_bar(self):
+        return setup_menu_bar(self)
+
+    def show_about(self):
+        return show_about(self)
+
+    def _update_data_ui(self, data_replaced=False):
+        """Keep file-dependent titles, tool entries and empty state in sync."""
+        path = self.current_file_path
+        name = os.path.basename(path) if path else None
+        self.setWindowTitle(f"NP_Analyzer - {name}" if name else "NP_Analyzer")
+        if not path and self.visualizer.data is None:
+            self.center_stack.setCurrentWidget(self.empty_state)
+        label = ('Spikes Detector' if not path else
+                 'Spikes Workbench' if _uses_spikes_workbench(path) else
+                 'Spikes Detector (Legacy)')
+        tooltip = ('LDA TDMS opens Spikes Workbench; other files open the legacy detector. '
+                   'Workbench reviews trace layers; Legacy detects events in the current data.')
+        self._timeseries_toolbar_tooltips[self.spikes_button] = tooltip
+        is_image = self._view_mode == 'image'
+        for entry in (self.spikes_button, self.spikes_action):
+            entry.setText(label)
+            entry.setToolTip('Available for time-series data files' if is_image else tooltip)
+        for action in self._timeseries_menu_actions:
+            action.setEnabled(not is_image)
+        can_save = self.processed_data is not None and not is_image
+        self.save_processed_action.setEnabled(can_save)
+        self.save_results_button.setEnabled(can_save)
+        if data_replaced:
+            for dialog in self._analysis_windows.values():
+                dialog.mark_data_stale()
+
+    def _raise_analysis_window(self, kind):
+        dialog = self._analysis_windows.get(kind)
+        if dialog is None:
+            return False
+        if dialog.isMinimized():
+            dialog.showNormal()
+        else:
+            dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        return True
+
+    def _show_analysis_window(self, kind, dialog):
+        self._analysis_windows[kind] = dialog
+        dialog.setWindowModality(Qt.WindowModality.NonModal)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+
+        def release(*args):
+            if self._analysis_windows.get(kind) is dialog:
+                del self._analysis_windows[kind]
+            if self._close_pending and self._job is None:
+                QTimer.singleShot(0, self.close)
+
+        dialog.finished.connect(release)
+        dialog.destroyed.connect(release)
+        self._raise_analysis_window(kind)
 
     def eventFilter(self, watched, event):
         if (watched is self.file_list and event.type() == QEvent.Type.KeyPress
@@ -747,12 +835,12 @@ class FileExplorerApp(QMainWindow):
         add_separator()
         # 处理
         add_ts_button("Process Data", self.process_data, "Apply the operation selected in the Process tab")
-        add_ts_button("Save Results", self.save_processed_data, "Save the processed data")
+        self.save_results_button = add_ts_button("Save Results", self.save_processed_data, "Save the processed data")
         add_separator()
         # 分析工具
         add_ts_button("PSD Analyzer", self.open_psd_analyzer)
         add_ts_button("Curve Fit", self.open_curve_fitter)
-        add_ts_button("Spikes Detector", self.open_spikes_detector)
+        self.spikes_button = add_ts_button("Spikes Detector", self.open_spikes_detector)
         add_ts_button("Histogram", self.open_histogram)
         add_separator()
         self.copy_figure_btn = add_button(
@@ -765,9 +853,7 @@ class FileExplorerApp(QMainWindow):
             self.open_copy_figure_dialog,
             "Configure figure style, units and export PNG/SVG/PDF",
         )
-        self.copy_figure_shortcut = QShortcut(QKeySequence("Ctrl+Shift+C"), self)
-        self.copy_figure_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
-        self.copy_figure_shortcut.activated.connect(self.copy_current_view)
+        # The menu action owns the shortcut; avoid two competing registrations.
         
         toolbar_layout.addStretch(1)
         
@@ -1080,6 +1166,7 @@ class FileExplorerApp(QMainWindow):
         self.notes_tab.load_file_note(file_path)
         self.statusBar.showMessage(
             f"Loaded image: {os.path.basename(file_path)} ({image_data.width}×{image_data.height})")
+        self._update_data_ui(data_replaced=True)
 
     def _load_timeseries_file(self, file_path, is_processed=False):
         """True means accepted; load_finished reports completion on the GUI thread."""
@@ -1135,6 +1222,7 @@ class FileExplorerApp(QMainWindow):
         if not is_processed:
             self.notes_tab.load_file_note(file_path)
         self.statusBar.showMessage(f"Loaded file: {os.path.basename(file_path)}")
+        self._update_data_ui(data_replaced=True)
         return True
     
     def configure_subplot_heights(self):
@@ -1332,6 +1420,7 @@ class FileExplorerApp(QMainWindow):
         op_short = operation_display.lower().replace(" ", "_").replace("-", "_")
         suggested_name = f"{base_name}_{op_short}"
         self.processing_tab.set_default_filename(suggested_name)
+        self._update_data_ui(data_replaced=True)
     
     def save_processed_data(self):
         """保存处理后数据"""
@@ -1344,7 +1433,7 @@ class FileExplorerApp(QMainWindow):
         # 默认保存目录
         default_dir = self.current_folder
 
-        # ── 从 Processing Tab 的 UI 输入框读取文件名 ──────────────────────
+        # Read the filename entered in the Process tab.
         filename = self.processing_tab.get_output_filename()
 
         if not filename:
@@ -1415,6 +1504,8 @@ class FileExplorerApp(QMainWindow):
         """打开PSD分析器"""
         if self._busy():
             return
+        if self._raise_analysis_window('psd'):
+            return
         sampling_rate = self.viz_controls_tab.sampling_rate_input.value()
         
         if self.visualizer.data is not None:
@@ -1423,12 +1514,13 @@ class FileExplorerApp(QMainWindow):
             dialog = PSDAnalyzerDialog(self, title=f"PSD Analyzer - {name}")
             if not dialog.set_data(self._analysis_data(), sampling_rate, name):
                 QMessageBox.warning(self, "Error", "The current data has no channel that can be analyzed")
+                dialog.deleteLater()
                 return
         else:
             # 还没有载入数据：打开空窗口，由用户在窗口内选择文件
             dialog = PSDAnalyzerDialog(self)
         
-        dialog.exec()
+        self._show_analysis_window('psd', dialog)
 
     def on_auto_y_toggled(self, enabled):
         """开启/关闭自动 Y 轴范围，并记住该设置"""
@@ -1557,15 +1649,18 @@ class FileExplorerApp(QMainWindow):
         """打开曲线拟合工具"""
         if self._busy():
             return
+        if self._raise_analysis_window('curve_fit'):
+            return
         # 创建拟合对话框（不强制要求已加载数据——用户可通过文件浏览器选择文件）
         dialog = SimpleFitterDialog(self, initial_folder=self.current_folder)
         
         # 如果主窗口已有数据，自动传入
         if hasattr(self.visualizer, 'data') and self.visualizer.data is not None:
             dialog.set_data(self._analysis_data())
+            dialog.set_source_name(os.path.basename(self.current_file_path) if self.current_file_path else 'Current data')
         
         # 显示对话框
-        dialog.exec()
+        self._show_analysis_window('curve_fit', dialog)
         
     def open_spikes_detector(self):
         """打开峰值检测器"""
@@ -1576,15 +1671,9 @@ class FileExplorerApp(QMainWindow):
             QMessageBox.warning(self, "Error", "Please load data first")
             return
 
-        # NPA4：LDA TDMS 文件用新窗口（一条 trace + 图层，结果进分析库）；
-        # 其他格式和处理后的数据在 1E 完成前仍用旧窗口。
+        # Routing depends on the source file format, including processed views.
         path = getattr(self, 'current_file_path', None)
-        try:
-            from core.analysis import lda_file
-            use_workbench = bool(path) and lda_file.is_lda_tdms(path)
-        except Exception:
-            use_workbench = False
-        if use_workbench:
+        if _uses_spikes_workbench(path):
             self._open_spikes_workbench(path)
             return
         self._open_classic_spikes_detector()
@@ -1654,38 +1743,5 @@ class FileExplorerApp(QMainWindow):
             self.histogram_dialog.activateWindow()
     
     def show_help(self):
-        """显示帮助对话框"""
-        help_text = """
-        <h2>NP_Analyzer Help</h2>
-        <p>This application helps you analyze and visualize neural data files.</p>
-        
-        <h3>Basic Operations:</h3>
-        <ul>
-            <li><b>Browse Folder</b>: Select a folder containing data files</li>
-            <li><b>Set Default Path</b>: Set a default starting folder for the application</li>
-            <li><b>Select File</b>: Click on a file in the file browser to load it</li>
-            <li><b>Process Data</b>: Select processing operations in the Processing tab</li>
-            <li><b>Save Results</b>: Save processed data to a new file</li>
-            <li><b>Visualize</b>: View data in the central visualization panel</li>
-            <li><b>Curve Fit</b>: Perform curve fitting on your data</li>
-            <li><b>Spikes Detector</b>: Detect and analyze spikes in time-series data</li>
-        </ul>
-        
-        <h3>Supported File Types:</h3>
-        <ul>
-            <li>.tdms - National Instruments TDMS files</li>
-            <li>.h5 - HDF5 files</li>
-            <li>.abf - Axon Binary Format files</li>
-            <li>.csv - Comma Separated Value files</li>
-            <li>.tif / .tiff, .png, .jpg / .jpeg, .bmp - Microscopy & bitmap images</li>
-        </ul>
-        
-        <p>For more information, please refer to the documentation.</p>
-        """
-        
-        msg_box = QMessageBox(self)
-        msg_box.setWindowTitle("NP_Analyzer Help")
-        msg_box.setTextFormat(Qt.TextFormat.RichText)
-        msg_box.setText(help_text)
-        msg_box.setIcon(QMessageBox.Icon.Information)
-        msg_box.exec()
+        from gui.help_content import show_navigation_help
+        show_navigation_help(self)

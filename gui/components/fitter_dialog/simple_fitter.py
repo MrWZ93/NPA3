@@ -27,6 +27,7 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 from matplotlib.figure import Figure
 from gui.plot_interaction import bind_navigation
+from gui.analysis_window import AnalysisSourceTitle
 
 from core.data_processor import FileDataProcessor
 from utils.config_manager import ConfigManager, get_voltage_gain, set_voltage_gain
@@ -316,7 +317,7 @@ class FileBrowserPanel(QWidget):
 # Main dialog
 # ---------------------------------------------------------------------------
 
-class SimpleFitterDialog(QDialog):
+class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
     """Nanopipette IV-Curve Fitter — 单窗口，自动拟合。"""
 
     # unit -> scale factor to convert TO the working unit (V and nA)
@@ -324,10 +325,11 @@ class SimpleFitterDialog(QDialog):
     I_UNITS = {"nA": 1.0, "pA": 1e-3, "μA": 1e3}
 
     _SETTINGS_KEY = "fitter_settings"
+    analysis_title = 'I-V Curve Fit'
 
     def __init__(self, parent=None, initial_folder=None):
         super().__init__(parent)
-        self.setWindowTitle("I-V Curve Fit")
+        self.set_source_name('No file loaded')
         self.resize(1320, 780)
         self.setStyleSheet(dialog_style())
 
@@ -661,6 +663,7 @@ class SimpleFitterDialog(QDialog):
             self._current_folder = os.path.dirname(file_path)
             self._populate_combos(data)
             self._auto_plot(title=os.path.basename(file_path))
+            self.set_source_name(os.path.basename(file_path))
         else:
             QMessageBox.warning(self, "Load Error",
                                 info.get("Error", "Unknown error"))
@@ -919,7 +922,13 @@ class SimpleFitterDialog(QDialog):
             self._quality_lbl.setToolTip("Copied to clipboard")
             self._copy_btn.setText("Copied")
             from PyQt6.QtCore import QTimer
-            QTimer.singleShot(1200, lambda: self._copy_btn.setText("Copy Results"))
+            if not hasattr(self, '_copy_feedback_timer'):
+                # The button owns the timer, so deleting the dialog cancels feedback.
+                self._copy_feedback_timer = QTimer(self._copy_btn)
+                self._copy_feedback_timer.setSingleShot(True)
+                self._copy_feedback_timer.timeout.connect(
+                    lambda: self._copy_btn.setText("Copy Results"))
+            self._copy_feedback_timer.start(1200)
 
     def _selected_pinned(self):
         return [item.data(Qt.ItemDataRole.UserRole) for item in self._list.selectedItems()]

@@ -166,7 +166,10 @@ Gain: 1.20x</Description>
     assert window.header_stack.currentIndex() == 0
     assert window.tabs.isTabEnabled(1) is True
     assert window.tabs.isTabEnabled(2) is True
-    assert all(btn.isEnabled() for btn in window._timeseries_toolbar_buttons)
+    assert all(btn.isEnabled() for btn in window._timeseries_toolbar_buttons
+               if btn is not window.save_results_button)
+    assert not window.save_results_button.isEnabled()
+    assert not window.save_processed_action.isEnabled()
 
     # 2. Load TIF -> switches to image mode and disables timeseries tabs/tools
     window.tabs.setCurrentIndex(1)

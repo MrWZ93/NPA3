@@ -25,6 +25,7 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 from matplotlib.figure import Figure
 from gui.plot_interaction import bind_navigation
+from gui.analysis_window import AnalysisSourceTitle
 
 from core.data_processor import FileDataProcessor
 from core.plot_decimation import plot_line
@@ -60,12 +61,18 @@ def _format_hz(value):
     return f"{value:.4g} Hz"
 
 
-class PSDAnalyzerDialog(QDialog):
+class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
     """PSD Analyzer — 单窗口，自动计算。"""
+
+    analysis_title = 'PSD Analyzer'
 
     def __init__(self, parent=None, data=None, sampling_rate=None, title=None):
         super().__init__(parent)
-        self.setWindowTitle(title or "PSD Analyzer")
+        self.set_source_name('No file loaded')
+        if title:
+            self._source_title = title
+            self.setWindowTitle(title)
+        self._closing = False
         self.resize(1280, 800)
         self.setStyleSheet(dialog_style())
 
@@ -383,6 +390,7 @@ class PSDAnalyzerDialog(QDialog):
         self._loading = False
 
         self._source_lbl.setText(source_name)
+        self.set_source_name(source_name)
         self._on_channel_changed()
         return True
 
@@ -569,10 +577,12 @@ class PSDAnalyzerDialog(QDialog):
     # Compute
     # ------------------------------------------------------------------
     def _schedule_compute(self):
-        if not self._loading:
+        if not self._loading and not self._closing:
             self._compute_timer.start()
 
     def _start_compute(self):
+        if self._closing:
+            return
         if self._worker is not None and self._worker.isRunning():
             # 上一次还没算完：让它停下，结束后再按最新设置算一次
             self._worker.cancel()
@@ -613,6 +623,9 @@ class PSDAnalyzerDialog(QDialog):
         self._worker.start()
 
     def _on_worker_done(self):
+        if self._closing:
+            self.close()
+            return
         if self._rerun:
             self._rerun = False
             self._schedule_compute()
@@ -846,16 +859,27 @@ class PSDAnalyzerDialog(QDialog):
 
     # ------------------------------------------------------------------
     def closeEvent(self, event):
-        self._stop_worker()
+        if not self._stop_worker():
+            event.ignore()
+            return
         super().closeEvent(event)
 
     def reject(self):
-        self._stop_worker()
+        if not self._stop_worker():
+            return
         super().reject()
 
+    def done(self, result):
+        if not self._stop_worker():
+            return
+        super().done(result)
+
     def _stop_worker(self):
+        self._closing = True
         self._compute_timer.stop()
         self._rerun = False
         if self._worker is not None and self._worker.isRunning():
             self._worker.cancel()
-            self._worker.wait(3000)
+            # Keep the window and worker alive until cancellation completes.
+            return False
+        return True

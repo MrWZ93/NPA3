@@ -95,11 +95,10 @@ NPA3/
 ├── core/                     # 核心功能模块 | Core functionality modules
 │   ├── data_processor.py     # 数据处理功能 | Data processing functionality
 │   ├── data_visualizer.py    # 数据可视化组件 | Data visualization component
-│   ├── load_oscilloscope_csv.py # 示波器CSV加载器 | Oscilloscope CSV loader
-│   └── oscilloscope_loader.py   # 示波器数据加载功能 | Oscilloscope data loading functionality
+│   └── load_oscilloscope_csv.py # 示波器CSV加载器 | Oscilloscope CSV loader
 ├── gui/                      # 界面组件 | GUI components
 │   ├── main_window.py        # 主窗口 | Main window
-│   ├── main_window_extension.py # 主窗口扩展 | Main window extensions
+│   ├── main_window_extension.py # 主窗口菜单 | Main window menus
 │   ├── tabs.py               # 标签页组件 | Tab components
 │   ├── processed_files_widget.py # 处理文件组件 | Processed files component
 │   ├── styles.py             # 样式定义 | Style definitions
@@ -109,8 +108,7 @@ NPA3/
 │       └── spikes_detector.py # 峰值检测器 | Spike detector
 └── utils/                    # 工具模块 | Utility modules
     ├── config_manager.py     # 配置管理 | Configuration management
-    ├── notes_manager.py      # 笔记管理功能 | Notes management functionality
-    └── file_system_model.py  # 文件系统模型 | File system model
+    └── notes_manager.py      # 笔记管理功能 | Notes management functionality
 ```
 
 ## 使用方法 | Usage Instructions

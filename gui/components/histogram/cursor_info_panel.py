@@ -212,7 +212,7 @@ class CursorInfoPanel(QWidget):
             if not hasattr(self, '_delayed_refresh_attempted'):
                 self._delayed_refresh_attempted = True
                 from PyQt6.QtCore import QTimer
-                QTimer.singleShot(100, lambda: self._delayed_refresh())
+                QTimer.singleShot(100, self._delayed_refresh)
                 return
             else:
                 # 如果已经尝试过延迟刷新，直接清空列表

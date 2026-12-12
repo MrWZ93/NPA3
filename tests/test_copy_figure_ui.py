@@ -150,7 +150,7 @@ def test_copy_figure_dialog_preview_export_and_copy(tmp_path, monkeypatch):
 def test_main_window_copy_figure_integration(tmp_path, monkeypatch, isolated_user_data, wait_for_background):
     import io
     from PIL import Image
-    from PyQt6.QtGui import QShortcut
+    from PyQt6.QtGui import QAction, QKeySequence
     from PyQt6.QtWidgets import QMessageBox
 
     from gui.main_window import FileExplorerApp
@@ -183,7 +183,8 @@ def test_main_window_copy_figure_integration(tmp_path, monkeypatch, isolated_use
 
     assert hasattr(window, "copy_figure_btn")
     assert hasattr(window, "figure_style_btn")
-    assert isinstance(window.copy_figure_shortcut, QShortcut)
+    assert isinstance(window.copy_figure_action, QAction)
+    assert window.copy_figure_action.shortcut() == QKeySequence('Ctrl+Shift+C')
 
     # 1. Empty state -> returns False without writing PNG
     app.clipboard().clear()

@@ -1,86 +1,61 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-主窗口扩展功能 - 添加主题切换等功能
-"""
+"""Main window menus; actions reuse the existing toolbar callbacks."""
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QAction, QKeySequence
 
-from PyQt6.QtWidgets import QMainWindow, QMenuBar, QMenu, QApplication
-from PyQt6.QtGui import QIcon, QAction
-# 删除主题切换相关导入
-# from gui.themes import apply_theme
-import sys
 
 def setup_menu_bar(self):
-    """设置菜单栏"""
-    if not hasattr(self, 'config_manager'):
-        from utils.config_manager import ConfigManager
-        self.config_manager = ConfigManager()
-        
-    # 创建菜单栏
-    menu_bar = self.menuBar()
-    
-    # 添加"文件"菜单
-    file_menu = menu_bar.addMenu("File")
-    
-    # 添加"打开文件夹"选项
-    open_action = QAction(QIcon.fromTheme("folder-open"), "Open Folder", self)
-    open_action.triggered.connect(self.browse_folder)
-    file_menu.addAction(open_action)
-    
-    # 添加分隔符
-    file_menu.addSeparator()
-    
-    # 添加"退出"选项
-    exit_action = QAction(QIcon.fromTheme("application-exit"), "Exit", self)
-    exit_action.triggered.connect(self.close)
-    file_menu.addAction(exit_action)
-    
-    # 删除主题切换相关菜单
-    
-    # 添加"帮助"菜单
-    help_menu = menu_bar.addMenu("Help")
-    
-    # 添加"关于"选项
-    about_action = QAction(QIcon.fromTheme("help-about"), "About", self)
-    about_action.triggered.connect(self.show_about)
-    help_menu.addAction(about_action)
-    
-    # 添加"帮助"选项
-    help_action = QAction(QIcon.fromTheme("help-contents"), "Help", self)
-    help_action.triggered.connect(self.show_help)
-    help_menu.addAction(help_action)
-    
-    return menu_bar
+    if hasattr(self, 'spikes_action'):
+        return self.menuBar()
 
-# 删除主题切换相关函数
+    def action(menu, label, callback, shortcut=None, role=QAction.MenuRole.NoRole):
+        item = QAction(label, self)
+        item.setMenuRole(role)
+        if shortcut is not None:
+            item.setShortcut(QKeySequence(shortcut))
+            item.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        item.triggered.connect(callback)
+        menu.addAction(item)
+        return item
+
+    bar = self.menuBar()
+    file_menu = bar.addMenu('File')
+    action(file_menu, 'Open Folder…', self.browse_folder, QKeySequence.StandardKey.Open)
+    self.recent_folders_menu = file_menu.addMenu('Recent Folders')
+    self._refresh_recent_folders()
+    file_menu.addSeparator()
+    self.save_processed_action = action(file_menu, 'Save Processed', self.save_processed_data,
+                                        QKeySequence.StandardKey.Save)
+    action(file_menu, 'Set Default Path', self.set_default_path)
+    file_menu.addSeparator()
+    action(file_menu, 'Quit', self.close, QKeySequence.StandardKey.Quit, QAction.MenuRole.QuitRole)
+
+    tools = bar.addMenu('Tools')
+    psd = action(tools, 'PSD Analyzer', self.open_psd_analyzer)
+    fit = action(tools, 'Curve Fit', self.open_curve_fitter)
+    self.spikes_action = action(tools, 'Spikes Detector', self.open_spikes_detector)
+    histogram = action(tools, 'Histogram', self.open_histogram)
+    self._timeseries_menu_actions = [psd, fit, self.spikes_action, histogram]
+
+    view = bar.addMenu('View')
+    self.copy_figure_action = action(view, 'Copy Figure', self.copy_current_view, 'Ctrl+Shift+C')
+    shortcut = self.copy_figure_action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
+    self.copy_figure_btn.setToolTip(f'Copy current view as a publication figure ({shortcut})')
+    style = action(view, 'Figure Style', self.open_copy_figure_dialog)
+    self._timeseries_menu_actions.append(style)
+    view.addSeparator()
+    action(view, 'Toggle Left Sidebar', self.toggle_left_sidebar)
+    action(view, 'Toggle Right Sidebar', self.toggle_right_sidebar)
+
+    help_menu = bar.addMenu('Help')
+    action(help_menu, 'Help', self.show_help, QKeySequence.StandardKey.HelpContents)
+    action(help_menu, 'About', self.show_about, role=QAction.MenuRole.AboutRole)
+    return bar
+
 
 def show_about(self):
-    """显示关于对话框"""
     from PyQt6.QtWidgets import QMessageBox
-    from PyQt6.QtCore import Qt
-    
-    from gui import APP_NAME, APP_VERSION
-    about_text = f"""
-    <h2>{APP_NAME}</h2>
-    <p>Version {APP_VERSION}</p>
-    <p>A multi-format data visualization and analysis tool for TDMS, H5, ABF, CSV, and microscopy image files.</p>
-    <p>Developed for scientific data processing and visualization.</p>
-    <p>&copy; 2025 NPA Visualizer Team</p>
-    """
-    
-    msg_box = QMessageBox(self)
-    msg_box.setWindowTitle("About NP_Analyzer")
-    msg_box.setTextFormat(Qt.TextFormat.RichText)
-    msg_box.setText(about_text)
-    msg_box.setIcon(QMessageBox.Icon.Information)
-    msg_box.exec()
-
-# 扩展主窗口类
-def extend_main_window(cls):
-    """动态扩展主窗口类"""
-    if not hasattr(cls, 'setup_menu_bar'):
-        cls.setup_menu_bar = setup_menu_bar
-    # 删除主题切换相关函数注册
-    if not hasattr(cls, 'show_about'):
-        cls.show_about = show_about
-    return cls
+    from gui import APP_NAME, APP_VERSION, APP_STAGE
+    QMessageBox.about(self, f'About {APP_NAME}',
+                     f'<h2>{APP_NAME}</h2><p>Version {APP_VERSION} · {APP_STAGE}</p>'
+                     '<p>Scientific data visualization and analysis for TDMS, HDF5, '
+                     'ABF, CSV, and microscopy images.</p>')

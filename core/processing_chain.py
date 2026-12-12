@@ -7,7 +7,7 @@ import numpy as np
 
 from core.h5_save import verify_replay_arrays
 from core.provenance import read_provenance, restored_params
-from core.loaders.common import _is_time_channel
+from core.loaders.common import _is_time_channel, reference_time_key
 from core.processing_ops import ProcessingOp
 from core.data_processor import FileDataProcessor
 
@@ -15,9 +15,9 @@ from core.data_processor import FileDataProcessor
 def _time_axis(data, rate):
     """Match the plot clock, including the absolute Time retained by a crop."""
     if isinstance(data, dict):
-        for name, values in data.items():
-            if name.lower() == "time":
-                return values
+        key = reference_time_key(data)
+        if key is not None:
+            return data[key]
         data = next((v for v in data.values() if isinstance(v, np.ndarray)), None)
     return np.arange(len(data)) / rate if data is not None else None
 

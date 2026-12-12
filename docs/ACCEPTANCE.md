@@ -29,6 +29,7 @@
 | 准备条件 | 操作 | 预期结果 | 自动测试 |
 |---|---|---|---|
 | 可裁切的时序信号 | 依次 Apply Trim、Low-pass，删除首步，再 Undo 和 Clear | 后续步骤从源数据重放，清空后原数组未改动 | [test_process_ui.py](../tests/test_process_ui.py) · `test_remove_replays_successors_undo_clear_and_stale` |
+| 带 Time 通道的等间隔时序文件 | 选择中间区间，执行 Trim → Delete & Shift，放大拼接处并与原曲线对照 | 保留的数据值原样不变，时间不重复、严格递增，拼接处仍相隔一个采样周期 | [test_trim.py](../tests/test_trim.py) · `test_delete_keeps_signal_samples` |
 | 已提交至少一步 | 预览后取消、输入非法参数或删除被依赖的步骤 | 取消及失败保留上次有效结果。接受预览只增加一步 | [test_process_ui.py](../tests/test_process_ui.py) · `test_preview_compares_to_current_result_and_accepts_one_step`、`test_closed_preview_releases_both_waveforms`、`test_invalid_apply_keeps_last_commit`、`test_cannot_remove_step_needed_by_successor` |
 | 多步处理结果 | 保存预设和 H5，撤销，再换文件 | 预设可恢复整链，H5 仍是保存时的最终数组，换文件后旧步骤清空 | [test_process_ui.py](../tests/test_process_ui.py) · `test_preset_round_trip_replace_delete`、`test_save_final_result_survives_undo_then_file_change` |
 | 主窗口加载后暂停第一次散列 | 处理数据、换文件或关闭窗口 | 先显示，处理不受阻。旧任务完成后不写回原处理器或新处理器，无关闭异常 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_display_and_processing_before_hash`、`test_discard_verification` |

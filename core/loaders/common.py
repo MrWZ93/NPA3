@@ -1,6 +1,11 @@
 """加载时共享的通道筛选与错误类型。"""
 
 
+def reference_time_key(data):
+    """Only an ungrouped Time channel supplies the plot and processing clock."""
+    return next((name for name in data if name.lower() == "time"), None)
+
+
 def _is_time_channel(name):
     """判断通道名是否为时间轴（兼容带分组前缀如 'G/Time'）。"""
     text = str(name).strip().lower()

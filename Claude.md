@@ -3,10 +3,10 @@
 ## 项目概览
 
 **项目名称：** NPA3 - Neural Physics Data Visualization and Analysis Tool  
-**开发者：** mr.curlyw  
-**当前版本：** 3.6 (分支 `event_detection`，基于 `v3.6_psd` ← `v3.5_ui_unify` ← `v3.4_conductance_dialogs` ← `ui_polish` ← `plot_decimation`，均未合并到 main)  
+**开发者：** MrWZ93<br>
+**当前版本：** `4.0.0rc1`（候选版，期号 `B8.0`，待整合审查和用户真屏验收）<br>
 **项目性质：** 个人持续优化项目  
-**最后更新：** 2026-12-11（NPA4 开发中：`4.0.0a1`，分支 `npa4`，见下方"NPA4"一节和 `CHANGELOG.md`）  
+**发布状态：** 合入 main 后保留候选标识，用户确认发布后再改为 `4.0.0` 并打标签。见 [发布流程](docs/RELEASE.md)。<br>
 **开发语言：** Python 3.13  
 
 > **B 线（分支 `arch-ux`）说明，2026-12-13。** 本文件下方多为 v3.x 和 NPA4 的历史说明。当前架构、数据流和各模块职责以 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 为准，进度与恢复入口见 [docs/HANDOFF.md](docs/HANDOFF.md) 和 [docs/project/ROADMAP.md](docs/project/ROADMAP.md)，安装与测试命令见 [README.md](README.md)。
@@ -134,7 +134,7 @@ docs/                          # 架构、验收、已知局限、交接与路�
 - 主界面样式在 `gui/styles.py` 的 `UI` / `MAIN_WINDOW_STYLE`，只加在主窗口中央区域和状态栏上；各分析对话框仍用 `GLOBAL_STYLE`，外观未变。
 - 布局：去掉深色标题栏和 "Data Visualization" 标题；顶部改为一行文字工具栏；侧栏折叠按钮移到绘图工具行两端；Process / View 标签页内容可滚动，参数表单改为标签在上、控件在下。
 - 主界面曲线线宽 0.8（`MAIN_PLOT_LINEWIDTH`），不改全局 `PLOT_STYLE`。
-- 版本号统一在 `gui/__init__.py` 的 `APP_VERSION`。
+- 版本号和期号统一在 `core/__init__.py` 的 `APP_VERSION` 和 `APP_STAGE`，由 `gui` 再导出。
 - 顺带修复：View 标签页的通道列表现在正确显示选中状态并保留已应用的选择；TDMS 的 Info 中 Channels 显示通道数（原来显示的是组数，现另列 Groups）。
 - 下拉框/数字框的箭头图标在首次启动时生成到 `~/.npa/ui_icons/`。
 
@@ -299,7 +299,7 @@ docs/                          # 架构、验收、已知局限、交接与路�
 | 3 | `2026-12-11-npa4-phase3-design.md`（草稿，未提交） | 2026-12-11 用户决定暂停；第 10 节未决。观察窗口相关代码用户已于 2026-12-10 晚提前改过，恢复前先核对代码、与用户确认。库第 3 版已被上一行占用，第 3 期顺延 |
 | 4–5 | 未写 | |
 
-版本号 `4.0.0a1`（`gui/__init__.py`）。提交和合并由用户决定。2026-12-11 用户决定把 `npa4` 推送到 `origin`（`github.com/MrWZ93/NPA3`）；AI 的工作环境不能推送，由用户在本机终端执行 `git push -u origin npa4`。面向使用者的更新日志在 `CHANGELOG.md`。
+当时的开发版本为 `4.0.0a1`。提交和合并由用户决定。2026-12-11 用户决定把 `npa4` 推送到 `origin`（`github.com/MrWZ93/NPA3`）；AI 的工作环境不能推送，由用户在本机终端执行 `git push -u origin npa4`。面向使用者的更新日志在 `CHANGELOG.md`。
 
 **第 1 期做了什么**
 
@@ -416,12 +416,12 @@ python main.py     # 启动应用
 
 - **`main` 基线**: `fdd4507` (tag `v3.1`) - 新增组合滤波与滤波前后对比预览窗口，并加入相关测试 (2025-09)
 - **NPA3 收尾基线**: `main` = `ac7353c`（2026-12-10，把 `event_detection` 上的全部未提交改动一次性提交；本地领先 `origin/main` 18 个提交，未推送）
-- **当前分支**: `event_detection`（基于 `v3.6_psd` ← `v3.5_ui_unify` ← `v3.4_conductance_dialogs` ← `ui_polish` ← `plot_decimation`，2026-11 持续开发中）
+- **v3.6 历史分支**: `event_detection`（基于 `v3.6_psd` ← `v3.5_ui_unify` ← `v3.4_conductance_dialogs` ← `ui_polish` ← `plot_decimation`，2026-11 持续开发中）
 
 项目保持活跃开发状态，定期提交代码改进和功能更新。
 
 ---
 
-**维护者**: mr.curlyw  
+**维护者**: MrWZ93<br>
 **项目类型**: 持续优化的个人科研工具  
 **更新频率**: 根据需求持续更新

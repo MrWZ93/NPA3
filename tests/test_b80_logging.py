@@ -1,5 +1,7 @@
 """Privacy checks for processing and loader diagnostics, including DEBUG."""
+import ast
 import logging
+from pathlib import Path
 
 import numpy as np
 
@@ -58,3 +60,45 @@ def test_invalid_scope_channel_is_rejected_privately(caplog, capsys):
     output = capsys.readouterr()
     assert "Private" not in caplog.text + output.out + output.err
     assert "ValueError" in caplog.text
+
+
+def test_workbench_plot_failures_log_only_type(monkeypatch, caplog, capsys):
+    from types import SimpleNamespace
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import RendererAgg
+    from gui.components.spikes_detector.layer_artists import LaneCollection
+    from gui.components.spikes_detector.trace_panel import TracePanel
+
+    def fail():
+        raise ValueError("PrivatePath/PrivateSignal")
+
+    panel = SimpleNamespace(_apply_auto_y=fail, view_changed=SimpleNamespace(emit=lambda: None))
+    TracePanel._on_xlim_changed(panel, None)
+    lane = LaneCollection(SimpleNamespace(color="blue"), 0, None, None)
+    monkeypatch.setattr(lane, "refresh_for_view", fail)
+    lane.set_figure(Figure())
+    lane.draw(RendererAgg(32, 32, 72))
+    output = capsys.readouterr()
+    assert "Private" not in caplog.text + output.out + output.err
+    assert {r.name.split(".")[-1] for r in caplog.records if "ValueError" in r.message} == {
+        "layer_artists", "trace_panel"}
+
+
+def test_no_direct_console_diagnostics():
+    root = Path(__file__).resolve().parents[1]
+    paths = [root / "main.py"]
+    for package in ("core", "gui", "utils"):
+        paths.extend((root / package).rglob("*.py"))
+    # Issue #8: A owns both legacy Spikes and the new workbench.
+    # B excludes only gui/components/spikes_detector/ and its descendants.
+    spikes = root / "gui/components/spikes_detector"
+    violations = []
+    for path in paths:
+        if spikes in path.parents:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call):
+                name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+                if name in {"print", "print_exc"}:
+                    violations.append(f"{path.relative_to(root)}:{node.lineno}")
+    assert not violations, violations

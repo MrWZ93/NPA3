@@ -126,7 +126,7 @@ def test_recording_with_gaps_is_refused(tmp_path, write_lda):
 def test_recorded_path_option(tmp_path, lda, capsys):
     tool = load_tool()
     out = str(tmp_path / "package")
-    assert tool.main([make_by_file(str(tmp_path)), lda["path"], out, "--title", "t", "--recorded-path", "/Volumes/T7/x.tdms"]) == 0
+    assert tool.main([make_by_file(str(tmp_path)), lda["path"], out, "--title", "t", "--recorded-path", "/data/x.tdms"]) == 0
     manifest = json.load(open(os.path.join(out, "manifest.json"), encoding="utf-8"))
-    assert manifest["dataset"]["path"] == "/Volumes/T7/x.tdms" and manifest["title"] == "t"
+    assert manifest["dataset"]["path"] == "/data/x.tdms" and manifest["title"] == "t"
     assert json.loads(capsys.readouterr().out)["events"] == 2

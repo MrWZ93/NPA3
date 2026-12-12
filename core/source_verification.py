@@ -87,6 +87,8 @@ class SourceVerification:
         if before[1] or self.cancelled.is_set():
             return before
         reader = FileDataProcessor()
+        # The initial open already reported a bad manifest. Still validate it on reread.
+        reader.warn_invalid_h5_order = False
         reader.max_data_channels = self.limit
         reader.sampling_rate = self.rate
         reader._update_processors_sampling_rate()

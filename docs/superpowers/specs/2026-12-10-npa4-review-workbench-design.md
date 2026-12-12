@@ -95,7 +95,7 @@ gui/components/spikes_detector/  重做后的 Spikes Detector 就是审核工作
 
 ### 4.1 通用约定
 
-- **采样点 = 文件采样点**：通道数组里从 0 开始的下标。LDA TDMS 里另有一个 DAQ 累计计数（文件属性 `start_sample`、`markers_json[].sample`，0072 的 `start_sample` 是 323920013），NPA4 **不使用**它。LDA 自己写的 `markers_json[].file_sample` 与本约定一致。
+- **采样点 = 文件采样点**：通道数组里从 0 开始的下标。LDA TDMS 里另有一个 DAQ 累计计数（文件属性 `start_sample`、`markers_json[].sample`），NPA4 **不使用**它。LDA 自己写的 `markers_json[].file_sample` 与本约定一致。
 - **区间**：`[start_sample, end_sample)`，要求 `0 ≤ start_sample < end_sample ≤ n_samples`。
 - **时间只用于显示，不用于寻址**：`t = (文件采样点 + 该点之前的缺口总长) / sample_rate_hz`，缺口来自 LDA 的 `gaps_json`，算法与 `core/lda_recording.py::_recorded_samples` 相同。没有缺口时 `t = 文件采样点 / sample_rate_hz`。
 - **单位**：电流 pA、电压 mV、电导 pS。特征名带单位后缀（`_pA`、`_pS`、`_mV`、`_ms`、`_us`、`_s`、`_fC`）；无量纲的不带后缀。
@@ -110,19 +110,18 @@ gui/components/spikes_detector/  重做后的 Spikes Detector 就是审核工作
 
 选它的依据（2026-12-10 实测与读代码）：
 
-- 速度足够，不需要"首尾若干 MB"这种部分哈希。经虚拟机挂载读 T7：0072（279 MB）0.34 s，0070（519 MB）0.77 s，折合 680–830 MB/s；内存内 SHA-256 约 2.6 GB/s。该文件夹里最大的文件 952 MB，约 1.2–1.4 s。部分哈希发现不了文件中段的改动，省下的时间不值得。
+- 整文件散列的耗时可接受。只散列首尾会漏掉文件中段的变化，不能用于确认数据集身份。
 - 可以独立核对：`shasum -a 256 文件` 的输出就是指纹的十六进制部分，外部脚本一行就能算出同样的值。
 - TDMS 的 `created` 属性不单独参与：它本来就在文件字节里。它和 `run_id`、`sample_count` 一起存进 `dataset.metadata_json`，只供显示和人工核对。
 - NPA 不改写 TDMS：笔记对非 H5 文件只写到 `notes/` 备份（`utils/notes_manager.py::_store_in_file` 只处理 `.h5`）。
 
-参考值（第 1 期测试用）：`0072-Detection 0.5 uM Alamethicin 120 mV ~ 200 mV-045.tdms`，278 901 938 字节，
-`file-sha256:9c70745485e749ba37ed429c9ad642981bf73ab49d526b04c3f7681dcb74ac00`。
+示例格式为 `file-sha256:<64 位十六进制摘要>`。真实数据的固定参考指纹只在回归测试中维护。
 
 **缓存**：`dataset_location` 记录（路径、字节数、`mtime_ns`）→ 数据集。打开文件时三者都没变就直接取指纹，否则在后台线程重新计算，不阻塞界面。
 
 **已知限制**：
 
-- 文件只要被任何程序改写（哪怕只改元数据）就成为新的数据集。该文件夹 74 个 TDMS 里有一个 `file_status = incomplete`（0051）；如果 LDA-Studio 以后修复它，指纹会变。目前不做"旧指纹 → 新指纹"的关联。
+- 文件只要被任何程序改写（哪怕只改元数据）就成为新的数据集。对 `file_status = incomplete` 的文件，如果 LDA-Studio 以后修复它，指纹会变。目前不做"旧指纹 → 新指纹"的关联。
 - **H5 不能用文件哈希**：NPA 把笔记直接写进 H5 文件（`metadata` 组的属性），文件字节会变。H5 用 `h5data-sha256`：按路径的 UTF-8 字节序遍历文件内全部数据集，依次喂入 `路径 + \0 + dtype.str + \0 + 逗号分隔的 shape + \0 + C 顺序、小端的原始数据字节`；属性不参与。**第 1 期不实现**，与 9.2 的"裁剪文件溯源"一起做。
 
 ### 4.3 表结构
@@ -256,7 +255,7 @@ gui/components/spikes_detector/  重做后的 Spikes Detector 就是审核工作
 
 理由：
 
-- **不在已授权给 AI 的目录里。** 2026-12-10 查到的授权情况：两个本地 Filesystem MCP 服务允许 `~/Desktop` 和 `~/Downloads`；本次会话被授权的是 `~/Desktop/NPA3`（读写）和 T7 上的 Pipette-02 文件夹（只读）。`~/.npa` 是主目录下的隐藏配置目录，都不在其中。NPA3 项目目录本身在 `~/Desktop` 下，所以库不能放在项目目录里。
+- **不在已授权给 AI 的目录里。** 2026-12-10 查到的授权情况：两个本地 Filesystem MCP 服务允许 `~/Desktop` 和 `~/Downloads`；本次会话被授权的是 `~/Desktop/NPA3`（读写）和 `<data-root>` 下的样本文件夹（只读）。`~/.npa` 是主目录下的隐藏配置目录，都不在其中。NPA3 项目目录本身在 `~/Desktop` 下，所以库不能放在项目目录里。
 - **沿用现有位置。** NPA3 的配置已经在 `~/.npa/`，不新增一处；`~` 展开在 macOS 和 Windows 上都能用。
 - **不在外置硬盘上。** T7 会被拔掉，库要在数据盘不在时也能打开（看记录、导出）。
 - **不在云同步目录里。** SQLite 被同步程序中途复制会损坏；主目录下的 OneDrive、iCloud 文件夹都不合适。
@@ -285,16 +284,18 @@ manifest 里引用的文件一律用相对路径，解析后必须仍在运行�
 
 ### 5.1 manifest.json
 
+以下清单和第 6 节的接口示例使用虚构数值说明字段类型和单位。
+
 ```json
 {
   "format": "npa-run-package/1",
   "title": "ala 流程 v1（历史结果）",
   "dataset": {
-    "fingerprint": "file-sha256:9c70…ac00",
-    "path": "/Volumes/T7/…/0072-….tdms",
-    "n_samples": 11600000,
-    "sample_rate_hz": 50000.0,
-    "input_range": [0, 11600000],
+    "fingerprint": "file-sha256:…",
+    "path": "<data-root>/<sample>.tdms",
+    "n_samples": 200000,
+    "sample_rate_hz": 10000.0,
+    "input_range": [0, 200000],
     "channels": ["Raw/Membrane Current", "Command/Voltage Command"]
   },
   "execution": {"mode": "imported", "executed_at": "2026-12-10T18:17:00-05:00"},
@@ -385,16 +386,16 @@ UTF-8，逗号分隔，第一行是列名，按 RFC 4180 加引号。
 
 ### 5.5 第一个测试：现有 alamethicin 流程 → 运行包
 
-把 `by_file/0072/` 的输出转换成一个运行包（转换脚本属于外部代码，不放进 NPA）。对应关系（坐标换算见第 10 节）：
+把 `by_file/<编号>/` 的输出转换成一个运行包（转换脚本属于外部代码，不放进 NPA）。对应关系（坐标换算见第 10 节）：
 
-| 图层 `name` | `kind` | 形态 | 来源 | 0072 的数量 |
-|---|---|---|---|---|
-| `epochs` | `voltage_epoch` | 区间 | `state.npz` 的 `epN_meta`：`[a2, a2 + n)`；特征取自 `epochs.csv`（电压、质量、σ、阈值） | 3 |
-| `baseline` | `baseline` | 数组 | `traces_clean.npz` 的 `epN_base`（每 50 点一个），`start_sample = a2`，`step = 50` | 3 段 |
-| `cleaned` | `cleaned_trace` | 数组 | `traces_clean.npz` 的 `epN_xc`（去基线、去工频后的电流，float32），`step = 1` | 3 段，各 1 490 000 点 |
-| `events` | `event` | 区间 | `state.npz` 的 `epN_s` / `epN_e`；`label` 取 `5_classified` 的 `signal_type`；特征合并 `2_features`、`3_steps/events_shape`、`4_levels/events_levels`、`5_classified` 各表的列 | 993 |
-| `subevents` | `subevent` | 区间 | `state.npz` 的 `epN_s2` / `epN_e2` / `epN_parent`；特征取 `2_features/subevents_features.csv` | 1 394 |
-| `segments` | `segment` | 区间 | `3_steps/steps.csv`（`start_s`、`dur_ms`）；`label` 取 `4_levels/segments_levels.csv` 的 `level`（只有高于 3 pA 的段有）；特征含 `inside`（是否在事件之内）；父事件是 `events` | 8 517 |
+| 图层 `name` | `kind` | 形态 | 来源 |
+|---|---|---|---|
+| `epochs` | `voltage_epoch` | 区间 | `state.npz` 的 `epN_meta`：`[a2, a2 + n)`；特征取自 `epochs.csv`（电压、质量、σ、阈值） |
+| `baseline` | `baseline` | 数组 | `traces_clean.npz` 的 `epN_base`（每 50 点一个），`start_sample = a2`，`step = 50` |
+| `cleaned` | `cleaned_trace` | 数组 | `traces_clean.npz` 的 `epN_xc`（去基线、去工频后的电流，float32），`step = 1` |
+| `events` | `event` | 区间 | `state.npz` 的 `epN_s` / `epN_e`；`label` 取 `5_classified` 的 `signal_type`；特征合并 `2_features`、`3_steps/events_shape`、`4_levels/events_levels`、`5_classified` 各表的列 |
+| `subevents` | `subevent` | 区间 | `state.npz` 的 `epN_s2` / `epN_e2` / `epN_parent`；特征取 `2_features/subevents_features.csv` |
+| `segments` | `segment` | 区间 | `3_steps/steps.csv`（`start_s`、`dur_ms`）；`label` 取 `4_levels/segments_levels.csv` 的 `level`（只有高于 3 pA 的段有）；特征含 `inside`（是否在事件之内）；父事件是 `events` |
 
 `key` 的写法：事件 `ep<电压段>/ev<事件号>`，子事件 `ep<电压段>/ev<事件号>/sub<序号>`，拟合段 `ep<电压段>/ev<事件号>/seg<序号>`。
 
@@ -441,10 +442,10 @@ UTF-8，逗号分隔，第一行是列名，按 RFC 4180 加引号。
 {
   "npa_version": "…", "api_version": 1, "library_id": "…",
   "open_file": {
-    "path": "/Volumes/T7/…/0072-….tdms",
+    "path": "<data-root>/<sample>.tdms",
     "dataset": "file-sha256:…",
     "fingerprint_status": "ready",
-    "view": {"start_sample": 5110000, "end_sample": 5160000, "start_s": 102.2, "end_s": 103.2},
+    "view": {"start_sample": 10000, "end_sample": 20000, "start_s": 1.0, "end_s": 2.0},
     "displayed_channels": ["Raw/Membrane Voltage", "Raw/Membrane Current"],
     "displayed_data": "raw",
     "visible_layers": ["L_…"],
@@ -460,15 +461,15 @@ UTF-8，逗号分隔，第一行是列名，按 RFC 4180 加引号。
 ```json
 {
   "dataset": "file-sha256:…", "file_type": "tdms-lda1",
-  "path": "…", "available": true, "byte_size": 278901938,
-  "n_samples": 11600000, "sample_rate_hz": 50000.0, "duration_s": 232.0,
+  "path": "…", "available": true, "byte_size": 12345678,
+  "n_samples": 200000, "sample_rate_hz": 10000.0, "duration_s": 20.0,
   "channels": [{"key": "Raw/Membrane Current", "role": "Current", "unit": "pA", "scale": 1000.0, "offset": 0.0}],
   "time_base": {"gaps": []},
-  "recording": {"created": "2026-12-07T23:13:38.099-05:00", "app_version": "4.1.0-alpha.8",
-                "protocol_name": "Cycling × 1", "trial_label": "120 mV ~ 200 mV",
+  "recording": {"created": "2020-01-01T00:00:00Z", "app_version": "1.0.0",
+                "protocol_name": "Demo", "trial_label": "Example",
                 "file_status": "completed", "integrity": "ok"},
-  "amplifier": {"model": "Axopatch 200B", "filter_khz": 5.0},
-  "protocol": [{"name": "Cycling × 1", "segments": [{"type": "hold", "level": 0.0, "duration_s": 2.0}]}],
+  "amplifier": {"model": "Demo", "filter_khz": 2.0},
+  "protocol": [{"name": "Demo", "segments": [{"type": "hold", "level": 0.0, "duration_s": 2.0}]}],
   "experiment": {"…": "LDA 的 metadata_json 原样"},
   "source": null
 }
@@ -488,12 +489,12 @@ UTF-8，逗号分隔，第一行是列名，按 RFC 4180 加引号。
 区间内的点数 ≤ `max_points` 时返回原始点，否则按等宽分箱返回每箱的最小值、最大值和均值：
 
 ```json
-{"mode": "raw", "start_sample": 150097, "end_sample": 150287, "unit_time": "sample",
+{"mode": "raw", "start_sample": 1000, "end_sample": 1002, "unit_time": "sample",
  "channels": {"Raw/Membrane Current": {"unit": "pA", "values": [20.1, 19.8]}}}
 ```
 
 ```json
-{"mode": "binned", "start_sample": 0, "end_sample": 11600000, "bin_size": 11600, "n_bins": 1000,
+{"mode": "binned", "start_sample": 0, "end_sample": 200000, "bin_size": 200, "n_bins": 1000,
  "channels": {"Raw/Membrane Current": {"unit": "pA", "min": [], "max": [], "mean": []}}}
 ```
 
@@ -503,7 +504,7 @@ UTF-8，逗号分隔，第一行是列名，按 RFC 4180 加引号。
 
 ```json
 {"image_png_base64": "…", "width_px": 1200, "height_px": 600,
- "start_sample": 0, "end_sample": 50000,
+ "start_sample": 0, "end_sample": 10000,
  "y_ranges": {"Raw/Membrane Current": [12.3, 45.6]},
  "layers_drawn": [{"layer_id": "L_…", "n_events": 37}]}
 ```
@@ -513,9 +514,9 @@ UTF-8，逗号分隔，第一行是列名，按 RFC 4180 加引号。
 **`get_stats`** — 统计与直方图。输入：`dataset`、`channel`、`start_sample`、`end_sample`（最多 50 000 000 点）、`bins`（可选，缺省 100，上限 1000）、`range`（可选 `[下限, 上限]`，缺省取数据的最小最大值）。输出：
 
 ```json
-{"unit": "pA", "n": 1490000, "n_nan": 0, "mean": 21.4, "std": 1.9, "min": 15.2, "max": 96.0,
- "median": 21.2, "mad_sigma": 1.14,
- "percentiles": {"p1": 18.9, "p5": 19.6, "p25": 20.5, "p75": 22.0, "p95": 23.4, "p99": 31.0},
+{"unit": "pA", "n": 1000, "n_nan": 0, "mean": 10.0, "std": 1.0, "min": 7.0, "max": 13.0,
+ "median": 10.0, "mad_sigma": 1.0,
+ "percentiles": {"p1": 7.7, "p5": 8.4, "p25": 9.3, "p75": 10.7, "p95": 11.6, "p99": 12.3},
  "histogram": {"edges": [], "counts": []}}
 ```
 
@@ -528,11 +529,11 @@ UTF-8，逗号分隔，第一行是列名，按 RFC 4180 加引号。
   "run_id": "R_…", "title": "…", "status": "draft", "execution_mode": "imported",
   "actor": {"kind": "ai", "name": "Claude"}, "reproducible": true,
   "executed_at": "…", "created_at": "…", "based_on_run": null,
-  "input_range": [0, 11600000], "note": {"what": "", "why": "", "tests": ""},
+  "input_range": [0, 200000], "note": {"what": "", "why": "", "tests": ""},
   "layers": [{"layer_id": "L_…", "name": "events", "kind": "event", "storage": "interval",
               "channel": "Raw/Membrane Current", "unit": null, "stale": false,
               "depends_on": ["L_…"], "event_parent_layer": null,
-              "summary": {"n_events": 993, "label_counts": {"台阶型-L1": 120}}}]
+              "summary": {"n_events": 240, "label_counts": {"台阶型-L1": 80}}}]
 }]}
 ```
 
@@ -552,9 +553,9 @@ UTF-8，逗号分隔，第一行是列名，按 RFC 4180 加引号。
 输出：
 
 ```json
-{"total_matching": 993,
- "events": [{"event_id": 1234, "ordinal": 0, "start_sample": 150097, "end_sample": 150287,
-             "label": "台阶型-L1", "features": {"peak_pA": 12.49}}],
+{"total_matching": 240,
+ "events": [{"event_id": 1234, "ordinal": 0, "start_sample": 12000, "end_sample": 12040,
+             "label": "台阶型-L1", "features": {"peak_pA": 10.0}}],
  "next_cursor": "…"}
 ```
 
@@ -565,10 +566,10 @@ UTF-8，逗号分隔，第一行是列名，按 RFC 4180 加引号。
 ```json
 {"event_id": 1234, "layer_id": "L_…", "run_id": "R_…", "dataset": "file-sha256:…",
  "ordinal": 0, "source_key": "ep1/ev1",
- "start_sample": 150097, "end_sample": 150287, "start_s": 3.00194, "end_s": 3.00574, "duration_ms": 3.8,
+ "start_sample": 12000, "end_sample": 12040, "start_s": 1.2, "end_s": 1.204, "duration_ms": 4.0,
  "label": "台阶型-L1", "features": {}, "rationale": null,
  "parent": null,
- "children": [{"layer_id": "L_…", "event_id": 2001, "start_sample": 150098, "end_sample": 150104, "label": null}]}
+ "children": [{"layer_id": "L_…", "event_id": 2001, "start_sample": 12002, "end_sample": 12010, "label": null}]}
 ```
 
 `features` 是全部特征。`children` 最多 200 个，超出时另有 `children_truncated: true`。
@@ -577,7 +578,7 @@ UTF-8，逗号分隔，第一行是列名，按 RFC 4180 加引号。
 
 ```json
 {"run_id": "R_…", "already_existed": false, "dataset": "file-sha256:…", "reproducible": true,
- "layers": [{"name": "events", "layer_id": "L_…", "n_events": 993}],
+ "layers": [{"name": "events", "layer_id": "L_…", "n_events": 240}],
  "warnings": ["events.csv: 3 个事件互相重叠"]}
 ```
 
@@ -653,8 +654,8 @@ UTF-8，逗号分隔，第一行是列名，按 RFC 4180 加引号。
 
 第 0 步补充核对（2026-12-10）：
 
-- **LDA TDMS 的结构**（0072 及同文件夹 74 个文件，2026-12-10）：三个电学通道 `Raw/Membrane Voltage`、`Raw/Membrane Current`、`Command/Voltage Command`，文件里存的是 DAQ 电压（float64），乘通道属性 `scale` 再加 `offset` 得到 mV / pA；`calibration_json` 可以记录录制中途改过的换算系数（`_physical_values` 分段处理）。74 个文件全部只有一条换算记录、没有 `Calibrated` 组、`gaps_json` 为空；一个文件（0051）`file_status = incomplete`。
-- **两种采样点计数**：文件属性 `start_sample`（0072 为 323920013）和 `markers_json[].sample` 是 DAQ 累计计数；`markers_json[].file_sample` 才是从 0 开始的文件采样点。NPA4 用后者（见 4.1）。
+- **LDA TDMS 的结构**：三个电学通道 `Raw/Membrane Voltage`、`Raw/Membrane Current`、`Command/Voltage Command`，文件里存的是 DAQ 电压（float64），乘通道属性 `scale` 再加 `offset` 得到 mV / pA；`calibration_json` 可以记录录制中途改过的换算系数（`_physical_values` 分段处理）。
+- **两种采样点计数**：文件属性 `start_sample` 和 `markers_json[].sample` 是 DAQ 累计计数；`markers_json[].file_sample` 才是从 0 开始的文件采样点。NPA4 用后者（见 4.1）。
 - **主窗口默认加载的两个通道**是电压和电流（`read_lda_tdms` 把 `role` 为 Voltage、Current 的排在前面），命令通道排第三，默认不加载。
 - **主视图的横轴**是 LDA 的 `Time` 通道 =（记录采样点 − `start_sample`）/ 采样率；没有缺口时等于 文件采样点 / 采样率。
 - **`DataVisualizer.plot_data()` 每次调用都先 `fig.clear()` 再重建子图**（换显示通道、改同步模式、处理数据之后都会调用），结束时调用 `controller.on_plot_updated()`。
@@ -698,7 +699,7 @@ UTF-8，逗号分隔，第一行是列名，按 RFC 4180 加引号。
 | | 5 000 | 约 250 ms（另加创建 1 s） |
 | 只取可见范围、按像素列合并后再画 | 20 000 / 100 000 | 不到 1 ms |
 
-实际规模：0072 是 993 个事件、1 394 个子事件、8 517 个拟合段；0071 是 3 320 个事件、5 962 个子事件、65 999 个拟合段。一个事件图层直接全画没有问题，但第 1 期要同时显示两次运行的多个图层，拟合段图层必须按可见范围处理。
+同时显示多次运行时，拟合段数量可能远大于事件数量。为控制重绘耗时，必须先筛选可见范围，再按像素列合并。
 
 **定下的做法**
 
@@ -717,10 +718,10 @@ UTF-8，逗号分隔，第一行是列名，按 RFC 4180 加引号。
 位置（外置硬盘）：
 
 ```text
-/Volumes/T7/Experiment/12_squalene biphase coating trial/Nanolipid Tube-018/
-  Pipette-02__Program 039__150 mM KCl+10 mM HEPES__DPhPC__Alamethicin 0.5 µM/
-    Processed/alamethicin_event_analysis/            0070–0073 四个文件
-    Processed/alamethicin_event_analysis_0045-0063/  另一批（代码是前者的超集）
+<data-root>/
+  <sample-folder>/
+    Processed/alamethicin_event_analysis/            参考产物
+    Processed/alamethicin_event_analysis_<batch>/  另一批（代码是前者的超集）
 ```
 
 - `README_说明.md`：方法、参数、每列含义。
@@ -728,21 +729,21 @@ UTF-8，逗号分隔，第一行是列名，按 RFC 4180 加引号。
 - `by_file/<编号>/`：`1_events`（事件、子事件、状态与去工频后的轨迹）、`2_features`、`3_steps`、`4_levels`、`5_classified`、`check_figures`。
 - `summary/`：`all_events_classified.csv`（总表）等。
 
-数据：LDA-Studio TDMS，50 kHz，5 kHz 四阶贝塞尔低通；0072 的正电压段为 +160 / +180 / +200 mV 各 30 s。
+采样率、放大器设置和电压协议从 LDA-Studio TDMS 读取。
 
-这套流程一次运行自然对应多个图层：电压段、基线、工频模板、事件、子事件、分段拟合、台阶标注、类别。它的局部运行有一个约束：基线和工频模板按整个 30 s 电压段估计，所以"只跑当前视图"实际是上游按整段计算并缓存，下游才按局部计算。
+这套流程一次运行自然对应多个图层：电压段、基线、工频模板、事件、子事件、分段拟合、台阶标注、类别。它的局部运行有一个约束：基线和工频模板按整个电压段估计，所以"只跑当前视图"实际是上游按整段计算并缓存，下游才按局部计算。
 
 ### 坐标换算（已核对，解决 12.4）
 
 - CSV 里的 `start_s`、`end_s` 是**文件内的绝对时间**，等于 文件采样点 / 采样率：`ala_stage1.py` 写的是 `round((a2 + s) / fs, 6)`，`a2` 是电压段（已去掉开头 0.2 s）在原始文件里的起始采样点，`s`、`e` 是段内下标。
-- 50 kHz 下一个采样点是 20 µs，保留 6 位小数没有损失，`start_sample = round(start_s × fs)` 是精确的。
+- 当 CSV 的时间舍入误差小于半个采样周期时，可用 `start_sample = round(start_s × fs)` 还原整数采样点。
 - 结束位置不含末点（`ala_detect.runs()` 取的是掩码下降沿的下标），与左闭右开一致。
 - `1_events/state.npz` 直接存了整数采样点：`epN_meta = [电压, a2, 段长, σ_fast, σ_slow, 电压跳变点]`，`epN_s` / `epN_e`（事件）、`epN_s2` / `epN_e2` / `epN_parent`（子事件）。**转换时以它为准**，CSV 的时间只用来核对。
-- 核对结果：0070–0073 四个文件、15 个可用电压段，7 564 个事件和 12 111 个子事件，CSV 时间换算出的采样点与 `state.npz` 完全相等；事件之间没有重叠。
-- `3_steps/steps.csv` 只有 `start_s` 和 `dur_ms`：`start_sample = round(start_s × fs)`，`end_sample = start_sample + round(dur_ms × fs / 1000)`。四个文件全部拟合段的这两个量都是整数个采样点（核对过）。拟合段向事件两侧各多拟合 25 个点，所以首尾的段会伸到事件之外（`inside` 列标明）。
-- `epochs.csv` 的 `t_step_s`、`t_start_s` 只保留 4 位小数（0.1 ms = 5 个采样点），不保证精确；电压段的位置取 `state.npz`。被判为 unusable 的电压段（0071 的 240 mV）不在 `state.npz` 里，也没有事件，不导入。
-- 这套流程的"采样点 ↔ 时间"没有考虑缺口。这四个文件的 `gaps_json` 为空，所以与 NPA 的时间轴一致；有缺口的文件要另行处理。
-- 电压段是按命令通道（`Command/Voltage Command`）切的，不是按实测膜电压。电流换算用的是通道属性 `scale`（× 1000 → pA），在这些文件上与 NPA 的读法结果相同。
+- 已核对 CSV 时间换算出的采样点与 `state.npz` 的事件和子事件边界一致。
+- `3_steps/steps.csv` 只有 `start_s` 和 `dur_ms`：`start_sample = round(start_s × fs)`，`end_sample = start_sample + round(dur_ms × fs / 1000)`。需核对起点和长度都对应整数个采样点。拟合段向事件两侧各多拟合 25 个点，所以首尾的段会伸到事件之外（`inside` 列标明）。
+- `epochs.csv` 的 `t_step_s`、`t_start_s` 只保留 4 位小数，不保证精确；电压段的位置取 `state.npz`。被判为 unusable 的电压段不在 `state.npz` 里，也没有事件，不导入。
+- 这套流程的采样点与时间换算假定 `gaps_json` 为空。有缺口的文件要另行处理。
+- 电压段是按命令通道（`Command/Voltage Command`）切的，不是按实测膜电压。电流换算用的是通道属性 `scale` 换算为 pA。
 
 ---
 

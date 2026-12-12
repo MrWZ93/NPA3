@@ -90,24 +90,24 @@
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────────────────────────┐
-│ 0072-Detection … -045.tdms   ● Linked    Channel [Membrane Current (pA) ▾]                  │
-│ Range [Epoch 2 · +180 mV · 102.2–132.0 s ▾]  ◀ ▶                          AI link ○ Off  ? │
+│ <sample>.tdms                ● Linked    Channel [Membrane Current (pA) ▾]                  │
+│ Range [Epoch 2 ·  +50 mV · 10.0–20.0 s ▾]  ◀ ▶                            AI link ○ Off  ? │
 ├──────────────────┬───────────────────────────────────────────────────┬──────────────────────┤
 │ RESULTS          │ ▬▬ ▬  ▬▬▬   ▬      ▬▬  ▬   events · ala v1         │ Inspect│Detect│Levels│Manual │
 │ ▾ ala v1         │  ▬  ▬▬ ▬▬    ▬     ▬ ▬ ▬   events · claude v2      │──────────────────────│
-│   imported · AI  │ ╭╮      ╭──╮                                      │ Event 37 of 114      │
-│   ☑ events   993 │─╯╰──────╯  ╰───────────── trace + baseline ─────── │ 台阶型-L1             │
-│   ☐ subevents    │                                                   │ 102.4731 s · 3.80 ms │
+│   imported · AI  │ ╭╮      ╭──╮                                      │ Event 37 of 240      │
+│   ☑ events   240 │─╯╰──────╯  ╰───────────── trace + baseline ─────── │ 台阶型-L1             │
+│   ☐ subevents    │                                                   │  10.5000 s · 4.00 ms │
 │   ☐ segments     │                                                   │                      │
 │   ☑ baseline     ├───────────────────────────────────────────────────┤ Features             │
-│ ▾ claude v2      │ Selected event                                    │  peak_pA      12.49  │
+│ ▾ claude v2      │ Selected event                                    │  peak_pA      10.00  │
 │   external · AI  │        ╭────────╮                                 │  mean_pS      47.3   │
 │   ☑ events  1012 │ ───────╯        ╰──────                           │  …                   │
 │ ▾ This session   ├───────────────────────────────────────────────────┤ Why this label       │
 │   (not saved)    │ Events · ala v1 / events    [All labels ▾]  ◀ ▶   │  step: dur ≥ 0.5 ms, │
 │   ☑ Threshold #1 │  #   Start (s)  Dur (ms)  Label      peak_pA  …   │  plateau_frac 0.97   │
-│                  │  37  102.4731   3.80      台阶型-L1   12.49        │                      │
-│ [Import run…]    │  38  102.6120   1.90      受硬件影响   7.10         │ [Zoom to event]      │
+│                  │  37   10.5000   4.00      台阶型-L1   10.00        │                      │
+│ [Import run…]    │  38   11.2000   1.90      受硬件影响   7.10         │ [Zoom to event]      │
 ├──────────────────┴───────────────────────────────────────────────────┴──────────────────────┤
 │ Click an event on the trace or in the table · ← → step through events · F zoom to event      │
 └─────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -263,8 +263,8 @@
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────────────────┐
-│ Gallery · ala v1 / events        993 events · 214 shown · 3 selected                      │
-│ Labels  [All 993] [台阶型-L1 120] [台阶型-L2 94] [尖峰-L1 86] [受硬件影响 371] …             │
+│ Gallery · ala v1 / events        240 events · 214 shown · 3 selected                      │
+│ Labels  [All 240] [台阶型-L1  80] [台阶型-L2 55] [尖峰-L1 40] [受硬件影响  35] …             │
 │ Sort [Time ▾]   Group by label ☐   Y scale [Shared ▾]   Window [Fit event ▾]   Size ━━●━━  │
 ├──────────────────────────────────────────────────────────────────────────────────────────┤
 │ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐   │
@@ -321,7 +321,7 @@
 **AI 怎么用。** NPA 里没有聊天框。在 AI 自己的应用里对话（比如 Claude 桌面端），NPA 通过 MCP 适配层成为那个 AI 可以调用的一组工具，一次配置好之后每次都能用：
 
 1. 打开 NPA，打开文件，点 Spikes Detector，打开 AI link。
-2. 在 AI 的窗口里说要做什么，例如"看一下现在打开的文件 +180 mV 这一段，把通道开放事件找出来"。
+2. 在 AI 的窗口里说要做什么，例如"看一下现在打开的文件中选定的电压段，把通道开放事件找出来"。
 3. AI 通过工具看文件信息、取数据片段和图片，然后在你的电脑上写代码、读原始文件、运行（规则 3：第 1 期自由代码在 NPA 之外执行）。
 4. AI 把结果推送进来，Spikes Detector 左栏出现一次新的运行，勾选就能看到。
 5. 你在 Spikes Detector 和 Gallery 里检查，在 AI 的窗口里说哪里不对（第 2 期起直接改，AI 能读到你的修正）；AI 改算法，再推送一版，新旧两版同屏对比。
@@ -460,7 +460,7 @@ def merge_to_columns(starts, ends, lo: int, hi: int, n_columns: int) -> tuple[np
 
 | 步 | 内容 | 自动测试 | 用户在程序里看什么 |
 |---|---|---|---|
-| 1A | `core/analysis` 全部模块；`tools/ala_to_run_package.py`；把 0072 转成运行包并导入一个临时库 | 指纹、LDA 读取、建库、校验的每一种错误、导入、重复导入、查询、分箱与统计、区间选取与合并；真实数据测试（见 8.3） | 无界面。给出导入结果的数字（3 个电压段、993 个事件、1 394 个子事件、8 517 个拟合段）和指纹 |
+| 1A | `core/analysis` 全部模块；`tools/ala_to_run_package.py`；把 0072 转成运行包并导入一个临时库 | 指纹、LDA 读取、建库、校验的每一种错误、导入、重复导入、查询、分箱与统计、区间选取与合并；真实数据测试（见 8.3） | 无界面。核对电压段、事件、子事件、拟合段的计数及数据集指纹 |
 | 1B | `api` 三个模块 | 起一个真实的本机接口：令牌、`Host` / `Origin`、十个方法、每个错误码、权限（没有确认、删除、写修正的方法；操作者不能是 `user`） | 无界面。用 `curl` 的示例命令可以自己试 |
 | 1C | 新窗口的骨架：顶栏、左栏、trace + 横带、放大图、事件表、Inspect、引导条、Import run、AI link。此时 Detect / Levels / Manual 三个模式显示"仍在旧窗口"并提供打开旧窗口的按钮（到 1E、1F 才搬进来） | 会话状态；窗口能建起来、载入数据集、勾选图层、选中同步（无显示器模式） | **第 1 期验收**（第 9 节）：0072 的两次运行同屏对比。同时看布局、配色、引导是否顺手 |
 | 1D | Gallery 窗口（浏览）：缩略图、筛选、排序、分组、多选、与主窗口联动 | 缩略图的降采样和纵轴范围计算；窗口能建起来、筛选和排序的结果正确、两个窗口的选中同步（无显示器模式） | 用 0072 的事件图层成批看信号：滚动是否顺、格子里的信息够不够、联动是否顺手 |
@@ -472,7 +472,7 @@ def merge_to_columns(starts, ends, lo: int, hi: int, n_columns: int) -> tuple[np
 ### 7.1 1A、1B 的结果（2026-12-10）
 
 - 新增文件：`core/analysis/`（7 个模块）、`api/`（3 个模块）、`tools/ala_to_run_package.py`、`requirements-mcp.txt`、`tests/conftest.py` 和 10 个测试文件。现有程序代码没有改动。
-- 0072 真实数据：转换 1.1 s，导入 0.9 s；指纹等于参考值；3 个电压段、993 个事件、1 394 个子事件、8 517 个拟合段，没有警告；每个事件和子事件的位置与 `state.npz` 相等；第一个事件 `[150097, 150287)` 在原始数据上比前面的基线高 7.8 pA。库文件 5.7 MB，另有两个数组文件（基线、去工频后的电流）。
+- 参考数据转换和导入成功，指纹、各图层计数以及事件和子事件的位置与参考产物一致。首个事件在原始轨迹上可见，基线和去工频后的电流单独保存为数组。
 - 这次运行入库后 `reproducible = false`：代码和参数都收进去了，但当时的 Python 和依赖版本没有记录。
 - 测试：云端工作区（Python 3.13.18，`requirements.txt` 的固定版本，`mcp` 2.3.0，无显示器模式）全部测试 259 个通过、9 个跳过（跳过的是真实数据测试，那里看不到 T7）；用户电脑的 Linux 虚拟机（Python 3.10）里新测试加现有非界面测试共 184 个通过，其中真实数据测试 9 个。
 - MCP 适配层按 AI 客户端的方式启动（`python -m api.mcp_adapter`，stdio）并用官方 SDK 的客户端调用过，十个工具都能列出、能调用。
@@ -500,7 +500,7 @@ def merge_to_columns(starts, ends, lo: int, hi: int, n_columns: int) -> tuple[np
 
 - 新增 `tests/test_spikes_session.py`（11 个，不需要 Qt）和 `tests/test_spikes_window.py`（26 个，无显示器模式）；`tests/test_api_mcp_adapter.py` 加了启动脚本的测试。
 - 云端工作区（Python 3.13.18，固定版本，无显示器模式）：全部 298 个通过，9 个跳过（真实数据）。用户电脑的 Linux 虚拟机（Python 3.10）：非界面测试加真实数据测试 197 个通过。
-- 用 0072 真实数据在会话层试过（不含界面）：算指纹 0.4 s、读电流通道 0.2 s、算电压段 0.3 s；激活 8 517 个拟合段的图层 22 ms，排序 2 ms；整条记录下 8 517 个拟合段的横带合并成 64 个矩形，每次重绘 0.16 ms。
+- 在会话层核对了指纹计算、通道读取、电压分段、图层激活和排序。显示整条记录时，拟合段横带会按像素列合并后再绘制。
 - 我在无显示器模式下截了图检查布局（用合成数据）。**真实屏幕上的样子、字体、手感我看不到**，需要你验收。特别请看一眼：类别是中文时，放大图上方的那行标题能不能正常显示（图表默认字体没有中文，我加了回退到系统中文字体的处理，但没法在 Mac 上验证）。
 
 ### 7.3 AI 连接测试的结果（2026-12-10，真实 Claude 桌面端 + 0073）
@@ -513,16 +513,16 @@ def merge_to_columns(starts, ends, lo: int, hi: int, n_columns: int) -> tuple[np
 
 | 运行 | 来源 | 图层 | 可复现 |
 |---|---|---|---|
-| `R_b43aafd63b3a4f4f` ala pipeline v1 (imported) | `tools/ala_to_run_package.py` 转换现有结果 | 3 个电压段、1 986 个事件、2 975 个子事件、16 777 个拟合段、基线、清理后曲线 | 否（没有环境信息） |
-| `R_49641009067305b8` vseg threshold v1 | AI 在外部写的 `vseg_detect.py`（代码随包存入） | 6 个电压段、5 个瞬变排除段、基线、1 279 个事件 | 是 |
+| ala pipeline v1 (imported) | `tools/ala_to_run_package.py` 转换现有结果 | 电压段、事件、子事件、拟合段、基线、清理后曲线 | 否（没有环境信息） |
+| vseg threshold v1 | AI 在外部写的 `vseg_detect.py`（代码随包存入） | 电压段、瞬变排除段、基线、事件 | 是 |
 
-**vseg threshold v1 的做法**（用户要求：按电压分段，去掉每次变压后的电容瞬变）：按命令电压分段；每段开头丢掉一小段，长度按数据测（5 ms 分块的中位数与 20 ms 之后相差不到 0.5σ），0073 上是 45–95 ms；每段内用 20 ms 分块求基线，0.2 ms 滑动平均超过 6σ 记为事件，方向跟电压符号。对照：把信号反向再检测一次，6σ 时各段都是 0 个（5σ 时 +160 mV 段有 20 个）。
+**vseg threshold v1 的做法**（用户要求：按电压分段，去掉每次变压后的电容瞬变）：按命令电压分段；每段开头丢掉一小段，长度按数据测（5 ms 分块的中位数与 20 ms 之后相差不到 0.5σ）；每段内用 20 ms 分块求基线，0.2 ms 滑动平均超过 6σ 记为事件，方向跟电压符号。把信号反向后再检测一次，作为不同阈值的对照。
 
-**与现有流程对比（正电压三段）**：vseg 1 243 个事件里 1 240 个落在现有流程的事件上；现有流程另有 795 个 vseg 没有，其中 561 个它自己标为"受硬件影响·噪声"。
+**与现有流程对比**：按正电压段核对两次运行的事件重叠情况，单独检查未匹配事件的噪声标签。
 
-**测试中发现并修掉的问题**：`render_trace_png` 画事件少于 2 000 个的图层时没有保证最小宽度，不足一个像素的横条会被画没（整段 30 s 的图上大部分事件没有横条）。已改为每条至少约 1.5 像素宽，加了测试 `test_render_draws_every_sparse_short_event`（不改时失败，改后通过）。程序界面里的横带（`LaneCollection`）原本就有最小宽度，不受影响。
+**测试中发现并修掉的问题**：`render_trace_png` 画事件少于 2 000 个的图层时没有保证最小宽度，不足一个像素的横条会被画没（整段的图上大部分事件没有横条）。已改为每条至少约 1.5 像素宽，加了测试 `test_render_draws_every_sparse_short_event`（不改时失败，改后通过）。程序界面里的横带（`LaneCollection`）原本就有最小宽度，不受影响。
 
-**提出但没做的**：`get_trace_image` 画整条记录时纵轴被 ±10 500 pA 的瞬变撑满，看不到信号。AI 侧现在的做法是按电压段取图并跳过瞬变。程序界面的 Range 选电压段时也自动跳过瞬变：用户 2026-12-11 同意，已提前做（见 7.6）。
+**提出但没做的**：`get_trace_image` 画整条记录时纵轴被大幅瞬变撑满，看不到信号。AI 侧现在的做法是按电压段取图并跳过瞬变。程序界面的 Range 选电压段时也自动跳过瞬变：用户 2026-12-11 同意，已提前做（见 7.6）。
 
 **当时没处理的**：`test_api_http_bridge.py::test_oversized_body_is_413` 在云端全量测试里偶尔失败（BrokenPipe），是测试本身的时序问题；已在 7.5 改掉。
 
@@ -584,11 +584,11 @@ def merge_to_columns(starts, ends, lo: int, hi: int, n_columns: int) -> tuple[np
 - 变压后头 5 ms 的中位数与稳定值相差不到 3σ 时，认为没有瞬变，不跳过（合成数据、补偿调得很好的记录）。第一段前面没有变压，也不跳过。
 - 始终用电流通道来测，这样切换显示通道时 Range 不变。
 - Range 下拉项的时间按新的起点显示，鼠标停在上面会说明跳过了多少毫秒。
-- 新文件 `core/analysis/settle.py`（纯 numpy），测试 `tests/test_analysis_settle.py`；会话和窗口的测试各加一项；真实数据测试加一项（0072 各段跳过的长度在 20–200 ms 之间）。
+- 新文件 `core/analysis/settle.py`（纯 numpy），测试 `tests/test_analysis_settle.py`；会话和窗口的测试各加一项；真实数据测试加一项（核对各段跳过的长度是否落在预期范围内）。
 
 **结果（2026-12-11）**
 
-- 真实数据实测跳过的长度：0072 各段 45 / 85 / 70 / 90 / 95 ms，0073 各段 45 / 95 / 70 / 75 / 85 ms（0073 与 vseg threshold v1 测得的完全相同）。从文件读每段的头尾来测，两个文件各约 0.5 s（Linux 虚拟机）。
+- 真实数据测试逐段核对了跳过瞬变的时长，与独立检测流程的结果一致。计算时只读取各段头尾。
 - 测试：`test_analysis_settle.py` 7 个；`test_spikes_session.py` 加 2 个；`test_spikes_window.py` 加 3 个、改 2 个（勾选规则变了）；`test_realdata_0072.py` 加 1 个。云端全量 328 个通过，10 个跳过；虚拟机上 settle、会话、真实数据三个文件 30 个通过。
 - 真实屏幕上的效果等用户重启后确认。
 
@@ -624,14 +624,14 @@ def merge_to_columns(starts, ends, lo: int, hi: int, n_columns: int) -> tuple[np
 | 对未关联的数据和内置检测结果也能用 | 还不能 | 这两样在 1E 才进新窗口 |
 | 放大预览是悬浮窗 | 浮在 Gallery 窗口里面的一块面板 | 独立的悬浮窗在不同系统上抢焦点、自动隐藏的行为不一致 |
 
-**一个需要用户看了再定的地方**：Y scale 默认是 Shared。0073 的现有流程事件全部显示时，共同范围是 −17 到 448 pA，几个 400 pA 的事件把刻度撑大，5–10 pA 的事件看起来几乎是平的。先按类别筛选，或者换成 Per event，就看得清。默认值要不要改成 Per event，等用户用过再说。
+**一个需要用户看了再定的地方**：Y scale 默认是 Shared。少数大幅事件会把共同刻度撑大，小幅事件看起来几乎是平的。先按类别筛选，或者换成 Per event，就看得清。默认值要不要改成 Per event，等用户用过再说。
 
 **自动测试**
 
 - `tests/test_spikes_thumbnails.py` 15 个（不需要 Qt）：每格的窗口、降采样保留极值、纵轴范围、基线插值、多类别筛选、排序、分组、没有类别的事件、换图层后复位。
 - `tests/test_spikes_gallery.py` 19 个（无显示器模式）：打开、格子确实画出了曲线并用缓存、类别按钮、排序分组、各控件、两个方向的联动、Follow 关掉、多选、真实鼠标点击（含 Ctrl、Shift）、双击和回车、空格预览、跟着活动图层和通道变、网格得到焦点时不会误选第一个事件、关主窗口时一起关。
 - 云端全量 362 个通过，10 个跳过。用户电脑的 Linux 虚拟机上不依赖 Qt 的三个文件 35 个通过。
-- 真实数据（0073，虚拟机，不含界面）：现有流程的 1 986 个事件，排序 0.1 ms、共同纵轴范围 4 ms、100 格的数据 5 ms、分组加排序 1 ms（25 节）；16 777 个拟合段，排序 1.3 ms、共同范围 30 ms。
+- 用参考事件和拟合段验证了排序、共同纵轴范围、缩略图数据读取和分组。
 - 合成数据（云端，含界面，约 1 万个事件）：打开 Gallery 到第一屏画完 0.4 s；筛选、排序、分组、改大小各约 0.2 s；滚动到中间 0.1 s。
 - 我在无显示器模式下截了图检查布局（合成数据）。真实屏幕上的滚动是否顺、字体、拖框选择的手感，我看不到。
 
@@ -703,11 +703,11 @@ def merge_to_columns(starts, ends, lo: int, hi: int, n_columns: int) -> tuple[np
 
 ### 8.3 真实数据测试
 
-`tests/test_realdata_0072.py`，T7 没挂载时自动跳过。检查：
+`tests/test_realdata_0072.py`，未设置 `NPA_REALDATA_DIR` 或找不到所需输入时自动跳过。检查：
 
-- 0072 的指纹等于总设计文档 4.2 的参考值。
-- 转换 → 导入后：电压段 3、事件 993、子事件 1 394、拟合段 8 517。
-- 第一个事件是 `[150097, 150287)`；从原始文件读这一段，均值比它前面的基线高 7–8 pA。
+- TDMS 指纹等于测试中固定的回归基准。
+- 转换并导入后，电压段、事件、子事件、拟合段和数组点数与原分析产物一致。
+- 首事件的起止点与参考产物一致，在原始轨迹中相对基线的偏移处于回归测试规定的范围。
 - 每个事件的 `start_sample`、`end_sample` 与 `state.npz` 相等。
 
 运行包输出到临时目录，库用临时目录（`NPA_LIBRARY_DIR`），不碰 `~/.npa/analysis/`，不写 T7。
@@ -716,14 +716,14 @@ def merge_to_columns(starts, ends, lo: int, hi: int, n_columns: int) -> tuple[np
 
 ## 9. 第 1 期验收步骤（1C 结束时）
 
-准备工作我已做完：0072 的现有结果已转成运行包，放在 `run_packages/0072_ala_v1/`（19 MB，不进版本库）。
+准备工作我已做完：0072 的现有结果已转成运行包，放在 `run_packages/0072_ala_v1/`（不进版本库）。
 
 **第一部分：不需要 AI，先看窗口**
 
-1. 启动 NPA，打开 `0072-Detection 0.5 uM Alamethicin 120 mV ~ 200 mV-045.tdms`，点 Spikes Detector。顶栏应先显示 `Fingerprinting…`，约一秒后变成 `Linked`。第一次打开会新建分析库 `~/.npa/analysis/`。
+1. 启动 NPA，打开 `<sample>.tdms`，点 Spikes Detector。顶栏应先显示 `Fingerprinting…`，完成后变成 `Linked`。第一次打开会新建分析库 `~/.npa/analysis/`。
 2. 左下角 `Import run…`，选 `run_packages/0072_ala_v1` 文件夹。左栏出现 `ala pipeline v1 (imported)`，下面六个图层。
-3. 勾选 `events`、`baseline`；单击 `events` 让它成为活动图层。trace 顶部出现一条横带，下面的表格列出 993 个事件。
-4. 试一遍：点表格里的行、点 trace 上的事件、← →、F、Esc；Range 换到 `Epoch 6 · +200 mV`；勾选 `subevents` 和 `segments` 看多条横带；表头排序、`All labels` 筛选、`Columns…`；右侧 Inspect 里的数值和判定依据。
+3. 勾选 `events`、`baseline`；单击 `events` 让它成为活动图层。trace 顶部出现一条横带，下面的表格列出该图层的全部事件。
+4. 试一遍：点表格里的行、点 trace 上的事件、← →、F、Esc；Range 换到另一个电压段；勾选 `subevents` 和 `segments` 看多条横带；表头排序、`All labels` 筛选、`Columns…`；右侧 Inspect 里的数值和判定依据。
 5. 看布局、配色、文字、引导是否顺手，告诉我要改的地方。
 
 **第二部分：AI 推送一版新的（MCP）**
@@ -740,8 +740,8 @@ def merge_to_columns(starts, ends, lo: int, hi: int, n_columns: int) -> tuple[np
 {
   "mcpServers": {
     "npa": {
-      "command": "/Users/mr.curlyw/Desktop/NPA3/venv/bin/python",
-      "args": ["/Users/mr.curlyw/Desktop/NPA3/npa_mcp.py"],
+      "command": "<repo>/venv/bin/python",
+      "args": ["<repo>/npa_mcp.py"],
       "env": {"NPA_ACTOR_NAME": "Claude"}
     }
   }
@@ -770,5 +770,5 @@ def merge_to_columns(starts, ends, lo: int, hi: int, n_columns: int) -> tuple[np
 ## 11. 风险
 
 - **新旧窗口结果必须一致。** Detect 和 Levels 只搬界面、不动算法，用 `test_spikes_detect_parity.py` 保证。LDA 数据从 nA 改成 pA 后，以 σ 为单位的阈值不受影响；Baseline 的 `Fixed value`、Levels 表里手填的电平值单位会从 nA 变成 pA，界面上标明单位。
-- **内存。** 已关联时 Spikes Detector 自己读一份所选通道。0072 一个通道 93 MB；该文件夹最大的文件（952 MB）一个通道约 315 MB，加上主窗口已有的两个通道。只读所选通道，命令通道算完电压段就释放。
+- **内存。** 已关联时 Spikes Detector 会在主窗口已加载的数据之外再读取所选通道。内存随采样点数增加，命令通道算完电压段就释放。
 - **界面只能由用户验收。** 我能跑无显示器的界面测试（能建窗口、不报错、状态同步），看不到实际的样子。1C、1D 留了专门看布局和引导的检查点，这两步预计要来回改几次。

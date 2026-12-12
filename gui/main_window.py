@@ -4,6 +4,7 @@
 主窗口UI组件
 """
 
+import logging
 import os
 import json
 import secrets
@@ -62,21 +63,22 @@ from gui.components.fitter_dialog import SimpleFitterDialog
 from gui.components.histogram import HistogramDialog
 from gui.main_window_extension import setup_menu_bar, show_about
 
-import logging
-
 # 配置日志
 logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-
-
+logger = logging.getLogger(__name__)
 
 
 def _detect_release_branch():
     """Best-effort startup probe, independent of the launch working directory."""
     try:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        # Don't inherit a containing repository's branch in unpacked releases.
+        if not os.path.exists(os.path.join(root, '.git')):
+            return None
         result = subprocess.run(
             ['git', 'rev-parse', '--abbrev-ref', 'HEAD'],
-            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            cwd=root,
             capture_output=True, text=True, timeout=1,
         )
         if result.returncode != 0:
@@ -179,9 +181,7 @@ class FileExplorerApp(QMainWindow):
                     # Shutdown only waits briefly; a thread that cannot be joined can be skipped.
                     pass
         except Exception as e:
-            import traceback
-            print(f"Error during cleanup: {str(e)}")
-            traceback.print_exc()
+            logger.error("Window cleanup failed (%s)", type(e).__name__)
         
         event.accept()
         
@@ -532,14 +532,13 @@ class FileExplorerApp(QMainWindow):
         # 状态栏右侧固定显示版本
         branch = _detect_release_branch()
         version_text = f"NPA v{APP_VERSION}"
+        preview = branch and branch not in ('main', 'stable')
         if branch == 'stable':
             version_text += f" · Stable {APP_STAGE}"
-        elif branch:
+        elif preview:
             version_text += f" · Test {APP_STAGE}"
-        else:
-            version_text += f" · {APP_STAGE}"
         version_label = QLabel(version_text)
-        if branch and branch != 'stable':
+        if preview:
             version_label.setStyleSheet(PREVIEW_VERSION_STYLE)
         self.statusBar.addPermanentWidget(version_label)
         

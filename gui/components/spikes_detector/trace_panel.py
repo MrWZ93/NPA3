@@ -1,4 +1,6 @@
 """Trace view of the Spikes Detector: the signal, layer lanes, array layers and the event zoom."""
+import logging
+
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
@@ -14,6 +16,8 @@ from .edit_tools import EditTools
 from .review_panel import REVIEW_COLORS
 from .layer_artists import LaneCollection, lane_band, lane_decorations, lanes_fraction
 from .modules.trace_interaction import TraceInteractionController, TraceView, padded_ylim
+
+logger = logging.getLogger(__name__)
 
 SELECTED_COLOR = "#d0794a"          # 与旧版 Event Detection 的事件色相同
 MAX_ARRAY_POINTS = 20000
@@ -368,7 +372,7 @@ class TracePanel(QWidget):
         try:
             self._apply_auto_y()
         except Exception as error:
-            print(f"Auto Y failed: {error}")
+            logger.warning("Auto Y failed (%s)", type(error).__name__)
         self.view_changed.emit()
 
     def view_samples(self):

@@ -4,6 +4,7 @@
 数据可视化组件
 """
 
+import logging
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
@@ -20,6 +21,9 @@ from core.plot_interaction_controller import PlotInteractionController
 from core.plot_decimation import plot_line
 from core.subplot_splitter import SubplotSplitter
 from core.lda_recording import LdaRecording
+
+logger = logging.getLogger(__name__)
+
 
 class DataVisualizer(FigureCanvas):
     """数据可视化组件"""
@@ -168,7 +172,7 @@ class DataVisualizer(FigureCanvas):
         try:
             self._apply_auto_y()
         except Exception as e:
-            print(f"Auto Y range failed: {e}")
+            logger.warning("Auto Y range failed (%s)", type(e).__name__)
         super().draw()
     
     def contextMenuEvent(self, event):
@@ -253,15 +257,8 @@ class DataVisualizer(FigureCanvas):
         if preserve_view:
             previous_extent = self._time_extent()
             views = {self.axes_channels.get(ax): (ax.get_xlim(), ax.get_ylim()) for ax in self.axes}
-        print(f"Plotting data: {type(data)}")
-        if isinstance(data, dict):
-            print(f"Data keys: {list(data.keys())}")
-            for key, value in data.items():
-                if isinstance(value, np.ndarray):
-                    print(f"Channel {key} shape: {value.shape}")
-                else:
-                    print(f"Channel {key} type: {type(value)}")
-        
+        logger.debug("Plotting data")
+
         # 设置图表样式
         for key, value in PLOT_STYLE.items():
             plt.rcParams[key] = value
@@ -339,7 +336,7 @@ class DataVisualizer(FigureCanvas):
                     self.channels_updated.emit(all_channels)
                 
                 if num_channels == 0:
-                    print("Warning: No channels to plot")
+                    logger.warning("No channels to plot")
                     return
                 
                 # Set default subplot heights if not configured
@@ -360,7 +357,7 @@ class DataVisualizer(FigureCanvas):
                     
                     # 检查通道数据是否有效
                     if not isinstance(values, np.ndarray) or (len(values) == 0 and channel not in positions):
-                        print(f"Warning: Invalid data for channel {channel}")
+                        logger.warning("Skipping invalid channel data")
                         continue
                     
                     # 创建第一个子图，或根据同步设置决定是否共享X轴
@@ -415,7 +412,7 @@ class DataVisualizer(FigureCanvas):
                             else:
                                 ax.set_xlabel("Time (s)", fontsize=10, color=UI["muted"])
                     except Exception as e:
-                        print(f"Error plotting channel {channel}: {str(e)}")
+                        logger.error("Channel plot failed (%s)", type(e).__name__)
                         
                     # 美化轴标签
                     ax.set_ylabel(self._channel_label(channel), fontsize=10, color=UI["muted"])

@@ -6,7 +6,8 @@
 
 | 准备条件 | 操作 | 预期结果 | 自动测试 |
 |---|---|---|---|
-| 带时间轴和多个信号的 TDMS、H5、CSV | 默认加载，再取消数量限制 | 保留时间轴，默认取前两个信号，取消限制后加载其余信号 | [test_channel_limit.py](../tests/test_channel_limit.py) · `test_tdms_loads_only_first_two_data_channels_plus_time_by_default`、`test_h5_keeps_time_and_first_two_data_channels`、`test_csv_keeps_time_and_first_two_data_columns` |
+| 含电流、电压、电导的普通 NPA H5 | 保留前两通道限制，重开 B7.4 及以后的结果 | 完整有效的通道清单按保存顺序全部载入，Info 说明已载入全部保存通道 | [test_release_channels.py](../tests/test_release_channels.py) · `test_reopen_saved_signals_in_recorded_order` |
+| 带时间轴和多个信号的 TDMS、第三方 H5、CSV | 默认加载，再取消数量限制 | 保留时间轴，默认取前两个信号，取消限制后加载其余信号 | [test_channel_limit.py](../tests/test_channel_limit.py) · `test_tdms_loads_only_first_two_data_channels_plus_time_by_default`、`test_h5_keeps_time_and_first_two_data_channels`、`test_csv_keeps_time_and_first_two_data_columns` |
 | 模拟多通道 ABF 读取器 | 默认加载，再读取全部 | 默认两通道，可读取全部。此项只验证适配层 | [test_channel_limit.py](../tests/test_channel_limit.py) · `test_abf_loads_only_first_two_channels_by_default` |
 | LDA TDMS，含校准变化和采集间隙 | 加载并处理，再保存 H5 | 信号按样本区间校准，独立时钟的位移观测保留 | [test_lda_recording.py](../tests/test_lda_recording.py) · `test_piecewise_calibration_after_gap_and_optional_stage`、`test_hidden_stage_survives_processing_and_h5` |
 | 灰度 OME-TIFF、RGB 位图和损坏图像 | 分别打开 | 支持的图像取得像素和可用元数据，损坏或缺失图像返回失败 | [test_image_loader.py](../tests/test_image_loader.py) · `test_load_ome_tiff_grayscale_and_metadata`、`test_load_rgb_png_jpg_bmp_and_exif_transpose`、`test_load_invalid_or_missing_image_returns_error` |
@@ -15,7 +16,7 @@
 | 旧配置与多步预设 | 分别用恒压、通道或通道均值计算电导，切换量纲并测试复制图像 | 通道或通道均值使用非 1 旧除数时整组拒绝应用预设，保留原结果。恒压忽略旧除数。量纲不匹配须重新选通道。Copy Figure 忽略旧独立倍率。新版保留共享旧键，同值确认后不再提示 | [test_b76_calibration.py](../tests/test_b76_calibration.py) · `test_whole_preset_rejected`、`test_presets`、`test_cross_quantity_live_edit`、`test_copy_figure_legacy_scale_ignored`、`test_legacy_gain_notice` |
 | 普通 H5、TDMS 和无单位信号 | 补单位、换文件、清除记忆、选择冲突单位并另存 | NPA 文件单位优先，冲突选择限当前文件，读回保留来源和数值，普通 TDMS 的采集电压仅作原始单位提示 | [test_b73_units.py](../tests/test_b73_units.py) · `test_memory_and_roundtrip`、`test_conflict_and_legacy`、`test_conflict_is_local_and_saved_unit_is_explained`、`test_saved_user_unit_is_locked`、`test_ordinary_tdms_ignores_acquisition_units`、`test_gui_save_after_replay` |
 | 通用名与普通通道混合，另有历史配置 | 补单位后换文件，另存单列数组 | 通用名只对当前文件生效，换文件重新提示，普通名称沿用，单列 H5 保留标注 | [test_b73_review.py](../tests/test_b73_review.py) · `test_generic_units_only_apply_to_open_file`、`test_generic_ignores_old_preference_and_saves_vector` |
-| 普通和 LDA H5，默认只载入前 2 个数据通道，可在 View 页关闭限制 | 处理后同名保存，分别取消、确认，另试全部载入或覆盖其他文件 | 仅部分载入且覆盖源文件时列出将删除的通道，超过 5 个显示前 5 个和总数。仅列出待删除通道时默认 No，其余确认框沿用原默认按钮。取消后原件逐字节不变，确认后未载入通道已删除，已处理数组和 LDA 位置数据一致 | [test_b73_save.py](../tests/test_b73_save.py) · `test_overwrite_prompt_and_result`、`test_overwrite_prompt_scope` |
+| 第三方和 LDA H5，默认只载入前 2 个数据通道，可在 View 页关闭限制 | 处理后同名保存，分别取消、确认，另试全部载入或覆盖其他文件 | 仅部分载入且覆盖源文件时列出将删除的通道，超过 5 个显示前 5 个和总数。仅列出待删除通道时默认 No，其余确认框沿用原默认按钮。取消后原件逐字节不变，确认后未载入通道已删除，已处理数组和 LDA 位置数据一致 | [test_b73_save.py](../tests/test_b73_save.py) · `test_overwrite_prompt_and_result`、`test_overwrite_prompt_scope` |
 | 只读文件、只读目录、权限位和符号链接 | 确认覆盖，模拟根属性被篡改、带路径的底层异常，另测不同 umask 下新建文件 | 只读或核验失败时原件不变，无路径泄漏。新文件使用系统默认权限，覆盖保留权限位，符号链接指向的真实文件得到更新 | [test_b73_save.py](../tests/test_b73_save.py) · `test_read_only_target_in_ui`、`test_read_only_folder_is_private`、`test_new_file_mode`、`test_existing_mode_and_symlink`、`test_root_attribute_mismatch`、`test_untrusted_exception_message_is_private` |
 | 新建与覆盖 H5 | 第二个数据集写入失败、读回内容或单位不符、替换失败，另测含 NaN 的正常保存 | 先写同目录临时文件并读回再替换。失败返回 Save error，原件不变，无新目标和临时文件残留 | [test_b73_save.py](../tests/test_b73_save.py) · `test_midwrite_failure_in_ui`、`test_failed_save_never_publishes`、`test_new_file_readback_before_replace` |
 | 多级分组、CH1、Unnamed: 1、带自定义标签与无单位通道 | 按末段匹配通用名，载入纯标签与混合文件，从菜单补单位 | 自定义标签不触发提示，混合文件只提示真正缺单位的通道，菜单可补单位 | [test_b73_save.py](../tests/test_b73_save.py) · `test_generic_channel_leaf`、`test_custom_tag_banner_and_menu` |
@@ -23,7 +24,10 @@
 | 含 `(raw)`、`(na)`、带分组的时间通道及 H5 冲突记录 | 重载、直接确认列表外记忆、清除、解决或保留冲突后连续另存两次 | 普通括号可补单位，分组时间通道仍可选。直接确认保留记忆，只有明确清除才移除。未解决冲突保留原证据，已解决按用户选择读回 | [test_b73_review.py](../tests/test_b73_review.py) · `test_non_unit_suffix_can_be_annotated`、`test_unlisted_unit_survives_accept`、`test_grouped_time_remains_available`、`test_conflict_survives_save_until_resolved` |
 | 有效全零记录 | 分别读普通与示波器 CSV、H5、TDMS、模拟 ABF | 保留原零波形，不因振幅为零拒绝文件 | [test_b7_provenance.py](../tests/test_b7_provenance.py) · `test_zero_waveform_is_valid` |
 | 同名通道、两种文件格式 | 在 View 改选择，先不 Apply，再 Apply 并切换格式 | 只有 Apply 改变显示和保存偏好。返回原格式后恢复选择 | [test_b4_navigation.py](../tests/test_b4_navigation.py) · `test_channels_only_applied_and_saved_on_apply` |
-| 已识别 stable、其他分支或无法识别分支 | 启动，观察状态栏右下角 | 依次显示 NPA v版本 · Stable 期号、Test 期号或仅期号后缀。启动探测一次 | [test_b1_channel.py](../tests/test_b1_channel.py) · `test_startup_channel_text_color_and_single_detection`、`test_app_stage_constant_exists_and_has_phase_format` |
+| `main` | 启动后查看状态栏右下角，在 Help → About 核对期号 | 只显示 `NPA v4.0.0rc1`，无警示色。About 显示 `Version 4.0.0rc1 · B8.0` | [test_b1_channel.py](../tests/test_b1_channel.py) · `test_startup_channel_text_color_and_single_detection` |
+| `stable` | 启动后查看状态栏右下角 | 显示 `NPA v4.0.0rc1 · Stable B8.0`，无警示色 | [test_b1_channel.py](../tests/test_b1_channel.py) · `test_startup_channel_text_color_and_single_detection` |
+| 其他已识别分支 | 启动后查看状态栏右下角，再触发状态消息 | 显示 `NPA v4.0.0rc1 · Test B8.0`，使用警示色。分支只在启动时探测一次 | [test_b1_channel.py](../tests/test_b1_channel.py) · `test_startup_channel_text_color_and_single_detection` |
+| 无法识别分支、分离头、无 Git 或无 `.git` | 启动后查看状态栏右下角，在 Help → About 核对期号 | 只显示 `NPA v4.0.0rc1`，无警示色。About 显示 `Version 4.0.0rc1 · B8.0` | [test_b1_channel.py](../tests/test_b1_channel.py) · `test_startup_channel_text_color_and_single_detection`、`test_unpacked_release_ignores_enclosing_repository` |
 | 主窗口初始化在建好菜单栏后中断 | 关闭窗口 | 关闭事件被接受，不抛异常。更早阶段中断的情况未覆盖 | [test_main_window_init.py](../tests/test_main_window_init.py) · `test_close_after_menu_setup_interrupted` |
 
 ## 自动覆盖 · 处理、撤销与保存
@@ -83,6 +87,6 @@
 | 真屏、外接鼠标或触控板、Histogram 可见游标 | 在不同缩放比例和窗口尺寸下拖动，Shift 选区、右拖缩放、双击复位 | 不抢焦点、不误移动游标，能复位，标签与手势提示可读 |
 | 两份合成记录、并排打开分析窗口 | 切换文件并检查来源、横幅和 Refresh，调整窗口大小 | 用户能区分当前数据与旧快照，按钮、比较项和图轴不被截断 |
 | 含已知频率信号的 PSD，另有一条 I–V 拟合 | Shift 拖频带，复制 Curve Fit 结果到文本编辑器 | 频带和 RMS 单位可读，粘贴文本与屏幕 G 值及 nS 单位一致 |
-| 目标桌面的候选构建 | 从实际启动入口打开，试载有效记录和坏文件 | 核对版本、期号与渠道。错误提示可读，原图仍可操作，退出无残留对话框 |
+| 目标桌面的候选构建 | 从实际入口启动，查看状态栏右下角和 Help → About，再试载有效记录和坏文件 | 状态栏符合上方对应的分支规则，About 显示 `Version 4.0.0rc1 · B8.0`。错误提示可读，原图仍可操作，退出无残留对话框 |
 
 记录候选提交、系统、显示比例、通过项与偏差。发布前还需执行[发布清单](RELEASE.md)中的真实数据复跑和独立审查。

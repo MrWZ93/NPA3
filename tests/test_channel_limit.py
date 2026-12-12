@@ -97,7 +97,7 @@ def test_abf_loads_only_first_two_channels_by_default(tmp_path, monkeypatch):
             self.sweepY = np.full(3, float(channel + 1))
 
     monkeypatch.setattr(dp_mod, "ABF_SUPPORT", True)
-    monkeypatch.setattr(dp_mod, "pyabf", type("FakeMod", (), {"ABF": FakeABF}))
+    monkeypatch.setattr("core.loaders.abf.pyabf", type("FakeMod", (), {"ABF": FakeABF}))
 
     proc = FileDataProcessor()
     ok, data, info = proc.load_file(str(abf_path))

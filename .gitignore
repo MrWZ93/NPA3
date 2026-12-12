@@ -12,3 +12,4 @@ run_packages/
 /notes/
 /notes_index.json
 .pytest_cache/
+.DS_Store

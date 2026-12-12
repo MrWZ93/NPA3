@@ -23,7 +23,7 @@ python -m pip install -r requirements.txt
 python main.py
 ```
 
-以后新开终端只需重新激活并启动。也可在**另一份干净副本**里运行安装脚本。脚本按可用版本安装，会覆盖该副本的 requirements.txt，未显式安装 pytest。若可选读取器安装失败，对应格式将不可用。
+以后新开终端只需重新激活并启动。首次安装也可直接运行安装脚本。脚本按 requirements.txt 中的固定版本安装依赖（含 pytest、npTDMS 和 pyabf），不会改写该文件。
 
 ```bash
 bash setup_venv.sh
@@ -31,9 +31,9 @@ source activate.sh
 python main.py
 ```
 
-### Windows · 命令提示符（未验证）
+### Windows · 命令提示符（未在 Windows 上验证）
 
-同样会改写 requirements.txt。先确认默认 Python 是 3.13。
+安装脚本同样按 requirements.txt 安装固定版本。先确认默认 Python 是 3.13。
 
 ```bat
 setup_venv.bat
@@ -53,7 +53,7 @@ PYTHON=venv/bin/python scripts/run_tests.sh --synthetic -q
 scripts/run_tests.sh tests/test_b7_known_answer.py -q
 ```
 
-[测试入口](scripts/run_tests.sh) 默认使用 python3，在临时工作目录中隔离配置并使用 Qt 离屏模式。不指定文件且省略 `--synthetic` 时也会收集真实数据测试，找不到指定数据时自动跳过。
+[测试入口](scripts/run_tests.sh) 默认使用 python3，在临时工作目录中隔离配置并使用 Qt 离屏模式。不指定文件且省略 `--synthetic` 时也会收集真实数据测试，找不到指定数据时自动跳过。可一次指定多个测试文件，相对路径按仓库根目录解析。参数顺序为：`--synthetic`（可选，必须放第一个）、测试路径、pytest 选项。
 
 ## 可选 MCP 适配器
 

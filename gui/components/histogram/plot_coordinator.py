@@ -9,15 +9,14 @@ import logging
 import numpy as np
 from matplotlib.ticker import LogFormatter
 from matplotlib.widgets import SpanSelector
-from gui.styles import MAIN_PLOT_COLOR
 from gui.plot_interaction import bind_navigation
 from utils.plot_input import shift_pressed
-from PyQt6.QtCore import pyqtSignal, Qt
+from PyQt6.QtCore import pyqtSignal
 
 from .base_plot import BasePlot
 from .cursor_manager import CursorManager
 from .fitting_manager import FittingManager
-from .plot_utils import RecursionGuard, DataCleaner, AxisCalculator
+from .plot_utils import RecursionGuard
 
 from .error_handler import safe_exc_info
 
@@ -103,9 +102,6 @@ class HistogramPlot(BasePlot):
     
     def _setup_context_menu(self):
         """设置右键菜单功能"""
-        from PyQt6.QtWidgets import QMenu
-        from PyQt6.QtGui import QAction
-        
         # 连接右键事件
         self.mpl_connect('button_press_event', self._on_right_click)
     
@@ -174,10 +170,6 @@ class HistogramPlot(BasePlot):
     def refresh_cursors_after_plot_update(self):
         """在plot更新后刷新cursor"""
         self.cursor_manager.refresh_cursors_after_plot_update()
-    
-    def refresh_cursors_for_histogram_mode(self):
-        """在直方图模式下刷新cursor"""
-        self.cursor_manager.refresh_cursors_for_histogram_mode()
     
     def set_cursors_visible(self, visible):
         """设置cursor可见性"""
@@ -310,10 +302,6 @@ class HistogramPlot(BasePlot):
             # Shift+left belongs to the fit rectangle, never to pan.
             self._histogram_navigation.can_pan = lambda event: not shift_pressed(event)
             
-            # 刷新cursor显示
-            if hasattr(self.cursor_manager, 'cursors') and self.cursor_manager.cursors:
-                self.refresh_cursors_for_histogram_mode()
-            
             # 基线 I₀ 标记（如有）
             self.draw_baseline_markers()
             # The new axes must own the fit artists before either view can
@@ -391,13 +379,6 @@ class HistogramPlot(BasePlot):
                 visible=visible, zorder=15)
             self._fit_annotations.append(tag)
 
-    def _calculate_data_hash(self):
-        """计算数据哈希值用于检测数据变化"""
-        if self.histogram_data is not None:
-            from .plot_utils import DataHasher
-            return DataHasher.calculate_data_hash(self.histogram_data)
-        return None
-    
     # =================== 额外的绘图方法 ===================
     
     def move_highlight(self, position_percent):

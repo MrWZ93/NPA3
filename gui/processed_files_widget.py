@@ -8,8 +8,7 @@ import os
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QListWidget,
                             QListWidgetItem, QInputDialog, QLineEdit, QMessageBox,
                             QApplication, QPushButton)
-from PyQt6.QtCore import Qt, QSize, QTimer, pyqtSignal
-from PyQt6.QtGui import QFont, QIcon
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 
 from gui.styles import empty_state
 from utils.file_utils import show_file_context_menu

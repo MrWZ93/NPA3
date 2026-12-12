@@ -10,9 +10,6 @@ import numpy as np
 from gui.styles import MAIN_PLOT_COLOR
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
-import matplotlib.pyplot as plt
-from matplotlib.widgets import SpanSelector
-import matplotlib.gridspec as gridspec
 from scipy import stats
 from PyQt6.QtCore import pyqtSignal
 

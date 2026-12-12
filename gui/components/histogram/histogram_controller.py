@@ -6,9 +6,7 @@ Histogram Controller - 直方图控制器
 """
 
 import logging
-from gui.export_tools import choose_export_file
 import os
-import numpy as np
 from gui.styles import trace_color
 from .error_handler import ErrorHandler
 
@@ -45,13 +43,6 @@ class HistogramController:
         if hasattr(self.view, 'subplot3_canvas') and hasattr(self.view.subplot3_canvas, 'cursor_position_updated'):
             self.view.subplot3_canvas.cursor_position_updated.connect(self.on_cursor_position_updated)
         
-        # 暗色模式和导出功能
-        if hasattr(self.view.histogram_control, 'dark_mode_changed'):
-            self.view.histogram_control.dark_mode_changed.connect(self.on_dark_mode_changed)
-        
-        if hasattr(self.view.histogram_control, 'export_image_requested'):
-            self.view.histogram_control.export_image_requested.connect(self.export_image)
-    
     def _update_plot(self, channel_name=None):
         """更新绘图，使用当前设置"""
         try:
@@ -89,9 +80,6 @@ class HistogramController:
                 file_name=file_name
             )
             
-            # 更新统计信息
-            self._update_statistics(channel_data)
-            
             if channel_name:
                 self.view.status_bar.showMessage(f"Selected channel: {channel_name}")
                 
@@ -102,45 +90,6 @@ class HistogramController:
                 "Plot Update Error",
                 status_bar=self.view.status_bar
             )
-    
-    def _update_statistics(self, data):
-        """更新数据统计信息"""
-        if data is None or len(data) == 0:
-            return
-            
-        # 计算基本统计量
-        try:
-            stats_info = {
-                "Count": len(data),
-                "Min": np.min(data),
-                "Max": np.max(data),
-                "Mean": np.mean(data),
-                "Median": np.median(data),
-                "Std Dev": np.std(data)
-            }
-            
-            # 更新统计信息显示
-            if hasattr(self.view, 'update_statistics_display'):
-                self.view.update_statistics_display(stats_info)
-            
-        except Exception as exc:
-            logger.warning("Could not update histogram statistics (%s)", type(exc).__name__)
-    
-    def _update_highlighted_statistics(self):
-        """更新高亮区域的统计信息"""
-        if not hasattr(self.view.plot_canvas, 'data') or self.view.plot_canvas.data is None:
-            return
-            
-        # 获取高亮区域数据
-        highlight_min = self.view.plot_canvas.highlight_min
-        highlight_max = self.view.plot_canvas.highlight_max
-        data = self.view.plot_canvas.data
-        
-        # 应用数据取反设置
-        highlighted_data = -data[highlight_min:highlight_max] if self.view.plot_canvas.invert_data else data[highlight_min:highlight_max]
-        
-        # 更新统计信息
-        self._update_statistics(highlighted_data)
     
     def on_channel_changed(self, channel_name):
         """处理通道选择变化"""
@@ -153,17 +102,9 @@ class HistogramController:
         """处理直方图箱数变化"""
         self.view.plot_canvas.update_bins(bins)
         
-        # 如果当前有数据，更新统计信息
-        channel_data = self.data_manager.get_channel_data()
-        if channel_data is not None:
-            self._update_statistics(channel_data)
-    
     def on_highlight_size_changed(self, size_percent):
         """处理高亮区域大小变化"""
         self.view.plot_canvas.update_highlight_size(size_percent)
-        
-        # 更新高亮区域的统计信息
-        self._update_highlighted_statistics()
         
         # 清除拟合数据（因为高亮区域变化了）
         self.view._clear_shared_fits_on_data_change()
@@ -173,16 +114,8 @@ class HistogramController:
     
     def on_highlight_position_changed(self, position_percent):
         """处理高亮区域位置变化"""
-        if hasattr(self.view.plot_canvas, 'move_highlight'):
-            self.view.plot_canvas.move_highlight(position_percent)
-        else:
-            # 如果move_highlight方法不存在，使用update_highlight_position
-            if hasattr(self.view.plot_canvas, 'update_highlight_position'):
-                self.view.plot_canvas.update_highlight_position(position_percent)
-        
-        # 更新高亮区域的统计信息
-        self._update_highlighted_statistics()
-        
+        self.view.plot_canvas.move_highlight(position_percent)
+
         # 清除拟合数据（因为高亮区域变化了）
         self.view._clear_shared_fits_on_data_change()
         
@@ -213,46 +146,6 @@ class HistogramController:
         self.view.plot_canvas.set_invert_data(enabled)
         # 注意：set_invert_data会完全重绘，所以不需要单独更新subplot3
         self.view.status_bar.showMessage(f"Data inversion: {'enabled' if enabled else 'disabled'}")
-    
-    def on_dark_mode_changed(self, enabled):
-        """处理暗色模式变化"""
-        if hasattr(self.view.plot_canvas, 'set_dark_mode'):
-            self.view.plot_canvas.set_dark_mode(enabled)
-            self.view.status_bar.showMessage(f"Dark mode: {'enabled' if enabled else 'disabled'}")
-    
-    def export_image(self):
-        """导出当前图像"""
-        
-        # 获取保存路径
-        file_path, _ = choose_export_file(
-            self.view,
-            "Export Image",
-            "",
-            "PNG Files (*.png);;JPEG Files (*.jpg);;PDF Files (*.pdf);;All Files (*)"
-        )
-        
-        if not file_path:
-            return
-        
-        try:
-            # 保存图像
-            if hasattr(self.view.plot_canvas, 'save_figure'):
-                success = self.view.plot_canvas.save_figure(file_path)
-                
-                if success:
-                    self.view.status_bar.showMessage(f"Image exported to {file_path}")
-                else:
-                    self.view.status_bar.showMessage("Failed to export image")
-            else:
-                self.view.status_bar.showMessage("Image export not supported")
-                
-        except Exception as e:
-            ErrorHandler.handle_error(
-                self.view,
-                e,
-                "Export Error",
-                status_bar=self.view.status_bar
-            )
     
     def _update_subplot3_histogram(self):
         """更新subplot3直方图视图"""

@@ -16,14 +16,15 @@ import logging
 from gui.export_tools import copy_text_to_clipboard
 from gui.styles import button_css
 from gui.styles import ANALYSIS_CSS
-from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QGridLayout,
+from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                             QPushButton, QAbstractItemView, QMenu, QDialog, QFormLayout,
                             QDoubleSpinBox, QGroupBox, QFrame, QToolButton, QLineEdit,
-                            QApplication, QTableWidget, QTableWidgetItem, QHeaderView,
+                            QTableWidget, QTableWidgetItem, QHeaderView,
                             QCheckBox, QWidgetAction, QSizePolicy)
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QBrush, QFont, QAction
+from PyQt6.QtGui import QColor, QBrush, QFont
 
+from utils.config_manager import ConfigManager
 from .baseline import HistogramBaseline, fit_mu_se
 
 logger = logging.getLogger(__name__)
@@ -160,7 +161,6 @@ class FitInfoPanel(QWidget):
     fit_deleted = pyqtSignal(int)
     fits_deleted = pyqtSignal(list)
     fit_edited = pyqtSignal(int, dict)
-    export_all_fits = pyqtSignal()
     copy_all_fits = pyqtSignal()          # 复制文字报告
     toggle_fit_labels = pyqtSignal(bool)
     # 基线 I₀
@@ -458,8 +458,9 @@ class FitInfoPanel(QWidget):
     def _load_copy_settings():
         settings = dict(DEFAULT_COPY_SETTINGS)
         try:
-            from .settings_manager import SettingsManager
-            saved = SettingsManager().load_settings(SETTINGS_KEY) or {}
+            saved = ConfigManager().config.get(SETTINGS_KEY)
+            if not isinstance(saved, dict):
+                return settings
             valid = {k for k, _ in COPY_FIELDS}
             if isinstance(saved.get("fields"), list):
                 fields = [f for f in saved["fields"] if f in valid]
@@ -473,8 +474,7 @@ class FitInfoPanel(QWidget):
 
     def _save_copy_settings(self):
         try:
-            from .settings_manager import SettingsManager
-            SettingsManager().save_settings(SETTINGS_KEY, self.copy_settings)
+            ConfigManager().update_config(SETTINGS_KEY, self.copy_settings)
         except Exception as exc:
             logger.warning("Could not save fit copy settings (%s)", type(exc).__name__)
 

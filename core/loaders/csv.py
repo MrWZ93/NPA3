@@ -1,3 +1,4 @@
+import logging
 import os
 from datetime import datetime
 from itertools import islice
@@ -7,13 +8,15 @@ import pandas as pd
 
 from .common import _LoadError, _limit_loaded_channels
 
+logger = logging.getLogger(__name__)
+
 # 导入示波器CSV文件加载模块
 try:
     from core.load_oscilloscope_csv import load_oscilloscope_csv
     OSCILLOSCOPE_CSV_SUPPORT = True
 except ImportError:
     OSCILLOSCOPE_CSV_SUPPORT = False
-    print("load_oscilloscope_csv module not found, oscilloscope CSV support will be limited")
+    logger.warning("Oscilloscope CSV support unavailable")
 
 
 def _load_csv(self, file_path, max_data_channels=None):
@@ -22,8 +25,7 @@ def _load_csv(self, file_path, max_data_channels=None):
     old_thread_count = None
     
     try:
-        import logging
-        logging.info("Loading CSV file")
+        logger.info("Loading CSV file")
         
         # 检查文件路径是否存在
         if not os.path.exists(file_path):
@@ -34,7 +36,7 @@ def _load_csv(self, file_path, max_data_channels=None):
             old_thread_count = pd.options.io_thread_count
             pd.options.io_thread_count = 1  # 强制使用单线程模式
         except Exception as thread_exc:
-            logging.warning(f"Failed to set thread count: {str(thread_exc)}")
+            logger.debug("CSV thread setting unavailable (%s)", type(thread_exc).__name__)
         
         # Once scope metadata identifies the format, do not reinterpret
         # header numbers (e.g. HResolution) as ordinary CSV measurements.
@@ -95,7 +97,7 @@ def _load_csv(self, file_path, max_data_channels=None):
                             rate = float(numbers[0])
                             if rate > 0:
                                 sampling_rate_found = rate
-                                logging.info(f"Found sampling rate in header: {rate} Hz")
+                                logger.debug("Detected sampling rate in CSV header")
                         except ValueError:
                             pass
             else:
@@ -121,7 +123,7 @@ def _load_csv(self, file_path, max_data_channels=None):
                             low_memory=True,
                             dtype=None)
         except Exception as e:
-            logging.warning(f"StringIO CSV parsing failed: {str(e)}, trying direct file reading")
+            logger.warning("In-memory CSV parsing failed, retrying from file (%s)", type(e).__name__)
         
         # 方法2：如果方法1失败，尝试直接从文件读取
         if df is None:
@@ -133,7 +135,7 @@ def _load_csv(self, file_path, max_data_channels=None):
                                 encoding='utf-8-sig',
                                 engine='python')  # 使用python引擎处理特殊情况
             except Exception as e:
-                logging.warning(f"Direct file CSV parsing failed: {str(e)}, trying manual parsing")
+                logger.warning("Direct CSV parsing failed, retrying manually (%s)", type(e).__name__)
         
         # 方法3：如果前两种方法都失败，使用手动解析
         if df is None:
@@ -158,7 +160,7 @@ def _load_csv(self, file_path, max_data_channels=None):
                 df = pd.DataFrame(data_rows, columns=header)
                 
             except Exception as e:
-                logging.error(f"Manual CSV parsing also failed: {str(e)}")
+                logger.error("Manual CSV parsing failed (%s)", type(e).__name__)
                 raise _LoadError("Empty file or invalid CSV rows.") from e
         
         # 如果df仍然为空，抛出错误
@@ -216,9 +218,9 @@ def _load_csv(self, file_path, max_data_channels=None):
                     self.current_data[time_col] = time_data.values
                     time_column_used = time_col
                     self.file_info["Time Column"] = time_col
-                    logging.info(f"Using column '{time_col}' as time axis")
+                    logger.debug("Using CSV time column")
             except Exception as e:
-                logging.warning(f"Failed to process time column '{time_col}': {str(e)}")
+                logger.warning("Could not process CSV time column (%s)", type(e).__name__)
         
         # 将所有数值列加载为数据通道（默认仅加载前 max_data_channels 个非时间通道）
         data_channels_count = 0
@@ -237,17 +239,15 @@ def _load_csv(self, file_path, max_data_channels=None):
                         self.current_data[col] = numeric_data.fillna(0).values
                         data_channels_count += 1
                 else:
-                    logging.warning(f"Column '{col}' contains no valid numeric data, skipping")
+                    logger.warning("Skipping nonnumeric CSV column")
             except Exception as e:
-                logging.warning(f"Failed to process column '{col}': {str(e)}")
+                logger.warning("Could not process CSV column (%s)", type(e).__name__)
         
         # 检查是否有有效数据
         if data_channels_count == 0:
             raise _LoadError("No numeric data columns found.")
         
-        logging.info(f"Successfully loaded {data_channels_count} data channels from CSV file")
-        if time_column_used:
-            logging.info(f"Time column: {time_column_used}")
+        logger.info("Loaded CSV file")
         
         # 添加加载的通道数到文件信息
         self.file_info["Data Channels Loaded"] = (

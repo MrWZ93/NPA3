@@ -11,46 +11,44 @@
 4. 移除不兼容的pandas设置
 """
 
-import numpy as np
-import pandas as pd
+import logging
 import os
 from datetime import datetime
 
+import numpy as np
+import pandas as pd
+
+logger = logging.getLogger(__name__)
+
+
+def _check_numeric_range(values):
+    # Validation historically required both extrema to support fixed-point formatting.
+    # Reductions alone also accept object arrays containing strings or None.
+    format(np.min(values), ".6f")
+    format(np.max(values), ".6f")
+
+
 def self_validation(data_dict, data_shape, time_column):
-    """
-    验证数据字典是否合理并输出详细信息
-    """
+    """验证数据字典，诊断信息不包含原始数据。"""
     try:
-        print("\n=== 数据验证 ====")
-        
         # 验证数据字典
         if not isinstance(data_dict, dict):
-            print("\u9519\u8bef: 数据字典类型错误")
+            logger.warning("Invalid oscilloscope data container")
             return False
-            
-        # 检查数据字典
-        channel_count = len(data_dict) - (1 if "Time" in data_dict else 0)  # 减去Time列
-        print(f"\u6570据通道数量: {channel_count}")
-        print(f"\u5404通道名称: {list(data_dict.keys())}")
-        
-        # 检查数据大小
-        print(f"\u539f始数据形状: {data_shape}")
-        
+
         # 检查时间列
         if len(time_column) > 0:
             try:
-                print(f"\u65f6间列长度: {len(time_column)}")
-                print(f"\u65f6间列范围: {np.min(time_column):.6f} 到 {np.max(time_column):.6f}")
+                _check_numeric_range(time_column)
                 # 检查时间是否单调递增
                 if len(time_column) > 1:
                     is_monotonic = np.all(np.diff(time_column) >= 0)
-                    print(f"\u65f6间列是否单调递增: {is_monotonic}")
                     if not is_monotonic:
-                        print("\u8b66\u544a: 时间列不是单调递增的")
+                        logger.warning("Nonmonotonic time axis")
             except Exception as e:
-                print(f"\u8b66\u544a: 时间列分析错误: {str(e)}")
+                logger.warning("Time axis validation failed (%s)", type(e).__name__)
         else:
-            print("\u8b66\u544a: 时间列为空")
+            logger.warning("Empty time axis")
         
         # 检查每个数据通道
         valid_channels = 0
@@ -58,23 +56,22 @@ def self_validation(data_dict, data_shape, time_column):
             if channel != "Time":
                 try:
                     if len(data) > 0:
-                        print(f"\u901a道 {channel}: \u957f度={len(data)}, \u8303\u56f4={np.min(data):.6f} 到 {np.max(data):.6f}")
+                        _check_numeric_range(data)
                         valid_channels += 1
                     else:
-                        print(f"\u8b66\u544a: 通道 {channel} 数据为空")
+                        logger.warning("Empty oscilloscope channel")
                 except Exception as e:
-                    print(f"\u8b66\u544a: 通道 {channel} 数据分析错误: {str(e)}")
+                    logger.warning("Channel validation failed (%s)", type(e).__name__)
         
         # 检查是否有有效通道
         if valid_channels == 0:
-            print("\u9519\u8bef: 没有有效的数据通道")
+            logger.warning("No valid oscilloscope channels")
             return False
             
-        print("=== 验证完成 ===\n")
         return valid_channels > 0 and len(time_column) > 0
         
     except Exception as e:
-        print(f"\u9a8c证过程发生错误: {str(e)}")
+        logger.warning("Oscilloscope validation failed (%s)", type(e).__name__)
         return False
 
 def load_oscilloscope_csv(file_path, force_time_from_zero=False):
@@ -118,9 +115,7 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
         if not is_oscilloscope:
             return None, None, None
             
-        print("CSV file header:")
-        for i in range(min(15, len(lines))):
-            print(f"Line {i}: {lines[i].strip()}")
+        logger.debug("Reading oscilloscope CSV lines=%d", len(lines))
         
         # 解析元数据
         metadata = {}
@@ -140,19 +135,16 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
             # 方法1: 以逗号开头且后面有数字
             if line.startswith(',') and any(p.strip() and (p.strip()[0].isdigit() or p.strip()[0] == '-' or p.strip()[0] == '.') for p in parts[1:]):
                 data_start_line = i
-                print(f"Found data start at line {i} (method 1)")
                 break
             
             # 方法2: HUnit行后就是数据
             if i > 0 and "HUnit" in lines[i-1]:
                 data_start_line = i
-                print(f"Found data start at line {i} (method 2)")
                 break
                 
             # 方法3: 首列为空，后面有数字或负数
             if parts[0] == '' and len(parts) > 1 and any(p.strip() and (p.strip()[0].isdigit() or p.strip()[0] == '-' or p.strip()[0] == '.') for p in parts[1:]):
                 data_start_line = i
-                print(f"Found data start at line {i} (method 3)")
                 break
             
             # 解析元数据
@@ -171,10 +163,7 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
                         elif p_str.endswith('"'):
                             p_str = p_str[:-1]
                         values.append(p_str)
-                
-                # 调试输出
-                print(f"Metadata: {key} = {values}")
-                
+
                 # 处理特殊字段
                 if key == "HResolution" and values:
                     try:
@@ -199,7 +188,6 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
                 parts = [p.strip() for p in line.split(',')]
                 if len(parts) > 1 and parts[0] == '' and len([p for p in parts[1:] if p and (p[0].isdigit() or p[0] == '-' or p[0] == '.')]) > 0:
                     data_start_line = i
-                    print(f"Found data start at line {i} (method 4)")
                     break
             
             # 特别检查HUnit行后的行作为数据起始
@@ -207,7 +195,6 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
                 for i, line in enumerate(lines):
                     if "HUnit" in line and i+1 < len(lines):
                         data_start_line = i+1
-                        print(f"Found data start at line {i+1} (method 5 - after HUnit)")
                         break
                     
         # 如果仍然找不到，选择默认行
@@ -228,7 +215,7 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
             if candidates:
                 # 选择数字列最多的行
                 data_start_line = max(candidates, key=lambda x: x[1])[0]
-                print(f"Defaulted data start to line {data_start_line} (best candidate)")
+                logger.debug("Using inferred CSV data start")
             else:
                 # 最后的默认选择 - 查看常见的数据起始行
                 common_starts = [9, 10, 11, 12]  # 常见数据起始行
@@ -237,13 +224,13 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
                         parts = [p.strip() for p in lines[line_num].split(',')]
                         if len(parts) > 1 and (parts[0] == '' or is_numeric(parts[0])):
                             data_start_line = line_num
-                            print(f"Defaulted data start to common line {data_start_line}")
+                            logger.debug("Using common CSV data start")
                             break
                 
                 # 如果仍未找到，使用固定值
                 if data_start_line == -1:
                     data_start_line = 10
-                    print(f"Defaulted data start to line {data_start_line} (fixed default)")
+                    logger.debug("Using default CSV data start")
         
         # 确定通道数量
         trace_names = []
@@ -253,22 +240,14 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
                 trace_names = [name for name in metadata["TraceName"] if name]
             else:
                 trace_names = [metadata["TraceName"]]
-            
-            print(f"Found trace names in metadata: {trace_names}")
-            
-            # 调试输出而不改变原始数据
-            channels_count = len([col for col in trace_names if col]) # 有效通道数
-            print(f"CSV数据节梳分析: 共{channels_count}个通道")
-                
+
         # 计算采样率
         sampling_rate = 1.0 / h_resolution if h_resolution and h_resolution != 0 else 1.0
         
         # 处理数据部分
         data_lines = lines[data_start_line:]
         data_values = []
-        
-        print(f"Data section starts at line {data_start_line}, file has {len(lines)} lines total")
-        
+
         # 处理数据行
         for line in data_lines:
             line = line.strip()
@@ -300,12 +279,10 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
         # 检查解析结果
         if not data_values:
             raise ValueError("No valid data found in file")
-            
-        print(f"First few data values: {data_values[:5]}")
-        
+
         # 转换为numpy数组
         data_array = np.array(data_values)
-        print(f"Data array shape: {data_array.shape}")
+        logger.debug("Oscilloscope CSV rows=%d columns=%d", *data_array.shape)
         
         # 检查数据形状
         if data_array.shape[1] < 2:
@@ -318,19 +295,14 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
         # 检查并清理NaN值
         nan_count = np.isnan(data_array).sum()
         if nan_count > 0:
-            print(f"Warning: Found {nan_count} NaN values in data")
+            logger.warning("Replacing missing CSV entries with zeros")
             data_array = np.nan_to_num(data_array, nan=0.0)
-        
-        # 提取数据：第一列是时间，其余是通道数据
-        print(f"\n>>> 数据形状检查 <<< ")
-        print(f"Data array shape: {data_array.shape}")
         
         # 检查数据列数是否与预期匹配
         if data_array.shape[1] >= 2:  # 至少需要两列（时间和一个通道）
             # CSV数据处理特殊情况：第一列应该是时间，但在这个格式中第一列为空
             # 生成时间列并提取实际数据通道
             if h_resolution is not None and h_resolution > 0:
-                print(f"Creating time column with h_resolution={h_resolution}, h_offset={h_offset}")
                 # 使用h_resolution和h_offset生成精确的时间轴
                 time_column = np.arange(0, len(data_array) * h_resolution, h_resolution)
                 # 应用HOffset偏移
@@ -341,29 +313,24 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
                 if force_time_from_zero and len(time_column) > 0:
                     min_time = np.min(time_column)
                     if min_time < 0:
-                        print(f"Adjusting time axis: shifting by {min_time} to start from 0")
+                        logger.debug("Shifting time axis to zero")
                         time_column = time_column - min_time
             else:
-                print("Warning: Invalid h_resolution, using default time column")
+                logger.warning("Invalid time resolution, using default time axis")
                 time_column = np.arange(len(data_array)) * 0.0001  # 默认采样间隔
             
             # 提取实际数据通道 - 去掉第一列空值
             if data_array.shape[1] > 1 and np.isnan(data_array[:, 0]).all():
-                print("First column is empty, using from column 1")
+                logger.debug("Skipping empty leading column")
                 channels_data = data_array[:, 1:]
             else:
                 channels_data = data_array
-                
-            print(f"Detected {channels_data.shape[1]} data columns (excluding time column)")
         else:
             # 如果只有一列，假设是一个时间序列，创建一个虚拟的时间列
-            print("Warning: Only one data column detected, assuming it's a channel")
+            logger.warning("Treating single CSV column as a channel")
             channels_data = data_array
             time_column = np.arange(len(data_array))
-            
-        print(f"Time column shape: {time_column.shape}")
-        print(f"Channels data shape: {channels_data.shape}")
-        
+
         # 创建数据字典
         data_dict = {}
         
@@ -372,36 +339,26 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
         if trace_names:
             # 过滤掉不应该被作为通道的名称（如Model和Xviewer）
             valid_trace_names = [name for name in trace_names if name not in ["Model", "Xviewer", "", "BlockNumber"] and name]
-            print(f"Identified valid channel names: {valid_trace_names}")
         
         # 检查通道数量与数据列数是否匹配
         if len(valid_trace_names) != channels_data.shape[1]:
-            print(f"Warning: Number of channel names ({len(valid_trace_names)}) does not match data columns ({channels_data.shape[1]})")
+            logger.warning("Channel labels do not match columns, using defaults")
             # 如果通道名称数量不匹配，重新生成通道名称
             if channels_data.shape[1] > 0:
                 valid_trace_names = [f"Channel {i+1}" for i in range(channels_data.shape[1])]
-                print(f"Created default channel names: {valid_trace_names}")
-        
-        # 使用有效的通道名称
-        print("\n>>> 分配通道数据 <<< ")
-        print(f"Channel data columns: {channels_data.shape[1]}")
-        print(f"Valid channel names: {valid_trace_names}")
-        
+
         # 确保有名称可用
         if not valid_trace_names and channels_data.shape[1] > 0:
             valid_trace_names = [f"Channel {i+1}" for i in range(channels_data.shape[1])]
-            print(f"No valid names found, created default names: {valid_trace_names}")
             
         # 分配通道数据
         for i in range(min(channels_data.shape[1], len(valid_trace_names))):
             channel_name = valid_trace_names[i]
-            print(f"Mapping data column {i} to channel '{channel_name}'")
             data_dict[channel_name] = channels_data[:, i]
             
         # 如果还有未命名的通道，给它们分配默认名称
         for i in range(len(valid_trace_names), channels_data.shape[1]):
             channel_name = f"Channel {i+1}"
-            print(f"Mapping extra data column {i} to default channel '{channel_name}'")
             data_dict[channel_name] = channels_data[:, i]
         
         # 验证数据是否有效
@@ -428,7 +385,7 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
                 file_info[key] = value
         
         # 显示成功信息
-        print(f"Successfully loaded CSV file with {channels_data.shape[1]} channels and {len(time_column)} data points")
+        logger.info("Loaded oscilloscope CSV file")
         return data_dict, file_info, sampling_rate
         
     except Exception:

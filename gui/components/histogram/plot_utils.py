@@ -202,19 +202,3 @@ class ColorManager:
         """根据索引获取颜色（现在cursor和拟合曲线使用相同顺序）"""
         colors = ColorManager.get_unified_colors()
         return colors[index % len(colors)]
-
-
-class DataHasher:
-    """数据哈希工具类"""
-    
-    @staticmethod
-    def calculate_data_hash(data):
-        """计算数据哈希值用于检测数据变化"""
-        try:
-            if data is not None and len(data) > 0:
-                stats_str = f"{len(data)}_{data.min():.6f}_{data.max():.6f}_{data.mean():.6f}_{data.std():.6f}"
-                return hash(stats_str)
-            return None
-        except Exception as exc:
-            logger.warning("Could not calculate the histogram data hash (%s)", type(exc).__name__)
-            return None

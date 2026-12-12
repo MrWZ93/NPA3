@@ -1,5 +1,4 @@
 """运行包 npa-run-package/1 的校验、导入和查询（总设计文档第 5 节、6.2）。"""
-import json
 import os
 
 import numpy as np

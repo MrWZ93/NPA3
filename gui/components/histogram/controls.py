@@ -7,8 +7,8 @@ Histogram Controls - 直方图控制面板
 
 from gui.styles import ANALYSIS_CSS
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
-                           QSpinBox, QSlider, QFormLayout,
-                           QPushButton, QDoubleSpinBox, QComboBox, QCheckBox,
+                           QSpinBox, QSlider,
+                           QDoubleSpinBox, QComboBox, QCheckBox,
                            QSizePolicy)
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 

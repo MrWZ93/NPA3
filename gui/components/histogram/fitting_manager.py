@@ -12,7 +12,7 @@ from matplotlib.transforms import Affine2D
 from gui.plot_interaction import AnalysisRectangleSelector
 from scipy.optimize import curve_fit
 from PyQt6.QtCore import QTimer, QObject, pyqtSignal
-from .plot_utils import ColorManager, DataHasher
+from .plot_utils import ColorManager
 
 from .error_handler import safe_exc_info
 
@@ -50,8 +50,6 @@ class FitDataManager:
     def __init__(self):
         self.gaussian_fits = []
         self.fit_regions = []
-        self.data_range = None
-        self.data_hash = None
         # 拟合变化时的回调（例如基线需要按新的拟合重算 Δμ）
         self.listeners = []
     
@@ -62,12 +60,10 @@ class FitDataManager:
             except Exception as exc:
                 logger.warning("Fit change listener failed (%s)", type(exc).__name__)
     
-    def save_fits(self, fits, regions, data_range=None, data_hash=None):
+    def save_fits(self, fits, regions):
         """保存拟合结果"""
         self.gaussian_fits = [self._copy_fit(fit) for fit in fits]
         self.fit_regions = [(r[0], r[1]) for r in regions if len(r) >= 2] if regions else []
-        self.data_range = data_range
-        self.data_hash = data_hash
         self._notify()
     
     def get_fits(self):
@@ -83,15 +79,7 @@ class FitDataManager:
         """清除所有拟合结果"""
         self.gaussian_fits.clear()
         self.fit_regions.clear()
-        self.data_range = None
-        self.data_hash = None
         self._notify()
-    
-    def is_compatible_with_data(self, data_range, data_hash):
-        """检查拟合结果是否与当前数据兼容"""
-        if self.data_hash is None or data_hash is None:
-            return False
-        return self.data_hash == data_hash
     
     def _copy_fit(self, fit):
         """复制拟合数据（不包括绘图对象）"""
@@ -564,17 +552,13 @@ class FittingManager(QObject):
     def save_current_fits(self):
         """保存当前的拟合结果到共享数据"""
         try:
-            # 计算数据哈希值
-            data_hash = self._calculate_data_hash()
-            data_range = (self.plot_canvas.histogram_data.min(), self.plot_canvas.histogram_data.max()) if hasattr(self.plot_canvas, 'histogram_data') and self.plot_canvas.histogram_data is not None else None
-            
             # 获取当前的拟合结果
             current_fits = self.gaussian_fits if self.gaussian_fits else []
             current_regions = [(r[0], r[1]) for r in self.fit_regions if len(r) >= 2] if self.fit_regions else []
             
             # 保存到共享数据
             if self.shared_fit_data is not None:
-                self.shared_fit_data.save_fits(current_fits, current_regions, data_range, data_hash)
+                self.shared_fit_data.save_fits(current_fits, current_regions)
                 
         except Exception:
             logger.exception("Could not save shared fits", exc_info=safe_exc_info())
@@ -723,12 +707,6 @@ class FittingManager(QObject):
                         
         except Exception:
             logger.exception("Could not clear previous fit artists", exc_info=safe_exc_info())
-    
-    def _calculate_data_hash(self):
-        """计算数据哈希值用于检测数据变化"""
-        if hasattr(self.plot_canvas, 'histogram_data') and self.plot_canvas.histogram_data is not None:
-            return DataHasher.calculate_data_hash(self.plot_canvas.histogram_data)
-        return None
     
     def highlight_fit(self, fit_index):
         """高亮显示特定的拟合曲线（加粗）"""

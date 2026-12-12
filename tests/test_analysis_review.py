@@ -2,7 +2,6 @@
 import os
 import sqlite3
 
-import numpy as np
 import pytest
 
 from api.service import ApiError, Service

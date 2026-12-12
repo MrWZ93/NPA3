@@ -5,8 +5,7 @@ Unit tests for HarmonicFitProcessor, zero-phase FilterProcessor, and ComboFilter
 """
 
 import numpy as np
-import pytest
-from core.data_processor import FileDataProcessor, HarmonicFitProcessor, FilterProcessor, ComboFilterProcessor
+from core.data_processor import FileDataProcessor, HarmonicFitProcessor, FilterProcessor
 
 def test_harmonic_fit_processor():
     fs = 50000.0  # 50 kHz

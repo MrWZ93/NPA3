@@ -4,20 +4,16 @@
 剪切板写入工具与出版/PPT 级视图预览设置窗口。
 """
 
-from io import BytesIO
 import os
 
 import numpy as np
-from PIL import Image
-from PyQt6.QtCore import QByteArray, QMimeData, Qt, QTimer
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QDoubleValidator, QImage, QPixmap, QResizeEvent
 from PyQt6.QtWidgets import (
-    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
     QDoubleSpinBox,
-    QFileDialog,
     QFormLayout,
     QFrame,
     QGridLayout,

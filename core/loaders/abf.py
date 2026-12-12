@@ -1,12 +1,15 @@
+import logging
 import os
 from datetime import datetime
+
+logger = logging.getLogger(__name__)
 
 try:
     import pyabf
     ABF_SUPPORT = True
 except ImportError:
     ABF_SUPPORT = False
-    print("pyabf library not installed, ABF format support will not be available")
+    logger.warning("ABF support unavailable without pyabf")
 
 
 def _load_abf(self, file_path, max_data_channels=None):

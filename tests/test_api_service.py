@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 
 from api.service import ApiError, FocusSnapshot, Service
-from core.analysis import lda_file
 
 V, I, CMD = "Raw/Membrane Voltage", "Raw/Membrane Current", "Command/Voltage Command"
 

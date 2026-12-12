@@ -115,7 +115,6 @@ def test_invalid_config_document_uses_independent_defaults(isolated_user_data, c
 def test_histogram_migrates_once_without_touching_legacy(isolated_user_data, monkeypatch):
     import builtins
     from utils.config_manager import ConfigManager
-    from gui.components.histogram.settings_manager import SettingsManager
     legacy = isolated_user_data.legacy_settings_dir
     legacy.mkdir()
     for key in ('histogram_export', 'histogram_copy'):
@@ -131,10 +130,11 @@ def test_histogram_migrates_once_without_touching_legacy(isolated_user_data, mon
         return real_open(path, *args, **kwargs)
 
     monkeypatch.setattr(builtins, 'open', no_legacy_access)
-    first, second = SettingsManager(), SettingsManager()
-    assert first.save_settings('histogram_copy', {'columns': ['mu']})
-    assert second.load_settings('histogram_copy') == {'columns': ['mu']}
-    assert second.load_settings('histogram_export') == {'old': 'histogram_export'}
+    first, second = ConfigManager(), ConfigManager()
+    first.update_config('histogram_copy', {'columns': ['mu']})
+    assert first.last_save_succeeded
+    assert second.load_config()['histogram_copy'] == {'columns': ['mu']}
+    assert second.load_config()['histogram_export'] == {'old': 'histogram_export'}
     assert {p.name: p.read_bytes() for p in legacy.iterdir()} == original
 
 

@@ -87,16 +87,23 @@ def replay_saved_h5(source_path, result_path):
         channels = json.loads(h5.attrs["channels"])
         rate = float(h5.attrs["sampling_rate"])
 
-        # Only Conductance can add a signal to the loaded prefix.
+        # Older H5 generations used a name-sorted prefix, even for NPA inputs.
+        # Reordering it would assign seeded draws to different signals.
+        legacy_order = "source_channels" not in h5.attrs
         added = sum(ProcessingOp(s["operation"]) == ProcessingOp.CONDUCTANCE
                     and bool(s["params"].get("keep_current", True)) for s in steps)
         limit = len(channels) - added
         if limit < 1:
             raise ValueError("Invalid H5 signal count")
         processor = FileDataProcessor()
-        ok, data, _ = processor.load_file(source_path, max_data_channels=limit, compute_fingerprint=True)
+        ok, data, _ = processor.load_file(source_path, max_data_channels=limit, compute_fingerprint=True,
+                                          legacy_h5_prefix=legacy_order)
         if not ok or processor.source_sha256 != record["source_sha256"]:
             raise ValueError("Source does not match the H5 fingerprint")
+        if not legacy_order:
+            source_channels = json.loads(h5.attrs["source_channels"])
+            if not isinstance(source_channels, list) or source_channels != processor.source_channels:
+                raise ValueError("Recorded source channels do not match the H5 input")
         replay = replay_saved_steps(data, steps, rate, saved_h5=h5)
         if [name for name in replay if not _is_time_channel(name)] != channels:
             raise ValueError("Replayed channels do not match the H5 result")

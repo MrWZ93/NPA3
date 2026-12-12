@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from datetime import datetime
 import errno
+import json
 import logging
 import os
 from pathlib import Path
@@ -130,7 +131,8 @@ def verify_replay_arrays(h5, data):
 
 
 def save_verified_h5(data, destination, source, source_type, sampling_rate, *,
-                     user_units, local_units, steps, parent, fingerprint_result, calibration=None):
+                     user_units, local_units, steps, parent, fingerprint_result, calibration=None,
+                     source_channels=None):
     with _save_stage("permission_check"):
         destination = Path(os.path.realpath(destination))
         existing = destination.exists()
@@ -156,6 +158,8 @@ def save_verified_h5(data, destination, source, source_type, sampling_rate, *,
                 "processed_date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "sampling_rate": sampling_rate,
             }
+            if source_channels is not None:
+                attrs["source_channels"] = json.dumps(source_channels, ensure_ascii=False)
             with h5py.File(temporary, "w") as h5:
                 h5.attrs.update(attrs)
                 expected = _write_datasets(h5, data, user_units, local_units, calibration or {})

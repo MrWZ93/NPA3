@@ -4,6 +4,7 @@
 主应用入口文件
 """
 
+import logging
 import sys
 import signal
 from PyQt6.QtWidgets import QApplication, QSplashScreen, QMessageBox
@@ -12,6 +13,9 @@ from PyQt6.QtGui import QPixmap
 from gui.main_window import FileExplorerApp
 from gui.styles import app_style, light_palette, StyleHelper
 from gui.error_guard import install_error_guard
+
+logger = logging.getLogger(__name__)
+
 
 def check_dependencies():
     """检查依赖项是否已安装"""
@@ -103,7 +107,7 @@ if __name__ == "__main__":
                         # 尝试在短时间内等待线程结束
                         thread.join(0.1)
         except Exception as e:
-            print(f"清理线程时出错: {str(e)}")
+            logger.error("Thread cleanup failed (%s)", type(e).__name__)
     
     app.aboutToQuit.connect(cleanup)
     

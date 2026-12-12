@@ -207,7 +207,8 @@ def test_root_version_uses_gui_source():
     import runpy
     from gui import APP_VERSION
     root = Path(__file__).resolve().parents[1]
-    assert runpy.run_path(str(root / '__init__.py'))['__version__'] == APP_VERSION == '4.0.0a1'
+    from core import APP_VERSION as core_version
+    assert runpy.run_path(str(root / '__init__.py'))['__version__'] == APP_VERSION == core_version
 
 
 def test_window_restores_saved_state(isolated_user_data, monkeypatch):

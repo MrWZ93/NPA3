@@ -4,10 +4,14 @@ Interval layers are drawn as a lane along the top of the axes. On every draw the
 the events inside the current view; when there are more than MAX_EXACT of them they are merged
 per pixel column first, so the cost does not grow with the size of the layer.
 """
+import logging
+
 import numpy as np
 from matplotlib.collections import PolyCollection
 
 from core.analysis import intervals
+
+logger = logging.getLogger(__name__)
 
 MAX_EXACT = 2000
 LANE_HEIGHT = 0.034        # 轴坐标（0–1）里一条横带的高度
@@ -82,7 +86,7 @@ class LaneCollection(PolyCollection):
         try:
             self.refresh_for_view()
         except Exception as error:            # 出错时保留上一次的图形，不影响界面
-            print(f"Layer lane refresh failed: {error}")
+            logger.warning("Layer lane refresh failed (%s)", type(error).__name__)
         super().draw(renderer)
 
 

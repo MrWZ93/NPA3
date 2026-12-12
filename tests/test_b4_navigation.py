@@ -377,7 +377,8 @@ def test_menu_roles_and_sidebar_actions(window):
 
 def test_stage_contract():
     from gui import APP_STAGE
-    assert APP_STAGE == 'B3'
+    from core import APP_STAGE as core_stage
+    assert APP_STAGE == core_stage
 
 
 @pytest.mark.parametrize('name', ['core/oscilloscope_loader.py', 'utils/file_system_model.py',

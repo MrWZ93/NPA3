@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 from datetime import datetime
@@ -11,6 +12,8 @@ from core.lda_recording import H5_SCHEMA, LdaRecording
 from core.provenance import read_provenance
 from .common import _is_time_channel, _LoadError
 
+logger = logging.getLogger(__name__)
+
 
 def _text(value):
     if isinstance(value, bytes):
@@ -18,8 +21,44 @@ def _text(value):
     return value.strip() if isinstance(value, str) else ""
 
 
-def _load_h5(self, file_path, max_data_channels=None, *, stream=None):
-    """加载H5文件（保留 Time 数据集并默认最多读取前 max_data_channels 个数据通道）"""
+def _numeric_dataset(obj):
+    return obj.shape and obj.size and obj.dtype.kind in "iuf"
+
+
+def _saved_order(h5, *, warn):
+    """Trust the NPA order only if it describes every numeric signal exactly once."""
+    try:
+        channels = json.loads(h5.attrs["channels"])
+    except (KeyError, TypeError, ValueError, RecursionError):
+        channels = None
+    if not isinstance(channels, list) or not all(isinstance(k, str) for k in channels):
+        if warn:
+            logger.warning("Invalid NPA channel list: missing or malformed")
+        return None
+    if len(set(channels)) != len(channels):
+        if warn:
+            logger.warning("Invalid NPA channel list: duplicate entries")
+        return None
+
+    signals, clocks = set(), []
+
+    def collect(name, obj):
+        if isinstance(obj, h5py.Dataset) and _numeric_dataset(obj):
+            if _is_time_channel(name):
+                clocks.append(name)
+            else:
+                signals.add(name)
+
+    h5.visititems(collect)
+    if set(channels) != signals:
+        if warn:
+            logger.warning("Invalid NPA channel list: dataset mismatch")
+        return None
+    return channels, clocks
+
+
+def _load_h5(self, file_path, max_data_channels=None, *, stream=None, legacy_prefix=False):
+    """Keep the historical prefix limit except for validated ordinary NPA results."""
     with h5py.File(stream if stream is not None else file_path, 'r') as h5file:
         # 获取基本信息
         self.file_info = {
@@ -51,6 +90,9 @@ def _load_h5(self, file_path, max_data_channels=None, *, stream=None):
         # 加载主要数据集
         self.replace_data(H5Signals())
         self.current_data.provenance = provenance
+        order = None
+        if not legacy_prefix and "npa_version" in h5file.attrs:
+            order = _saved_order(h5file, warn=self.warn_invalid_h5_order)
         conflicts = []
         total_data_channels = 0
         loaded_data_channels = 0
@@ -59,7 +101,7 @@ def _load_h5(self, file_path, max_data_channels=None, *, stream=None):
             nonlocal total_data_channels, loaded_data_channels
             if isinstance(obj, h5py.Dataset):
                 # 只加载数值型数据集
-                if obj.shape and obj.size and obj.dtype.kind in 'iuf':
+                if _numeric_dataset(obj):
                     is_time = _is_time_channel(name)
                     if not is_time:
                         total_data_channels += 1
@@ -89,10 +131,21 @@ def _load_h5(self, file_path, max_data_channels=None, *, stream=None):
                     if not is_time:
                         loaded_data_channels += 1
 
-        h5file.visititems(extract_datasets)
+        if order is None:
+            h5file.visititems(extract_datasets)
+        else:
+            channels, clocks = order
+            max_data_channels = None
+            for name in channels + clocks:
+                extract_datasets(name, h5file[name])
+            self.current_data.saved_channels = channels
+            count = len(channels)
+            self.file_info["Loaded Channels"] = (
+                f"All {count} channels saved by NPA were loaded (channel limit not applied)"
+                if count != 1 else "The 1 channel saved by NPA was loaded (channel limit not applied)")
         if conflicts:
             self.file_info["Unit conflicts"] = ", ".join(conflicts)
-            logging.getLogger(__name__).warning("Conflicting H5 channel units ignored")
+            logger.warning("Conflicting H5 channel units ignored")
         if loaded_data_channels < total_data_channels:
             self.file_info["Loaded Channels"] = (
                 f"{loaded_data_channels} of {total_data_channels} data channels"

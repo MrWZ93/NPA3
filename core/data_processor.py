@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """持有当前记录，调度加载和处理，保存处理结果。"""
 
+import logging
 import os
 from contextlib import nullcontext
 from itertools import islice
@@ -40,9 +41,11 @@ if TDMS_SUPPORT:
 if ABF_SUPPORT:
     from core.loaders.abf import pyabf
 
+logger = logging.getLogger(__name__)
+
 # 设置CSV格式支持
 CSV_SUPPORT = True
-print("CSV format support enabled")
+logger.debug("CSV format support enabled")
 
 _UNSET = object()
 
@@ -54,11 +57,13 @@ class FileDataProcessor:
         self.file_info = {}
         self.file_path = None
         self.source_record = None
+        self.source_channels = None
         self._fingerprint = ("", "source_not_loaded")
         self.unloaded_channels = ()
         self.file_type = None
         self.sampling_rate = 1000.0  # Default sampling rate
         self.max_data_channels = 2
+        self.warn_invalid_h5_order = True
         
         # 初始化处理器
         self.trim_processor = TrimProcessor()
@@ -87,7 +92,8 @@ class FileDataProcessor:
         for processor in processors:
             processor.sampling_rate = self.sampling_rate
     
-    def load_file(self, file_path, max_data_channels=_UNSET, *, compute_fingerprint=False):
+    def load_file(self, file_path, max_data_channels=_UNSET, *, compute_fingerprint=False,
+                  legacy_h5_prefix=False):
         """Publish only valid recordings. Fingerprinting is synchronous and opt-in.
 
         Disk replay can request it here. The main window loads normally and
@@ -120,6 +126,8 @@ class FileDataProcessor:
                     if stream is not None:
                         stream.seek(0)
                 options = {"stream": stream} if binary else {}
+                if suffix == ".h5" and legacy_h5_prefix:
+                    options["legacy_prefix"] = True
                 unloaded = reader(file_path, max_data_channels=limit, **options)
                 if not any(not _is_time_channel(name) and values.size and values.dtype.kind in "iuf"
                            for name, values in self.current_data.items()):
@@ -142,6 +150,7 @@ class FileDataProcessor:
             return False, None, {"Error": f"Cannot read {suffix[1:].upper()} file. {reason}"}
 
         self.source_record = getattr(self.current_data, "provenance", None)
+        self.source_channels = getattr(self.current_data, "saved_channels", None)
         self._fingerprint = digest
         self.file_path = file_path
         self.unloaded_channels = unloaded or ()
@@ -292,7 +301,8 @@ class FileDataProcessor:
             fingerprint = ("", provenance.CANCELLED_WAIT) if cancelled_wait else self._fingerprint
             save_verified_h5(data, save_path, self.file_path, self.file_type, self.sampling_rate,
                              user_units=user_units, local_units=local_units, steps=steps,
-                             parent=self.source_record, fingerprint_result=fingerprint, calibration=calibration)
+                             parent=self.source_record, fingerprint_result=fingerprint, calibration=calibration,
+                             source_channels=self.source_channels)
             return True, "Data saved successfully"
         except Exception as e:
             return False, f"Save error: {save_error_reason(e)}"

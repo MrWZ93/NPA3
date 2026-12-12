@@ -448,10 +448,9 @@ class HistogramPlot(BasePlot):
         if self.highlight_region:
             self.highlight_region.remove()
         
-        time_axis = np.arange(len(self.data)) / self.sampling_rate
         self.highlight_region = self.ax1.axvspan(
-            time_axis[self.highlight_min], 
-            time_axis[self.highlight_max], 
+            self.highlight_min / self.sampling_rate,
+            self.highlight_max / self.sampling_rate,
             alpha=0.3, color='yellow'
         )
         

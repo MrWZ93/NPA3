@@ -75,13 +75,10 @@ class CursorManager(QObject):
                 else:
                     y_position = 0
             
-            # 选择颜色
-            if color is None:
-                color = ColorManager.get_color_by_index(len(self.cursors), 'cursor')
-            
-            # 创建唯一ID
             cursor_id = self.cursor_counter
-            self.cursor_counter += 1
+            auto_color = color is None
+            if auto_color:
+                color = ColorManager.get_color_by_index(cursor_id, 'cursor')
             
             # 在Fig2中创建横向线
             line_ax2 = None
@@ -104,6 +101,7 @@ class CursorManager(QObject):
                 'id': cursor_id,
                 'y_position': y_position,
                 'color': color,
+                'auto_color': auto_color,
                 'line_ax2': line_ax2,
                 'line_ax3': line_ax3,
                 'selected': False,
@@ -111,6 +109,7 @@ class CursorManager(QObject):
             }
             
             self.cursors.append(cursor)
+            self.cursor_counter += 1
             
             # 重绘
             if not self.guard.is_updating("draw"):
@@ -879,28 +878,16 @@ class CursorManager(QObject):
             traceback.print_exc()
     
     def _reorder_cursor_ids(self):
-        """重新排序cursor ID"""
-        if not self.cursors:
-            self.cursor_counter = 0
-            return
-        
-        # 按照当前ID排序，保持相对顺序
-        cursors_sorted = sorted(self.cursors, key=lambda c: c.get('id', 0))
-        
-        # 重新分配连续的ID，从1开始
-        for i, cursor in enumerate(cursors_sorted):
-            old_id = cursor.get('id')
-            new_id = i + 1
-            cursor['id'] = new_id
-            
-            # 如果当前选中的cursor ID发生了变化，更新选中状态
-            if self.selected_cursor and self.selected_cursor.get('id') == old_id:
-                self.selected_cursor = cursor
-        
-        # 更新cursor列表顺序
-        self.cursors = cursors_sorted
-        
-        # 重置cursor计数器为下一个可用ID
+        """Internal IDs are zero-based. Keep the selected cursor object and explicit colors."""
+        for index, cursor in enumerate(self.cursors):
+            if cursor['id'] == index:
+                continue
+            cursor['id'] = index
+            if cursor['auto_color']:
+                cursor['color'] = ColorManager.get_color_by_index(index, 'cursor')
+                for key in ('line_ax2', 'line_ax3', 'histogram_line'):
+                    if cursor[key] is not None:
+                        cursor[key].set_color(cursor['color'])
         self.cursor_counter = len(self.cursors)
         
     

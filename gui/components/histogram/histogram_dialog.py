@@ -410,7 +410,9 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
         """删除多个cursor"""
         canvas = self.get_current_canvas()
         if hasattr(canvas, 'remove_cursor'):
-            success_count = sum(1 for cursor_id in cursor_ids if canvas.remove_cursor(cursor_id))
+            # Each removal renumbers later rows. Delete from the end using the original IDs.
+            ids = sorted(set(cursor_ids), reverse=True)
+            success_count = sum(1 for cursor_id in ids if canvas.remove_cursor(cursor_id))
             self.status_bar.showMessage(f"Deleted {success_count} cursors")
             self.update_cursor_info_panel()
     
@@ -612,6 +614,7 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
                             'id': cursor['id'],
                             'y_position': cursor['y_position'],
                             'color': cursor['color'],
+                            'auto_color': cursor['auto_color'],
                             'selected': cursor.get('selected', False),
                             'line_ax2': None,  # 不复制线条引用
                             'line_ax3': None,  # 不复制线条引用
@@ -654,6 +657,7 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
                             'id': cursor['id'],
                             'y_position': cursor['y_position'],
                             'color': cursor['color'],
+                            'auto_color': cursor['auto_color'],
                             'selected': cursor.get('selected', False),
                             'line_ax2': None,  # 稍后重新创建
                             'line_ax3': None,  # 稍后重新创建
@@ -766,7 +770,7 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
         self._analysis_dirty = True
         self.plot_canvas.bind_side_fit(self._fit_side_peak)
         data = self.plot_canvas.data
-        total = (len(data) - 1) / self.plot_canvas.sampling_rate if data is not None and len(data) else None
+        total = len(data) / self.plot_canvas.sampling_rate if data is not None and len(data) else None
         self.histogram_control.set_region_times(t0, t1, total)
         state = getattr(self, "state_label_dialog", None)
         if state is not None:

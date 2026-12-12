@@ -107,11 +107,7 @@ class CursorInfoPanel(QWidget):
             if self.parent_dialog and hasattr(self.parent_dialog, 'get_current_canvas'):
                 canvas = self.parent_dialog.get_current_canvas()
                 if canvas and hasattr(canvas, 'get_cursor_info'):
-                    cursor_info = canvas.get_cursor_info()
-                    if cursor_info:  # 只有在有数据时才刷新
-                        self.refresh_cursor_list(cursor_info, force_update=True)
-                    else:
-                        pass
+                    self.refresh_cursor_list(canvas.get_cursor_info(), force_update=True)
         except Exception as exc:
             logger.warning("Could not retry the cursor list refresh (%s)", type(exc).__name__)
             self._delayed_refresh_attempted = False
@@ -121,28 +117,31 @@ class CursorInfoPanel(QWidget):
         if self._updating_data or (not force_update and self._should_skip_update()):
             return
             
-        # 在强制更新模式下，如果数据为空，先检查是否是真实的空数据
-        if force_update and not cursor_info_list:
-            # 在强制更新模式下，如果是空数据，可能是数据还没有同步完成
-            # 稍微延迟后再试一次，但要避免无限循环
-            if self._delayed_refresh_attempted is None:
-                self._delayed_refresh_attempted = True
-                from PyQt6.QtCore import QTimer
-                QTimer.singleShot(100, self._delayed_refresh)
-                return
-            else:
-                # 如果已经尝试过延迟刷新，直接清空列表
-                self._delayed_refresh_attempted = False
+        # Clear immediately, then recheck the active canvas once in case a tab is still syncing.
+        if force_update and not cursor_info_list and self._delayed_refresh_attempted is None:
+            self._delayed_refresh_attempted = True
+            from PyQt6.QtCore import QTimer
+            QTimer.singleShot(100, self._delayed_refresh)
             
         try:
             self._updating_data = True
-            
-            # 保存当前选中项
-            selected_ids = []
-            for item in self.cursor_list.selectedItems():
-                cursor_id = item.data(Qt.ItemDataRole.UserRole)
-                if cursor_id is not None:
-                    selected_ids.append(cursor_id)
+            if not cursor_info_list:
+                self.clear_all_cursors()
+                return
+
+            if len(cursor_info_list) < self.cursor_list.count():
+                # Deleted rows can give a different cursor the old selection's ID.
+                selected = next((c for c in cursor_info_list if c.get('selected')), None)
+                self.selected_cursor_id = selected['id'] if selected else None
+                selected_ids = [self.selected_cursor_id] if selected else []
+                self.delete_selected_btn.setEnabled(bool(selected))
+                if selected:
+                    self.position_spinbox.setValue(selected['y_position'])
+                tabs = getattr(self.parent_dialog, 'tab_widget', None)
+                self.position_spinbox.setEnabled(bool(selected) and (tabs is None or tabs.currentIndex() == 0))
+            else:
+                selected_ids = [item.data(Qt.ItemDataRole.UserRole)
+                                for item in self.cursor_list.selectedItems()]
             
             # 清空列表
             self.cursor_list.clear()

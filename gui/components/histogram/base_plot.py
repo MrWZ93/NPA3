@@ -407,7 +407,7 @@ class BasePlot(FigureCanvas):
             
         try:
             min_idx = max(0, int(xmin * self.sampling_rate))
-            max_idx = min(len(self.data) - 1, int(xmax * self.sampling_rate))
+            max_idx = min(len(self.data), int(xmax * self.sampling_rate))
             
             if self.span_update_timer is not None:
                 self.pending_span = (min_idx, max_idx)
@@ -802,10 +802,10 @@ class BasePlot(FigureCanvas):
             if self.highlight_region:
                 self.highlight_region.remove()
             
-            time_axis = np.arange(len(self.data)) / self.sampling_rate
+            # End is exclusive and may lie one sample beyond the last timestamp.
             self.highlight_region = self.ax1.axvspan(
-                time_axis[self.highlight_min], 
-                time_axis[self.highlight_max], 
+                self.highlight_min / self.sampling_rate,
+                self.highlight_max / self.sampling_rate,
                 alpha=0.3, color='yellow'
             )
             
@@ -887,11 +887,11 @@ class BasePlot(FigureCanvas):
         
         if size_percent >= 100:
             new_min = 0
-            new_max = len(self.data) - 1
+            new_max = len(self.data)
         else:
             half_size = int(len(self.data) * size_percent / 100) // 2
             new_min = max(0, center_idx - half_size)
-            new_max = min(len(self.data) - 1, center_idx + half_size)
+            new_max = min(len(self.data), center_idx + half_size)
         
         if new_min == self.highlight_min and new_max == self.highlight_max:
             return
@@ -911,10 +911,9 @@ class BasePlot(FigureCanvas):
         if self.highlight_region:
             self.highlight_region.remove()
         
-        time_axis = np.arange(len(self.data)) / self.sampling_rate
         self.highlight_region = self.ax1.axvspan(
-            time_axis[self.highlight_min], 
-            time_axis[self.highlight_max], 
+            self.highlight_min / self.sampling_rate,
+            self.highlight_max / self.sampling_rate,
             alpha=0.3, color='yellow'
         )
         

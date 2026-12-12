@@ -123,3 +123,113 @@ def test_listener_and_export_failures_keep_fallbacks_and_private_data(dialog, ca
     assert not dialog.integrated_exporter._export_metadata(str(missing))
     assert "RuntimeError" in caplog.text and "FileNotFoundError" in caplog.text
     assert "private" not in caplog.text and str(tmp_path) not in caplog.text
+
+
+@pytest.mark.parametrize("start, end", [(0., .9), (.1, 2.), (0., 2.), (.25, 2.5)])
+def test_region_end_updates_highlight_and_clears_fits(dialog, caplog, start, end):
+    assert len(fit_both(dialog)) == 2
+    dialog.tab_widget.setCurrentIndex(0)
+    main = dialog.plot_canvas
+    dialog.on_region_times_edited(start, end)
+    stop = min(2., end)
+    bounds = (int(start * 1000), int(stop * 1000))
+    assert (main.highlight_min, main.highlight_max) == bounds
+    assert not dialog.shared_fit_data.has_fits()
+    assert not main._ax3_fit_lines and not dialog.subplot3_canvas.fitting_manager.gaussian_fits
+    assert dialog.fit_info_panel.table.rowCount() == 0
+    assert main.highlight_region.axes is main.ax1
+    span = main.highlight_region.get_extents().transformed(main.ax1.transData.inverted())
+    np.testing.assert_allclose(span.intervalx, [start, stop], atol=1e-12)
+    assert dialog.histogram_control.region_end_spin.value() == stop
+    assert "Could not update the highlighted region" not in caplog.text
+    dialog.tab_widget.setCurrentIndex(1)
+    np.testing.assert_array_equal(dialog.subplot3_canvas.histogram_data, main.data[slice(*bounds)])
+
+
+@pytest.mark.parametrize("entry", ["end", "position", "size", "span"])
+def test_region_end_includes_last_sample_from_controls(dialog, entry):
+    main, controls = dialog.plot_canvas, dialog.histogram_control
+    if entry == "end":
+        controls.region_end_spin.setValue(2.)
+    elif entry == "position":
+        main.move_highlight(100)
+    elif entry == "size":
+        main.update_highlight_size(100)
+    else:
+        main.on_select_span(.25, 2.)
+        main.span_update_timer.stop()
+        main._delayed_span_update()
+    assert main.highlight_max == len(main.data)
+    assert main.highlight_region.axes is main.ax1
+    assert controls.region_end_spin.value() == 2.
+
+
+def test_cursor_delete_add_keeps_ids_colors_and_selection_together(dialog):
+    from PyQt6.QtCore import Qt
+
+    canvas, panel = dialog.plot_canvas, dialog.cursor_info_panel
+    for i, pos in enumerate([1., 1.25, 1.5]):
+        assert canvas.add_cursor(pos) == i
+    dialog.update_cursor_info_panel()
+    panel.cursor_list.setCurrentRow(1)
+    dialog.update_cursor_position(1, 1.375)
+    dialog.delete_cursor(0)
+    canvas.add_cursor(1.75)
+    dialog.update_cursor_info_panel()
+    assert [c["id"] for c in canvas.cursors] == [0, 1, 2]
+    assert [c["color"] for c in canvas.cursors] == ["red", "blue", "green"]
+    assert canvas.selected_cursor is canvas.cursors[0]
+    assert panel.selected_cursor_id == 0
+    assert panel.position_spinbox.value() == 1.375
+    for i, cursor in enumerate(canvas.cursors):
+        item = panel.cursor_list.item(i)
+        assert item.data(Qt.ItemDataRole.UserRole) == i
+        assert item.text() == f"Cursor {i + 1}: Y = {cursor['y_position']:.4f}"
+        assert item.isSelected() == cursor["selected"] == (i == 0)
+        assert cursor["line_ax2"].get_color() == cursor["line_ax3"].get_color() == cursor["color"]
+    panel.position_spinbox.setValue(1.125)
+    assert [c["y_position"] for c in canvas.cursors] == [1.125, 1.5, 1.75]
+    dialog.delete_cursor(0)
+    assert canvas.selected_cursor is None
+    assert panel.selected_cursor_id is None and not panel.cursor_list.selectedItems()
+    assert not panel.position_spinbox.isEnabled() and not panel.delete_selected_btn.isEnabled()
+
+
+def test_cursor_batch_delete_uses_original_ids_and_keeps_custom_color(dialog):
+    canvas = dialog.plot_canvas
+    for i in range(5):
+        canvas.add_cursor(i, "#123abc" if i == 2 else None)
+    dialog.tab_widget.setCurrentIndex(1)
+    dialog.delete_cursors([0, 1, 3])
+    dialog.tab_widget.setCurrentIndex(0)
+    canvas.add_cursor(5.)
+    assert [c["y_position"] for c in canvas.cursors] == [2., 4., 5.]
+    assert [c["id"] for c in canvas.cursors] == [0, 1, 2]
+    assert [c["color"] for c in canvas.cursors] == ["#123abc", "blue", "green"]
+    assert canvas.cursor_counter == 3
+    dialog.delete_cursors([2, 0, 1])
+    assert not canvas.cursors
+    assert canvas.add_cursor(1.) == 0
+
+
+@pytest.mark.parametrize("readd", [False, True])
+def test_cursor_delete_last_refreshes_without_another_action(dialog, readd):
+    from PyQt6.QtTest import QTest
+
+    canvas, panel = dialog.plot_canvas, dialog.cursor_info_panel
+    canvas.add_cursor(1.)
+    dialog.update_cursor_info_panel()
+    if readd:
+        panel.cursor_list.setCurrentRow(0)
+    dialog.delete_cursor(0)
+    assert canvas.get_cursor_info() == []
+    if readd:
+        assert canvas.add_cursor(2.) == 0
+        dialog.update_cursor_info_panel()
+    QTest.qWait(150)
+    assert panel.cursor_list.count() == int(readd)
+    assert panel.selected_cursor_id is None and not panel.cursor_list.selectedItems()
+    assert not panel.delete_selected_btn.isEnabled() and not panel.position_spinbox.isEnabled()
+    assert panel.stats_label.text() == f"Total Cursors: {int(readd)}  ·  Selected: 0"
+    if readd:
+        assert panel.cursor_list.item(0).text() == "Cursor 1: Y = 2.0000"

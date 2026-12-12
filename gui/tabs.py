@@ -4,6 +4,7 @@
 标签页UI组件 - Updated with AC Notch Filter Support
 """
 
+import logging
 import numpy as np
 from core.processing_ops import ProcessingOp
 from core.lda_recording import LdaRecording, channel_unit
@@ -20,6 +21,9 @@ import h5py
 
 from gui.process_controls import ChipRow, OPERATIONS
 from gui.styles import GAP, GAP_SMALL, DETAIL_ROW, DURATION_STYLE, INVALID_DURATION_STYLE, StyleHelper
+
+logger = logging.getLogger(__name__)
+
 
 class FileDetailsTab(QWidget):
     """文件详情标签页"""
@@ -157,8 +161,8 @@ class NotesTab(QWidget):
                     if 'metadata' in h5file and 'note' in h5file['metadata'].attrs:
                         self.storage_info.setText("(Stored in file and backup)")
                         return
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Could not check note storage after loading (%s)", type(exc).__name__)
         
         # 如果不在文件中存储或检查失败
         self.storage_info.setText("(Stored in backup)")
@@ -182,8 +186,8 @@ class NotesTab(QWidget):
                             if 'metadata' in h5file and 'note' in h5file['metadata'].attrs:
                                 self.storage_info.setText("(Stored in file and backup)")
                                 return
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.warning("Could not check note storage after saving (%s)", type(exc).__name__)
                 
                 self.storage_info.setText("(Stored in backup)")
             else:
@@ -524,269 +528,277 @@ class ProcessingTab(QWidget):
         self.preview_button.setEnabled(generic)
 
         # 根据操作类型添加相应参数控件
-        if self.current_operation == ProcessingOp.TRIM:  # Trim
-            # 添加时间范围说明标签
-            time_range_label = QLabel("Keep and Delete & Shift apply to all channels.")
-            time_range_label.setProperty("role", "hint")
-            time_range_label.setWordWrap(True)
-            self.params_layout.addRow(time_range_label)
-            
-            # 添加 "使用当前窗口" 按钮
-            use_window_button = QPushButton("Use Current Window Range")
-            use_window_button.setToolTip("Set start/end time to match the current visible window in the plot")
-            use_window_button.clicked.connect(self.use_current_window_range)
-            self.params_layout.addRow(use_window_button)
-            # 不将按钮添加到 param_widgets，因为它不是参数控件
-            # self.param_widgets["use_window_button"] = use_window_button
-            # 保存为单独的成员变量以便后续访问
-            self.use_window_button = use_window_button
-            
-            # 剪切模式选择
-            trim_mode_combo = QComboBox()
-            trim_mode_combo.addItems(["Keep interval", "Remove interval"])
-            trim_mode_combo.setCurrentIndex(0)  # 默认正剪切
-            trim_mode_combo.setMinimumWidth(100)
-            trim_mode_combo.currentIndexChanged.connect(self._on_trim_mode_changed)
-            self.params_layout.addRow("Trim Mode:", trim_mode_combo)
-            self.param_widgets["trim_mode"] = trim_mode_combo
-            
-            # 负剪切策略选择（初始隐藏）
-            negative_strategy_combo = QComboBox()
-            negative_strategy_combo.addItems(["Smart Fill", "Delete & Shift"])
-            negative_strategy_combo.setCurrentIndex(0)  # 默认智能填补
-            negative_strategy_combo.setMinimumWidth(100)
-            negative_strategy_combo.setVisible(False)  # 初始隐藏
-            
-            # 创建标签用于控制显示/隐藏
-            self.negative_strategy_label = QLabel("Negative Strategy:")
-            self.negative_strategy_label.setVisible(False)  # 初始隐藏
-            
-            self.params_layout.addRow(self.negative_strategy_label, negative_strategy_combo)
-            self.param_widgets["negative_strategy"] = negative_strategy_combo
-            
-            # 时间范围输入控件
-            start_spin = QDoubleSpinBox()
-            start_spin.setRange(0, 1000000)
-            start_spin.setValue(0)
-            start_spin.setSuffix(" s")  # Add seconds suffix
-            start_spin.setDecimals(6)  # Allow microsecond precision (6 decimal places)
-            start_spin.setMinimumWidth(100)  # Set minimum width
-            
-            end_spin = QDoubleSpinBox()
-            end_spin.setRange(0, 1000000)
-            end_spin.setValue(10)  # **修复**: 设置一个合理的默认结束时间10秒
-            end_spin.setSuffix(" s")  # Add seconds suffix
-            end_spin.setDecimals(6)  # Allow microsecond precision (6 decimal places)
-            end_spin.setMinimumWidth(100)  # Set minimum width
-            
-            self.params_layout.addRow("Start Time:", start_spin)
-            self.params_layout.addRow("End Time:", end_spin)
-            
-            # Duration display label
-            self.trim_duration_label = QLabel()
-            self.trim_duration_label.setStyleSheet(DURATION_STYLE)
-            self.trim_duration_label.setTextInteractionFlags(
-                Qt.TextInteractionFlag.TextSelectableByMouse
-            )
-            self.params_layout.addRow("Duration:", self.trim_duration_label)
-            
-            self.param_widgets["start_time"] = start_spin
-            self.param_widgets["end_time"] = end_spin
-            
-            # Connect signals to update duration display
-            start_spin.valueChanged.connect(self._update_trim_duration)
-            end_spin.valueChanged.connect(self._update_trim_duration)
-            self._update_trim_duration()  # Initialize display
-            
-        elif self.current_operation in (ProcessingOp.LOW_PASS, ProcessingOp.HIGH_PASS):  # Filters
-            cutoff_spin = QDoubleSpinBox()
-            cutoff_spin.setRange(0.1, 100000)  # Wide range in Hz
-            cutoff_spin.setValue(1000)  # Default to 1000 Hz
-            cutoff_spin.setSuffix(" Hz")
-            cutoff_spin.setDecimals(1)
-            cutoff_spin.setSingleStep(100)
-            cutoff_spin.setMinimumWidth(100)  # Set minimum width
-            
-            self.params_layout.addRow("Cutoff Frequency:", cutoff_spin)
-            self.param_widgets["cutoff_hz"] = cutoff_spin
-        
-        # Add AC Notch Filter parameter setup
-        elif self.current_operation == ProcessingOp.AC_NOTCH:  # AC Notch Filter
-            # Add description label
-            ac_desc_label = QLabel("Remove AC power line interference and harmonics")
-            ac_desc_label.setProperty("role", "hint")
-            ac_desc_label.setWordWrap(True)
-            self.params_layout.addRow(ac_desc_label)
-            
-            # Power frequency selector
-            power_freq_combo = QComboBox()
-            power_freq_combo.addItems(["60 Hz", "50 Hz"])
-            power_freq_combo.setCurrentIndex(0)  # Default to 60Hz as requested
-            power_freq_combo.setMinimumWidth(100)
-            
-            self.params_layout.addRow("Power Frequency:", power_freq_combo)
-            self.param_widgets["power_frequency"] = power_freq_combo
-            
-            # Quality factor
-            quality_spin = QSpinBox()
-            quality_spin.setRange(10, 100)
-            quality_spin.setValue(30)
-            quality_spin.setToolTip("Higher values create narrower notches")
-            quality_spin.setMinimumWidth(100)
-            
-            self.params_layout.addRow("Quality Factor:", quality_spin)
-            self.param_widgets["quality_factor"] = quality_spin
-            
-            # Remove harmonics checkbox
-            harmonics_check = QCheckBox()
-            harmonics_check.setChecked(True)
-            harmonics_check.setText("Remove harmonics")
-            
-            self.params_layout.addRow(harmonics_check)
-            self.param_widgets["remove_harmonics"] = harmonics_check
-            
-            # Max harmonic
-            max_harmonic_spin = QSpinBox()
-            max_harmonic_spin.setRange(2, 10)
-            max_harmonic_spin.setValue(5)
-            max_harmonic_spin.setMinimumWidth(100)
-            
-            self.params_layout.addRow("Max Harmonic:", max_harmonic_spin)
-            self.param_widgets["max_harmonic"] = max_harmonic_spin
-            
-        # Add Combo Filter (60Hz Harmonics + 10kHz Low-pass) parameter setup
+        if self.current_operation == ProcessingOp.TRIM:
+            self._build_trim_params()
+        elif self.current_operation in (ProcessingOp.LOW_PASS, ProcessingOp.HIGH_PASS):
+            self._build_cutoff_params()
+        elif self.current_operation == ProcessingOp.AC_NOTCH:
+            self._build_ac_notch_params()
         elif self.current_operation == ProcessingOp.CONDUCTANCE:
             self._build_conductance_params()
-        
         elif self.current_operation == ProcessingOp.COMBO:
-            # --- Harmonic Hum Removal Section ---
-            apply_hum_check = QCheckBox("Fit harmonics")
-            apply_hum_check.setChecked(True)
-            self.params_layout.addRow(apply_hum_check)
-            self.param_widgets["apply_hum_removal"] = apply_hum_check
-            
-            power_freq_combo = QComboBox()
-            power_freq_combo.addItems(["60 Hz", "50 Hz"])
-            power_freq_combo.setCurrentIndex(0)
-            power_freq_combo.setMinimumWidth(100)
-            self.params_layout.addRow("Power Frequency:", power_freq_combo)
-            self.param_widgets["power_frequency"] = power_freq_combo
-            
-            harmonics_spin = QSpinBox()
-            harmonics_spin.setRange(1, 20)
-            harmonics_spin.setValue(10)
-            harmonics_spin.setToolTip("Fit fundamental and up to N harmonics")
-            harmonics_spin.setMinimumWidth(100)
-            self.params_layout.addRow("Harmonics Count:", harmonics_spin)
-            self.param_widgets["harmonics_count"] = harmonics_spin
-            
-            seg_duration_spin = QDoubleSpinBox()
-            seg_duration_spin.setRange(0.1, 10.0)
-            seg_duration_spin.setValue(1.0)
-            seg_duration_spin.setSingleStep(0.5)
-            seg_duration_spin.setSuffix(" s")
-            seg_duration_spin.setToolTip("Segment length for least-squares harmonic regression")
-            seg_duration_spin.setMinimumWidth(100)
-            self.params_layout.addRow("Segment Duration:", seg_duration_spin)
-            self.param_widgets["segment_duration"] = seg_duration_spin
-            
-            # --- Zero-Phase Low-pass Section ---
-            apply_lp_check = QCheckBox("Zero-phase low-pass")
-            apply_lp_check.setChecked(True)
-            self.params_layout.addRow(apply_lp_check)
-            self.param_widgets["apply_lowpass"] = apply_lp_check
-            
-            cutoff_spin = QDoubleSpinBox()
-            cutoff_spin.setRange(10, 200000)
-            cutoff_spin.setValue(10000.0)  # Default 10 kHz (10000 Hz)
-            cutoff_spin.setSuffix(" Hz")
-            cutoff_spin.setDecimals(1)
-            cutoff_spin.setSingleStep(1000)
-            cutoff_spin.setMinimumWidth(100)
-            self.params_layout.addRow("Cutoff Frequency:", cutoff_spin)
-            self.param_widgets["cutoff_hz"] = cutoff_spin
-            
-            order_spin = QSpinBox()
-            order_spin.setRange(1, 8)
-            order_spin.setValue(4)
-            order_spin.setMinimumWidth(100)
-            self.params_layout.addRow("Filter Order:", order_spin)
-            self.param_widgets["filter_order"] = order_spin
-            
-        elif self.current_operation == ProcessingOp.BASELINE:  # Baseline Correction
-            # 添加基线校正说明标签
-            baseline_desc_label = QLabel("Select initial stable period for baseline fitting (relative time from start)")
-            baseline_desc_label.setProperty("role", "hint")
-            baseline_desc_label.setWordWrap(True)
-            self.params_layout.addRow(baseline_desc_label)
-            
-            # 基线校正方法选择
-            correction_method_combo = QComboBox()
-            correction_method_combo.addItems(["First N seconds", "Select time range (advanced)"])
-            correction_method_combo.setCurrentIndex(0)  # 默认选择参考代码方式
-            correction_method_combo.setMinimumWidth(100)
-            correction_method_combo.currentIndexChanged.connect(self._on_baseline_method_changed)
-            
-            self.params_layout.addRow("Baseline Method:", correction_method_combo)
-            self.param_widgets["baseline_method"] = correction_method_combo
-            
-            # 方法1：选择前N秒（参考代码方式）
-            first_n_seconds_spin = QDoubleSpinBox()
-            first_n_seconds_spin.setRange(0.1, 100.0)
-            first_n_seconds_spin.setValue(4.0)  # 默认前4秒，与用户参考代码一致
-            first_n_seconds_spin.setSuffix(" s (from start)")
-            first_n_seconds_spin.setDecimals(3)
-            first_n_seconds_spin.setMinimumWidth(100)
-            
-            self.first_n_label = QLabel("Use First:")
-            self.params_layout.addRow(self.first_n_label, first_n_seconds_spin)
-            self.param_widgets["first_n_seconds"] = first_n_seconds_spin
-            
-            # 方法2：时间范围（高级方式）- 初始隐藏
-            fit_start_spin = QDoubleSpinBox()
-            fit_start_spin.setRange(0, 1000000)
-            fit_start_spin.setValue(0.0)
-            fit_start_spin.setSuffix(" s (relative)")
-            fit_start_spin.setDecimals(3)
-            fit_start_spin.setMinimumWidth(100)
-            fit_start_spin.setVisible(False)  # 初始隐藏
-            
-            fit_end_spin = QDoubleSpinBox()
-            fit_end_spin.setRange(0, 1000000)
-            fit_end_spin.setValue(4.0)
-            fit_end_spin.setSuffix(" s (relative)")
-            fit_end_spin.setDecimals(3)
-            fit_end_spin.setMinimumWidth(100)
-            fit_end_spin.setVisible(False)  # 初始隐藏
-            
-            # 创建标签用于控制显示/隐藏
-            self.fit_start_label = QLabel("Fit Start Time:")
-            self.fit_end_label = QLabel("Fit End Time:")
-            self.fit_start_label.setVisible(False)
-            self.fit_end_label.setVisible(False)
-            
-            self.params_layout.addRow(self.fit_start_label, fit_start_spin)
-            self.params_layout.addRow(self.fit_end_label, fit_end_spin)
-            
-            # 多项式拟合方法选择
-            poly_method_combo = QComboBox()
-            poly_method_combo.addItems(["Linear Fit", "Polynomial Fit (degree 2)", "Polynomial Fit (degree 3)"])
-            poly_method_combo.setCurrentIndex(0)  # 默认线性拟合
-            poly_method_combo.setMinimumWidth(100)
-            
-            # 是否保持数据均值
-            preserve_mean_check = QCheckBox()
-            preserve_mean_check.setChecked(True)  # 默认保持均值，参考用户脚本
-            preserve_mean_check.setText("Preserve original mean")
-            
-            self.params_layout.addRow("Fitting Method:", poly_method_combo)
-            self.params_layout.addRow(preserve_mean_check)
-            
-            self.param_widgets["fit_start_time"] = fit_start_spin
-            self.param_widgets["fit_end_time"] = fit_end_spin
-            self.param_widgets["correction_method"] = poly_method_combo
-            self.param_widgets["preserve_mean"] = preserve_mean_check
-    
+            self._build_combo_params()
+        elif self.current_operation == ProcessingOp.BASELINE:
+            self._build_baseline_params()
+
+    def _build_trim_params(self):
+        # 添加时间范围说明标签
+        time_range_label = QLabel("Keep and Delete & Shift apply to all channels.")
+        time_range_label.setProperty("role", "hint")
+        time_range_label.setWordWrap(True)
+        self.params_layout.addRow(time_range_label)
+
+        # 添加 "使用当前窗口" 按钮
+        use_window_button = QPushButton("Use Current Window Range")
+        use_window_button.setToolTip("Set start/end time to match the current visible window in the plot")
+        use_window_button.clicked.connect(self.use_current_window_range)
+        self.params_layout.addRow(use_window_button)
+        # 不将按钮添加到 param_widgets，因为它不是参数控件
+        # self.param_widgets["use_window_button"] = use_window_button
+        # 保存为单独的成员变量以便后续访问
+        self.use_window_button = use_window_button
+
+        # 剪切模式选择
+        trim_mode_combo = QComboBox()
+        trim_mode_combo.addItems(["Keep interval", "Remove interval"])
+        trim_mode_combo.setCurrentIndex(0)  # 默认正剪切
+        trim_mode_combo.setMinimumWidth(100)
+        trim_mode_combo.currentIndexChanged.connect(self._on_trim_mode_changed)
+        self.params_layout.addRow("Trim Mode:", trim_mode_combo)
+        self.param_widgets["trim_mode"] = trim_mode_combo
+
+        # 负剪切策略选择（初始隐藏）
+        negative_strategy_combo = QComboBox()
+        negative_strategy_combo.addItems(["Smart Fill", "Delete & Shift"])
+        negative_strategy_combo.setCurrentIndex(0)  # 默认智能填补
+        negative_strategy_combo.setMinimumWidth(100)
+        negative_strategy_combo.setVisible(False)  # 初始隐藏
+
+        # 创建标签用于控制显示/隐藏
+        self.negative_strategy_label = QLabel("Negative Strategy:")
+        self.negative_strategy_label.setVisible(False)  # 初始隐藏
+
+        self.params_layout.addRow(self.negative_strategy_label, negative_strategy_combo)
+        self.param_widgets["negative_strategy"] = negative_strategy_combo
+
+        # 时间范围输入控件
+        start_spin = QDoubleSpinBox()
+        start_spin.setRange(0, 1000000)
+        start_spin.setValue(0)
+        start_spin.setSuffix(" s")  # Add seconds suffix
+        start_spin.setDecimals(6)  # Allow microsecond precision (6 decimal places)
+        start_spin.setMinimumWidth(100)  # Set minimum width
+
+        end_spin = QDoubleSpinBox()
+        end_spin.setRange(0, 1000000)
+        end_spin.setValue(10)  # **修复**: 设置一个合理的默认结束时间10秒
+        end_spin.setSuffix(" s")  # Add seconds suffix
+        end_spin.setDecimals(6)  # Allow microsecond precision (6 decimal places)
+        end_spin.setMinimumWidth(100)  # Set minimum width
+
+        self.params_layout.addRow("Start Time:", start_spin)
+        self.params_layout.addRow("End Time:", end_spin)
+
+        # Duration display label
+        self.trim_duration_label = QLabel()
+        self.trim_duration_label.setStyleSheet(DURATION_STYLE)
+        self.trim_duration_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.params_layout.addRow("Duration:", self.trim_duration_label)
+
+        self.param_widgets["start_time"] = start_spin
+        self.param_widgets["end_time"] = end_spin
+
+        # Connect signals to update duration display
+        start_spin.valueChanged.connect(self._update_trim_duration)
+        end_spin.valueChanged.connect(self._update_trim_duration)
+        self._update_trim_duration()  # Initialize display
+
+    def _build_cutoff_params(self):
+        cutoff_spin = QDoubleSpinBox()
+        cutoff_spin.setRange(0.1, 100000)  # Wide range in Hz
+        cutoff_spin.setValue(1000)  # Default to 1000 Hz
+        cutoff_spin.setSuffix(" Hz")
+        cutoff_spin.setDecimals(1)
+        cutoff_spin.setSingleStep(100)
+        cutoff_spin.setMinimumWidth(100)  # Set minimum width
+
+        self.params_layout.addRow("Cutoff Frequency:", cutoff_spin)
+        self.param_widgets["cutoff_hz"] = cutoff_spin
+
+    def _build_ac_notch_params(self):
+        # Add description label
+        ac_desc_label = QLabel("Remove AC power line interference and harmonics")
+        ac_desc_label.setProperty("role", "hint")
+        ac_desc_label.setWordWrap(True)
+        self.params_layout.addRow(ac_desc_label)
+
+        # Power frequency selector
+        power_freq_combo = QComboBox()
+        power_freq_combo.addItems(["60 Hz", "50 Hz"])
+        power_freq_combo.setCurrentIndex(0)  # Default to 60Hz as requested
+        power_freq_combo.setMinimumWidth(100)
+
+        self.params_layout.addRow("Power Frequency:", power_freq_combo)
+        self.param_widgets["power_frequency"] = power_freq_combo
+
+        # Quality factor
+        quality_spin = QSpinBox()
+        quality_spin.setRange(10, 100)
+        quality_spin.setValue(30)
+        quality_spin.setToolTip("Higher values create narrower notches")
+        quality_spin.setMinimumWidth(100)
+
+        self.params_layout.addRow("Quality Factor:", quality_spin)
+        self.param_widgets["quality_factor"] = quality_spin
+
+        # Remove harmonics checkbox
+        harmonics_check = QCheckBox()
+        harmonics_check.setChecked(True)
+        harmonics_check.setText("Remove harmonics")
+
+        self.params_layout.addRow(harmonics_check)
+        self.param_widgets["remove_harmonics"] = harmonics_check
+
+        # Max harmonic
+        max_harmonic_spin = QSpinBox()
+        max_harmonic_spin.setRange(2, 10)
+        max_harmonic_spin.setValue(5)
+        max_harmonic_spin.setMinimumWidth(100)
+
+        self.params_layout.addRow("Max Harmonic:", max_harmonic_spin)
+        self.param_widgets["max_harmonic"] = max_harmonic_spin
+
+    def _build_combo_params(self):
+        # --- Harmonic Hum Removal Section ---
+        apply_hum_check = QCheckBox("Fit harmonics")
+        apply_hum_check.setChecked(True)
+        self.params_layout.addRow(apply_hum_check)
+        self.param_widgets["apply_hum_removal"] = apply_hum_check
+
+        power_freq_combo = QComboBox()
+        power_freq_combo.addItems(["60 Hz", "50 Hz"])
+        power_freq_combo.setCurrentIndex(0)
+        power_freq_combo.setMinimumWidth(100)
+        self.params_layout.addRow("Power Frequency:", power_freq_combo)
+        self.param_widgets["power_frequency"] = power_freq_combo
+
+        harmonics_spin = QSpinBox()
+        harmonics_spin.setRange(1, 20)
+        harmonics_spin.setValue(10)
+        harmonics_spin.setToolTip("Fit fundamental and up to N harmonics")
+        harmonics_spin.setMinimumWidth(100)
+        self.params_layout.addRow("Harmonics Count:", harmonics_spin)
+        self.param_widgets["harmonics_count"] = harmonics_spin
+
+        seg_duration_spin = QDoubleSpinBox()
+        seg_duration_spin.setRange(0.1, 10.0)
+        seg_duration_spin.setValue(1.0)
+        seg_duration_spin.setSingleStep(0.5)
+        seg_duration_spin.setSuffix(" s")
+        seg_duration_spin.setToolTip("Segment length for least-squares harmonic regression")
+        seg_duration_spin.setMinimumWidth(100)
+        self.params_layout.addRow("Segment Duration:", seg_duration_spin)
+        self.param_widgets["segment_duration"] = seg_duration_spin
+
+        # --- Zero-Phase Low-pass Section ---
+        apply_lp_check = QCheckBox("Zero-phase low-pass")
+        apply_lp_check.setChecked(True)
+        self.params_layout.addRow(apply_lp_check)
+        self.param_widgets["apply_lowpass"] = apply_lp_check
+
+        cutoff_spin = QDoubleSpinBox()
+        cutoff_spin.setRange(10, 200000)
+        cutoff_spin.setValue(10000.0)  # Default 10 kHz (10000 Hz)
+        cutoff_spin.setSuffix(" Hz")
+        cutoff_spin.setDecimals(1)
+        cutoff_spin.setSingleStep(1000)
+        cutoff_spin.setMinimumWidth(100)
+        self.params_layout.addRow("Cutoff Frequency:", cutoff_spin)
+        self.param_widgets["cutoff_hz"] = cutoff_spin
+
+        order_spin = QSpinBox()
+        order_spin.setRange(1, 8)
+        order_spin.setValue(4)
+        order_spin.setMinimumWidth(100)
+        self.params_layout.addRow("Filter Order:", order_spin)
+        self.param_widgets["filter_order"] = order_spin
+
+    def _build_baseline_params(self):
+        # 添加基线校正说明标签
+        baseline_desc_label = QLabel("Select initial stable period for baseline fitting (relative time from start)")
+        baseline_desc_label.setProperty("role", "hint")
+        baseline_desc_label.setWordWrap(True)
+        self.params_layout.addRow(baseline_desc_label)
+
+        # 基线校正方法选择
+        correction_method_combo = QComboBox()
+        correction_method_combo.addItems(["First N seconds", "Select time range (advanced)"])
+        correction_method_combo.setCurrentIndex(0)  # 默认选择参考代码方式
+        correction_method_combo.setMinimumWidth(100)
+        correction_method_combo.currentIndexChanged.connect(self._on_baseline_method_changed)
+
+        self.params_layout.addRow("Baseline Method:", correction_method_combo)
+        self.param_widgets["baseline_method"] = correction_method_combo
+
+        # 方法1：选择前N秒（参考代码方式）
+        first_n_seconds_spin = QDoubleSpinBox()
+        first_n_seconds_spin.setRange(0.1, 100.0)
+        first_n_seconds_spin.setValue(4.0)  # 默认前4秒，与用户参考代码一致
+        first_n_seconds_spin.setSuffix(" s (from start)")
+        first_n_seconds_spin.setDecimals(3)
+        first_n_seconds_spin.setMinimumWidth(100)
+
+        self.first_n_label = QLabel("Use First:")
+        self.params_layout.addRow(self.first_n_label, first_n_seconds_spin)
+        self.param_widgets["first_n_seconds"] = first_n_seconds_spin
+
+        # 方法2：时间范围（高级方式）- 初始隐藏
+        fit_start_spin = QDoubleSpinBox()
+        fit_start_spin.setRange(0, 1000000)
+        fit_start_spin.setValue(0.0)
+        fit_start_spin.setSuffix(" s (relative)")
+        fit_start_spin.setDecimals(3)
+        fit_start_spin.setMinimumWidth(100)
+        fit_start_spin.setVisible(False)  # 初始隐藏
+
+        fit_end_spin = QDoubleSpinBox()
+        fit_end_spin.setRange(0, 1000000)
+        fit_end_spin.setValue(4.0)
+        fit_end_spin.setSuffix(" s (relative)")
+        fit_end_spin.setDecimals(3)
+        fit_end_spin.setMinimumWidth(100)
+        fit_end_spin.setVisible(False)  # 初始隐藏
+
+        # 创建标签用于控制显示/隐藏
+        self.fit_start_label = QLabel("Fit Start Time:")
+        self.fit_end_label = QLabel("Fit End Time:")
+        self.fit_start_label.setVisible(False)
+        self.fit_end_label.setVisible(False)
+
+        self.params_layout.addRow(self.fit_start_label, fit_start_spin)
+        self.params_layout.addRow(self.fit_end_label, fit_end_spin)
+
+        # 多项式拟合方法选择
+        poly_method_combo = QComboBox()
+        poly_method_combo.addItems(["Linear Fit", "Polynomial Fit (degree 2)", "Polynomial Fit (degree 3)"])
+        poly_method_combo.setCurrentIndex(0)  # 默认线性拟合
+        poly_method_combo.setMinimumWidth(100)
+
+        # 是否保持数据均值
+        preserve_mean_check = QCheckBox()
+        preserve_mean_check.setChecked(True)  # 默认保持均值，参考用户脚本
+        preserve_mean_check.setText("Preserve original mean")
+
+        self.params_layout.addRow("Fitting Method:", poly_method_combo)
+        self.params_layout.addRow(preserve_mean_check)
+
+        self.param_widgets["fit_start_time"] = fit_start_spin
+        self.param_widgets["fit_end_time"] = fit_end_spin
+        self.param_widgets["correction_method"] = poly_method_combo
+        self.param_widgets["preserve_mean"] = preserve_mean_check
+
     def _on_baseline_method_changed(self, index):
         """基线校正方法变更处理"""
         self.first_n_label.setVisible(index == 0)
@@ -807,8 +819,6 @@ class ProcessingTab(QWidget):
     
     def _update_trim_duration(self):
         """Update the duration display based on current start/end time values."""
-        if not hasattr(self, 'trim_duration_label'):
-            return
         start = self.param_widgets.get("start_time")
         end = self.param_widgets.get("end_time")
         if start is None or end is None:
@@ -834,14 +844,12 @@ class ProcessingTab(QWidget):
         """剪切模式变更处理"""
         if index == 0:  # 正剪切模式
             # 隐藏负剪切策略选择
-            if hasattr(self, 'negative_strategy_label'):
-                self.negative_strategy_label.setVisible(False)
-                self.param_widgets["negative_strategy"].setVisible(False)
+            self.negative_strategy_label.setVisible(False)
+            self.param_widgets["negative_strategy"].setVisible(False)
         else:  # 负剪切模式
             # 显示负剪切策略选择
-            if hasattr(self, 'negative_strategy_label'):
-                self.negative_strategy_label.setVisible(True)
-                self.param_widgets["negative_strategy"].setVisible(True)
+            self.negative_strategy_label.setVisible(True)
+            self.param_widgets["negative_strategy"].setVisible(True)
     
     # ------------------------------------------------------------------
     # Conductance (G = I / V)
@@ -898,58 +906,68 @@ class ProcessingTab(QWidget):
         saved = getattr(self, "_conductance_settings", {})
         calibrated = isinstance(getattr(self, "_channel_data", None), LdaRecording)
         self._conductance_lda = calibrated
-        
+
+        default_current = self._build_conductance_current(channels, saved, calibrated)
+        voltage_units, labels = self._build_conductance_voltage(channels, saved, calibrated, default_current)
+        self._build_conductance_output(saved)
+        self._connect_conductance_voltage(channels, saved, calibrated, voltage_units, labels)
+
+    @staticmethod
+    def _choose_conductance_channel(channels, saved_name, keywords, saved_index, fallback_index, avoid=None):
+        """
+        默认通道的选择顺序：
+        1. 上次用的通道名（同一种命名的文件）
+        2. 通道名里的关键字（新格式数据，如 "Current (nA)"）
+        3. 上次所选通道的位置（旧格式数据没有可识别的名字，但通道顺序通常不变）
+        4. 固定位置
+        """
+
         def keyword_match(keywords):
             for kw in keywords:
                 for ch in channels:
                     if kw in ch.lower() and "conductance" not in ch.lower():
                         return ch
             return None
-        
+
         def by_position(index):
             if isinstance(index, int) and 0 <= index < len(channels):
                 return channels[index]
             return None
-        
-        def choose(saved_name, keywords, saved_index, fallback_index, avoid=None):
-            """
-            默认通道的选择顺序：
-            1. 上次用的通道名（同一种命名的文件）
-            2. 通道名里的关键字（新格式数据，如 "Current (nA)"）
-            3. 上次所选通道的位置（旧格式数据没有可识别的名字，但通道顺序通常不变）
-            4. 固定位置
-            """
-            for candidate in (saved_name if saved_name in channels else None,
-                              keyword_match(keywords),
-                              by_position(saved_index),
-                              by_position(fallback_index)):
-                if candidate and candidate != avoid:
-                    return candidate
-            others = [ch for ch in channels if ch != avoid]
-            return others[0] if others else (channels[0] if channels else "")
-        
-        def fill_channels(combo, units):
-            for ch in channels:
-                if calibrated and channel_unit(ch) not in units:
-                    continue
-                hint = self._channel_hint(ch)
-                combo.addItem(f"{ch}   ·   {hint}" if hint else ch, ch)
-                if hint:
-                    combo.setItemData(combo.count() - 1, f"{ch}\n{hint}", Qt.ItemDataRole.ToolTipRole)
-        
-        def select(combo, name):
-            index = combo.findData(name)
-            if index >= 0:
-                combo.setCurrentIndex(index)
-        
+
+        for candidate in (saved_name if saved_name in channels else None,
+                          keyword_match(keywords),
+                          by_position(saved_index),
+                          by_position(fallback_index)):
+            if candidate and candidate != avoid:
+                return candidate
+        others = [ch for ch in channels if ch != avoid]
+        return others[0] if others else (channels[0] if channels else "")
+
+    def _fill_conductance_channels(self, combo, channels, units, calibrated):
+        for ch in channels:
+            if calibrated and channel_unit(ch) not in units:
+                continue
+            hint = self._channel_hint(ch)
+            combo.addItem(f"{ch}   ·   {hint}" if hint else ch, ch)
+            if hint:
+                combo.setItemData(combo.count() - 1, f"{ch}\n{hint}", Qt.ItemDataRole.ToolTipRole)
+
+    @staticmethod
+    def _select_conductance_channel(combo, name):
+        index = combo.findData(name)
+        if index >= 0:
+            combo.setCurrentIndex(index)
+
+    def _build_conductance_current(self, channels, saved, calibrated):
         # --- 电流 ---
         current_units = {"pA": 1e-12, "nA": 1e-9, "μA": 1e-6, "mA": 1e-3, "A": 1.0}
         current_combo = QComboBox()
-        fill_channels(current_combo, current_units)
-        default_current = choose(saved.get("current_channel"),
-                                 ["current", "(na)", "(pa)", "(μa)", "(µa)"],
-                                 saved.get("current_index"), 0)
-        select(current_combo, default_current)
+        self._fill_conductance_channels(current_combo, channels, current_units, calibrated)
+        default_current = self._choose_conductance_channel(
+            channels, saved.get("current_channel"),
+            ["current", "(na)", "(pa)", "(μa)", "(µa)"],
+            saved.get("current_index"), 0)
+        self._select_conductance_channel(current_combo, default_current)
         self.params_layout.addRow("Current Channel:", current_combo)
         self.param_widgets["current_channel"] = current_combo
         
@@ -967,7 +985,9 @@ class ProcessingTab(QWidget):
             current_unit.setEnabled(False)
         self.params_layout.addRow("Current Unit:", current_unit)
         self.param_widgets["current_scale"] = current_unit
-        
+        return default_current
+
+    def _build_conductance_voltage(self, channels, saved, calibrated, default_current):
         # --- 电压 ---
         source_combo = QComboBox()
         source_combo.addItem("Constant value", "constant")
@@ -986,10 +1006,11 @@ class ProcessingTab(QWidget):
         
         voltage_units = {"mV": 1e-3, "V": 1.0}
         voltage_combo = QComboBox()
-        fill_channels(voltage_combo, voltage_units)
-        default_voltage = choose(saved.get("voltage_channel"), ["voltage", "(mv)", "(v)"],
-                                 saved.get("voltage_index"), 1, avoid=default_current)
-        select(voltage_combo, default_voltage)
+        self._fill_conductance_channels(voltage_combo, channels, voltage_units, calibrated)
+        default_voltage = self._choose_conductance_channel(
+            channels, saved.get("voltage_channel"), ["voltage", "(mv)", "(v)"],
+            saved.get("voltage_index"), 1, avoid=default_current)
+        self._select_conductance_channel(voltage_combo, default_voltage)
         voltage_channel_label = QLabel("Voltage Channel:")
         self.params_layout.addRow(voltage_channel_label, voltage_combo)
         self.param_widgets["voltage_channel"] = voltage_combo
@@ -1013,7 +1034,9 @@ class ProcessingTab(QWidget):
         voltage_gain_label = QLabel("Voltage Gain (V = recorded ÷ gain):")
         self.params_layout.addRow(voltage_gain_label, voltage_gain)
         self.param_widgets["voltage_gain"] = voltage_gain
-        
+        return voltage_units, (voltage_value_label, voltage_channel_label, voltage_gain_label)
+
+    def _build_conductance_output(self, saved):
         # --- 输出 ---
         output_units = {"pS": 1e12, "nS": 1e9, "μS": 1e6, "mS": 1e3, "S": 1.0}
         output_unit = QComboBox()
@@ -1027,7 +1050,15 @@ class ProcessingTab(QWidget):
         keep_check.setChecked(saved.get("keep_current", True))
         self.params_layout.addRow(keep_check)
         self.param_widgets["keep_current"] = keep_check
-        
+
+    def _connect_conductance_voltage(self, channels, saved, calibrated, voltage_units, labels):
+        voltage_value_label, voltage_channel_label, voltage_gain_label = labels
+        source_combo = self.param_widgets["voltage_source"]
+        voltage_value = self.param_widgets["voltage_value"]
+        voltage_combo = self.param_widgets["voltage_channel"]
+        voltage_unit = self.param_widgets["voltage_scale"]
+        voltage_gain = self.param_widgets["voltage_gain"]
+
         # 电压单位按"恒定值 / 通道"分别记忆：恒定值常用 mV，通道的单位取决于采集设置，
         # 两者混用会让结果差 1000 倍。
         unit_choice = {

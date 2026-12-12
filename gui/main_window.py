@@ -126,7 +126,7 @@ class FileExplorerApp(QMainWindow):
         self.config_manager.update_config('splitter_sizes', self.splitter.sizes())
         
         # Save right splitter sizes (for Processed Files vs Tabs ratio)
-        if hasattr(self, 'right_splitter'):
+        if self.right_splitter is not None:
             self._right_sizes[self.processed_files_widget.files_list.count() == 0] = self.right_splitter.sizes()
             self.config_manager.update_config('right_splitter_sizes', self._right_sizes[False])
             self.config_manager.update_config('empty_right_splitter_sizes', self._right_sizes[True])
@@ -144,7 +144,7 @@ class FileExplorerApp(QMainWindow):
             self._source_data = None
             self.visualizer.current_time_axis = None
 
-            if hasattr(self, 'image_viewer'):
+            if self.image_viewer is not None:
                 self.image_viewer.clear()
             self.current_file_path = None
             self._update_data_ui()
@@ -159,7 +159,8 @@ class FileExplorerApp(QMainWindow):
                 try:
                     if t.is_alive():
                         t.join(0.1)  # 等待最多100毫秒
-                except:
+                except RuntimeError:
+                    # Shutdown only waits briefly; a thread that cannot be joined can be skipped.
                     pass
         except Exception as e:
             import traceback
@@ -170,11 +171,40 @@ class FileExplorerApp(QMainWindow):
         
     def __init__(self):
         super(FileExplorerApp, self).__init__()
+        self.right_splitter = None
+        self.image_viewer = None
+        self.recent_folders_menu = None
+        self._view_mode = None
         self._job = None
         self._close_pending = False
         self._analysis_windows = {}
         self.setAcceptDrops(True)
-        
+
+        self._configure_window()
+        self._build_main_layout()
+        self._build_file_browser()
+        self._build_tabs()
+        self._build_visualization()
+        self._build_right_panel()
+        self._assemble_panels()
+
+        # 设置文件读取通道上限
+        limit_two = bool(self.config_manager.config.get('limit_two_channels', True))
+        self.data_processor.max_data_channels = 2 if limit_two else None
+
+        # 扫描处理文件夹
+        self.scan_processed_files()
+
+        # 连接事件处理函数
+        self.connect_signals()
+        self._build_status_bar()
+        self._restore_view_settings()
+        self.setup_menu_bar()
+        QApplication.instance().focusChanged.connect(self._sync_undo_action)
+        self._sync_undo_action()
+        self._update_data_ui()
+
+    def _configure_window(self):
         # 创建配置管理器
         self.config_manager = ConfigManager()
         
@@ -187,7 +217,8 @@ class FileExplorerApp(QMainWindow):
         
         # 应用全局样式（对话框沿用）；主界面自己的样式加在中央区域上
         self.setStyleSheet(app_style())
-        
+
+    def _build_main_layout(self):
         # 创建主部件和布局
         self.central_widget = QWidget()
         self.central_widget.setObjectName("npaRoot")
@@ -217,7 +248,8 @@ class FileExplorerApp(QMainWindow):
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         # 启用分割器手柄能够折叠区域
         self.splitter.setChildrenCollapsible(True)
-        
+
+    def _build_file_browser(self):
         # ---------------- 左侧：文件浏览 ----------------
         self.left_widget = QWidget()
         self.left_widget.setMinimumWidth(200)  # 设置最小宽度
@@ -280,7 +312,8 @@ class FileExplorerApp(QMainWindow):
         self.left_layout.addLayout(files_header)
         self.left_layout.addWidget(self.folder_path)
         self.left_layout.addWidget(self.file_list, 1)  # 文件列表占据全部剩余空间
-        
+
+    def _build_tabs(self):
         # 右侧标签页
         self.tabs = QTabWidget()
         
@@ -317,7 +350,8 @@ class FileExplorerApp(QMainWindow):
         self.tabs.setTabToolTip(1, "Process: transform or filter the loaded data")
         self.tabs.setTabToolTip(2, "View: adjust channels and display settings")
         self.tabs.setTabToolTip(3, "Notes")
-        
+
+    def _build_visualization(self):
         # ---------------- 中间：数据可视化 ----------------
         self.center_widget = QWidget()
         self.center_layout = QVBoxLayout(self.center_widget)
@@ -370,7 +404,8 @@ class FileExplorerApp(QMainWindow):
         self._current_is_processed = False
         self._source_data = None
         self.processing_steps = []
-        
+
+    def _build_right_panel(self):
         # 右侧区域 - 使用垂直分割器分为上下两部分
         self.right_widget = QWidget()
         self.right_widget.setMinimumWidth(260)  # 设置最小宽度
@@ -405,7 +440,8 @@ class FileExplorerApp(QMainWindow):
         
         # 将分割器添加到右侧布局
         self.right_layout.addWidget(self.right_splitter)
-        
+
+    def _assemble_panels(self):
         # 添加三个区域到主分割器，调整初始大小比例
         self.splitter.addWidget(self.left_widget)
         self.splitter.addWidget(self.center_widget)
@@ -426,17 +462,8 @@ class FileExplorerApp(QMainWindow):
         
         # 将分割器添加到主布局
         self.main_layout.addWidget(self.splitter)
-        
-        # 设置文件读取通道上限
-        limit_two = bool(self.config_manager.config.get('limit_two_channels', True))
-        self.data_processor.max_data_channels = 2 if limit_two else None
-        
-        # 扫描处理文件夹
-        self.scan_processed_files()
-        
-        # 连接事件处理函数
-        self.connect_signals()
-        
+
+    def _build_status_bar(self):
         # 创建状态栏
         self.statusBar = _StatusBar(self)
         self.setStatusBar(self.statusBar)
@@ -462,7 +489,8 @@ class FileExplorerApp(QMainWindow):
         self.file_summary.setTextFormat(Qt.TextFormat.PlainText)
         self.file_summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.statusBar.addWidget(self.file_summary, 1)
-        
+
+    def _restore_view_settings(self):
         # 当前选中的文件路径
         self.current_file_path = None
 
@@ -475,10 +503,6 @@ class FileExplorerApp(QMainWindow):
         channels = self._saved_visible_channels()
         self.visualizer.visible_channels = channels.copy()
         self.viz_controls_tab.selected_channels = channels.copy()
-        self.setup_menu_bar()
-        QApplication.instance().focusChanged.connect(self._sync_undo_action)
-        self._sync_undo_action()
-        self._update_data_ui()
 
     def setup_menu_bar(self):
         return setup_menu_bar(self)
@@ -600,7 +624,7 @@ class FileExplorerApp(QMainWindow):
                 self._load_timeseries_file(path)
 
     def _refresh_recent_folders(self):
-        if not hasattr(self, 'recent_folders_menu'):
+        if self.recent_folders_menu is None:
             return
         self.recent_folders_menu.clear()
         for folder in self.config_manager.get_recent_folders():
@@ -671,7 +695,7 @@ class FileExplorerApp(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if hasattr(self, "_view_mode"):
+        if self._view_mode is not None:
             self._fit_toolbar()
 
     def _fit_toolbar(self):
@@ -1075,10 +1099,9 @@ class FileExplorerApp(QMainWindow):
     
     def on_sampling_rate_changed(self, value):
         """处理采样率变更"""
-        if hasattr(self, 'visualizer'):
-            self.visualizer.set_sampling_rate(value)
-            self._update_file_summary()
-            self._notify_analysis_windows()
+        self.visualizer.set_sampling_rate(value)
+        self._update_file_summary()
+        self._notify_analysis_windows()
     
     def on_file_selected(self, item):
         """文件选中处理"""
@@ -1603,20 +1626,19 @@ class FileExplorerApp(QMainWindow):
     
     def toggle_sync_mode(self, state):
         """切换同步/手动模式"""
-        if hasattr(self, 'visualizer'):
-            # Qt.CheckState.Checked 对应值为 2
-            is_sync = (state == 2)
-            self.visualizer.set_sync_mode(is_sync)
-            
-            # 如果有数据，刷新显示
-            if hasattr(self.visualizer, 'original_data') and self.visualizer.original_data is not None:
-                # 重绘图表保持当前标题并应用当前通道选择
-                self.visualizer.plot_data(
-                    self.visualizer.original_data,
-                    title=self.visualizer.current_title,
-                    sampling_rate=self.visualizer.sampling_rate,
-                    channels_to_plot=self.visualizer.visible_channels
-                )
+        # Qt.CheckState.Checked 对应值为 2
+        is_sync = (state == 2)
+        self.visualizer.set_sync_mode(is_sync)
+
+        # 如果有数据，刷新显示
+        if self.visualizer.original_data is not None:
+            # 重绘图表保持当前标题并应用当前通道选择
+            self.visualizer.plot_data(
+                self.visualizer.original_data,
+                title=self.visualizer.current_title,
+                sampling_rate=self.visualizer.sampling_rate,
+                channels_to_plot=self.visualizer.visible_channels
+            )
     
     def update_channel_selector(self, data, keep_selection=False):
         """更新处理标签页的通道选择器"""
@@ -1667,15 +1689,14 @@ class FileExplorerApp(QMainWindow):
 
     def apply_channel_selection(self, selected_channels):
         """应用通道选择更改"""
-        if hasattr(self, 'visualizer'):
-            self.visualizer.set_visible_channels(selected_channels)
-            self._remember_channel_selection(selected_channels)
-            
-            # 更新状态栏
-            if selected_channels:
-                channel_str = ", ".join(selected_channels) if len(selected_channels) <= 3 else \
-                              f"{len(selected_channels)} channels"
-                self.statusBar.showMessage(f"Displaying channels: {channel_str}", 3000)
+        self.visualizer.set_visible_channels(selected_channels)
+        self._remember_channel_selection(selected_channels)
+
+        # 更新状态栏
+        if selected_channels:
+            channel_str = ", ".join(selected_channels) if len(selected_channels) <= 3 else \
+                          f"{len(selected_channels)} channels"
+            self.statusBar.showMessage(f"Displaying channels: {channel_str}", 3000)
 
     def analysis_context(self):
         return DataContext(self.visualizer.data, self.viz_controls_tab.sampling_rate_input.value(),
@@ -1691,7 +1712,7 @@ class FileExplorerApp(QMainWindow):
         dialog = SimpleFitterDialog(self, initial_folder=self.current_folder)
         
         # 如果主窗口已有数据，自动传入
-        if hasattr(self.visualizer, 'data') and self.visualizer.data is not None:
+        if self.visualizer.data is not None:
             dialog.set_data(self.analysis_context())
         
         # 显示对话框
@@ -1702,7 +1723,7 @@ class FileExplorerApp(QMainWindow):
         if self._busy():
             return
         # 检查是否有加载的数据
-        if not hasattr(self.visualizer, 'data') or self.visualizer.data is None:
+        if self.visualizer.data is None:
             QMessageBox.warning(self, "Error", "Please load data first")
             return
 

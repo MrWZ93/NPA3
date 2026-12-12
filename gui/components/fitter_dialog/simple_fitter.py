@@ -715,7 +715,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         det += f"  Region    : {d['region']}\n"
         if d.get("v_gain", 1.0) != 1.0:
             det += f"  V gain    : recorded ÷ {d['v_gain']:g}\n"
-        det += f"  G         : {G_nS:.5g} ± {d['G_err']:.2g} nS  ({i_unit}/V)\n"
+        det += f"  G         : {G_nS:.5g} ± {d['G_err']:.2g} nS\n"
         det += f"  b         : {offset_nA/i_scale:.5g} ± {d['b_err']/i_scale:.2g} {i_unit}\n"
         det += f"  R²        : {d['r2']:.6f}\n"
         det += f"  RMSE      : {d['rmse']/i_scale:.4g} {i_unit}\n"

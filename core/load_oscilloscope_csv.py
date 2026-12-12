@@ -15,7 +15,6 @@ import numpy as np
 import pandas as pd
 import os
 from datetime import datetime
-import traceback
 
 def self_validation(data_dict, data_shape, time_column):
     """
@@ -112,7 +111,7 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
         # 更宽松的示波器格式检测
         is_oscilloscope = False
         for i in range(min(10, len(lines))):
-            if any(keyword in lines[i] for keyword in ["Model", "BlockNumber", "TraceName", "Xviewer", "HResolution"]):
+            if any(keyword in lines[i] for keyword in ["Model", "BlockNumber", "TraceName", "Xviewer", "HResolution", "HUnit"]):
                 is_oscilloscope = True
                 break
                 
@@ -312,6 +311,10 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
         if data_array.shape[1] < 2:
             raise ValueError(f"Invalid data format: Found only {data_array.shape[1]} columns, expected at least 2")
         
+        # Invalid text must not turn into an apparently valid zero trace.
+        if not np.isfinite(data_array).any():
+            raise ValueError("No numeric oscilloscope samples found")
+
         # 检查并清理NaN值
         nan_count = np.isnan(data_array).sum()
         if nan_count > 0:
@@ -402,7 +405,8 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
             data_dict[channel_name] = channels_data[:, i]
         
         # 验证数据是否有效
-        self_validation(data_dict, channels_data.shape, time_column)
+        if not self_validation(data_dict, channels_data.shape, time_column):
+            raise ValueError("No valid oscilloscope waveforms found")
         
         # 添加时间列
         data_dict["Time"] = time_column
@@ -427,10 +431,8 @@ def load_oscilloscope_csv(file_path, force_time_from_zero=False):
         print(f"Successfully loaded CSV file with {channels_data.shape[1]} channels and {len(time_column)} data points")
         return data_dict, file_info, sampling_rate
         
-    except Exception as e:
-        # 如果处理错误，返回None以让普通CSV加载器处理
-        print(f"Error processing oscilloscope CSV: {str(e)}")
-        traceback.print_exc()
+    except Exception:
+        # The dispatcher reports a failed scope read without exposing a path.
         return None, None, None
         
     finally:

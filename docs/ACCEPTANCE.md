@@ -14,6 +14,7 @@
 | 有效全零记录 | 分别读普通与示波器 CSV、H5、TDMS、模拟 ABF | 保留原零波形，不因振幅为零拒绝文件 | [test_b7_provenance.py](../tests/test_b7_provenance.py) · `test_zero_waveform_is_valid` |
 | 同名通道、两种文件格式 | 在 View 改选择，先不 Apply，再 Apply 并切换格式 | 只有 Apply 改变显示和保存偏好。返回原格式后恢复选择 | [test_b4_navigation.py](../tests/test_b4_navigation.py) · `test_channels_only_applied_and_saved_on_apply` |
 | 已识别 stable、其他分支或无法识别分支 | 启动，观察状态栏右下角 | 依次显示 NPA v版本 · Stable 期号、Test 期号或仅期号后缀。启动探测一次 | [test_b1_channel.py](../tests/test_b1_channel.py) · `test_startup_channel_text_color_and_single_detection`、`test_app_stage_constant_exists_and_has_phase_format` |
+| 主窗口初始化在建好菜单栏后中断 | 关闭窗口 | 关闭事件被接受，不抛异常。更早阶段中断的情况未覆盖 | [test_main_window_init.py](../tests/test_main_window_init.py) · `test_close_after_menu_setup_interrupted` |
 
 ## 自动覆盖 · 处理、撤销与保存
 
@@ -36,6 +37,9 @@
 | 两平台合成记录，Histogram 已打开 | 改 bins、开关 KDE、Log X/Log Y；添加、选择、删除游标；拟合后导入 State Label 并导出 | 直方图计数与边界不变，KDE 唯一且数值有限；游标编号、颜色、面板与两视图一致；HMM 路径与导出一致 | [test_b6_histogram.py](../tests/test_b6_histogram.py) · `test_bins_kde_and_log_redraw_preserve_counts`、`test_cursor_list_selection_visibility_and_delete`、`test_fit_import_hmm_overlay_and_export` |
 | Histogram 已有拟合 | 将选区终点设为文件末尾（End、Position、Size、拖选四个入口），或超出总时长 | 高亮正常更新并清除旧拟合，选区包含最后一个采样点，超出部分截断到末尾 | [test_b6_histogram.py](../tests/test_b6_histogram.py) · `test_region_end_updates_highlight_and_clears_fits`、`test_region_end_includes_last_sample_from_controls` |
 | Histogram 有多个游标 | 删除其中一个或批量删除后再添加；删掉最后一个游标 | 编号不重复，颜色与选中状态跟随正确的游标；删空时面板立即清空 | [test_b6_histogram.py](../tests/test_b6_histogram.py) · `test_cursor_delete_add_keeps_ids_colors_and_selection_together`、`test_cursor_batch_delete_uses_original_ids_and_keeps_custom_color`、`test_cursor_delete_last_refreshes_without_another_action` |
+| Histogram 已有游标 | 选中、隐藏后移动、再显示游标，拖动时局部重绘 | 两个坐标轴上的游标线同步更新位置、颜色、选中样式和可见性；拖动时走局部重绘 | [test_b6_histogram.py](../tests/test_b6_histogram.py) · `test_cursor_artists_and_blit_on_both_axes` |
+| Histogram 已打开，外部监听绘图信号 | 重复连接绘图信号，再在拟合区选峰 | 外部监听仍各收到一次信号；拟合区选峰只增加拟合，不触发主图选区 | [test_b6_histogram.py](../tests/test_b6_histogram.py) · `test_plot_reconnect_preserves_listeners_and_separates_fit_ranges` |
+| Histogram 添加游标时绘图出错 | 添加游标 | 添加失败但不卡在更新状态；日志写明错误类型和出错函数，不含文件路径 | [test_b6_histogram.py](../tests/test_b6_histogram.py) · `test_cursor_failure_logs_code_location_without_private_values` |
 | 合成高斯峰 | 覆盖峰区拟合 | 峰高、均值与标准差误差落在计数统计和有限箱宽所给范围内 | [test_b7_known_answer.py](../tests/test_b7_known_answer.py) · `test_histogram_gaussian` |
 | 已知频率与振幅的正弦和白噪声 | 计算 PSD，积分并核对频带 RMS | 峰频正确，正弦总功率为幅度平方的一半，白噪声谱密度和频带读数符合测试容差 | [test_b7_known_answer.py](../tests/test_b7_known_answer.py) · `test_default_welch_sine`、`test_default_welch_white_floor`，另见 [test_psd.py](../tests/test_psd.py) · `test_sine_power_and_parseval` |
 | 线性 I–V，V/mV 与 nA/pA/μA 六组输入 | 拟合、复制、固定曲线，换单位叠图并导出 | G 用 nS，截距用所选电流单位。虚线按当前轴换算。CSV 为各自输入单位的电压和电流 | [test_b7_known_answer.py](../tests/test_b7_known_answer.py) · `test_iv_units`、`test_iv_display_copy_and_export`，另见 [test_b3_comparison_units.py](../tests/test_b3_comparison_units.py) · `test_iv_overlay_uses_current_then_first_selected_scales` |

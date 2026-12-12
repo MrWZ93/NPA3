@@ -6,7 +6,7 @@ Nanopipette IV-Curve Fitter (v3.4 单窗口版)
 布局：左 通道设置 + 原始数据 + I-V 图 | 右 结果 / 参数 / 曲线对比
 流程：从主界面带入数据后自动对全范围做线性拟合；
       在原始数据图上拖动选择区间后自动对该区间重新拟合。
-公式：I = G·V + b,  D = (4/κ) × (1 / (R·π·tanθ))
+公式：I = G·V + b,  D = (2/(κR))·(1/(π tanθ) + 1/4)（Perry 2016 式 3，含单侧接入电阻）
 """
 
 from gui.export_tools import choose_export_directory, export_array_csv, copy_text_to_clipboard
@@ -51,19 +51,52 @@ MAX_SCATTER_POINTS = 4000
 # ---------------------------------------------------------------------------
 # Pore size formula
 # ---------------------------------------------------------------------------
+_PORE_FORMULA = "D = (2/(κR))·(1/(π tanθ) + 1/4)"
+_PORE_SOURCE = "Perry 2016 Eq. 3"
+
 
 def calculate_pore_diameter(R_GOhm: float,
                              kappa_Sm: float,
                              cone_half_angle_deg: float) -> float:
+    """Estimate tip inner diameter D = 2r_i (nm) for a truncated cone.
+
+    Perry, Momotenko, Lazenby, Kang & Unwin, Characterization of Nanopipettes,
+    Anal. Chem. 88 (2016), 5523–5530, DOI 10.1021/acs.analchem.6b01095,
+    Method 2, Eq. (3): R = 1/(κπr_i tanθ) + 1/(4κr_i). The second term is
+    one-sided access resistance (Hall, J. Gen. Physiol. 66 (1975), 531,
+    DOI 10.1085/jgp.66.4.531).
+
+    R_GOhm is resistance R in GΩ (1/G for conductance G in nS), kappa_Sm
+    is solution conductivity κ in S/m, and cone_half_angle_deg is the inner
+    half-angle θ in degrees. With R in Ω, tip inner radius r_i and D are in m.
+    In D = (2/(κR))·(1/(π tanθ) + 1/4), the factor 1e9 converting GΩ to Ω
+    in the denominator cancels the factor 1e9 converting m to nm.
+
+    This geometric estimate is not a measurement. It is highly sensitive to θ
+    and may be inaccurate if θ varies along the cone or at low ionic strength,
+    where the long Debye length makes surface charge effects important.
+    Invalid inputs return NaN.
     """
-    D = (4/κ) × (1 / (R·π·tanθ))
-    R_GOhm   : resistance in GΩ  (= 1/G where G is in nS)
-    kappa_Sm : solution conductivity in S/m
-    cone_half_angle_deg: half cone angle in degrees
-    With R in GΩ and κ in S/m the formula returns D directly in nm.
-    """
+    if (not np.isfinite(R_GOhm) or R_GOhm <= 0 or
+            not np.isfinite(kappa_Sm) or kappa_Sm <= 0 or
+            not 0 < cone_half_angle_deg < 90):
+        return np.nan
     theta = np.radians(cone_half_angle_deg)
-    return (4.0 / kappa_Sm) * (1.0 / (R_GOhm * np.pi * np.tan(theta)))
+    return 2.0 / (kappa_Sm * R_GOhm) * (1.0 / (np.pi * np.tan(theta)) + 0.25)
+
+
+def _pore_report(diameter_nm, reason=""):
+    valid = np.isfinite(diameter_nm)
+    diameter = f"{diameter_nm:.2f} nm" if valid else "n/a"
+    radius = f"{diameter_nm / 2:.2f} nm" if valid else "n/a"
+    explanation = f"  {reason}; diameter undefined.\n" if reason else ""
+    return (
+        f"  Diameter (estimate): {diameter}\n"
+        f"  Radius (estimate): {radius}\n"
+        f"{explanation}"
+        "  Geometric estimate only. Highly sensitive to θ and may be inaccurate if θ varies "
+        "or at low ionic strength (long Debye length, surface charge effects).\n"
+    )
 
 
 def _style_axes(ax):
@@ -459,7 +492,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         self._theta.setDecimals(2)
         self._theta.setSuffix(" °")
         f.addRow("Half cone angle θ", self._theta)
-        note = QLabel("D = (4/κ) · 1/(R·π·tan θ)")
+        note = QLabel(f"{_PORE_FORMULA}\n{_PORE_SOURCE}")
         note.setProperty("role", "hint")
         f.addRow(note)
         self._kappa.valueChanged.connect(lambda _: self._on_params_changed())
@@ -689,6 +722,11 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
             popt, pcov = optimize.curve_fit(
                 lambda x, g, b: g * x + b, v_fit, i_fit)
             G_nS, offset_nA = popt  # G in nS (I[nA]/V[V])
+            if not np.isfinite(G_nS):
+                self._show_fit_problem("Fitted conductance is non-finite.")
+                for label in self._value_labels.values():
+                    label.setText("n/a")
+                return
             G_err, b_err = np.sqrt(np.diag(pcov))
 
             residuals = i_fit - (G_nS * v_fit + offset_nA)
@@ -699,7 +737,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         except Exception as e:
             self._show_fit_problem(f"Fit failed: {e}")
             return
-        if G_nS == 0 or not np.isfinite(G_nS):
+        if G_nS == 0:
             self._show_fit_problem("Fitted conductance is zero; resistance is undefined.")
             return
 
@@ -731,12 +769,12 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         R_GOhm = 1.0 / G_nS              # nS⁻¹ = GΩ
         kappa = self._kappa.value()      # S/m
         theta = self._theta.value()      # degrees
-        # D = (4/κ) (1/(R·π·tanθ))  → nm when R in GΩ, κ in S/m
         D_nm = calculate_pore_diameter(R_GOhm, kappa, theta)
+        resistance = f"{R_GOhm:.4g}" if np.isfinite(R_GOhm) else "n/a"
 
         self._value_labels["g"].setText(f"{G_nS:.4g}")
-        self._value_labels["r"].setText(f"{R_GOhm:.4g}")
-        self._value_labels["d"].setText(f"{D_nm:.2f}")
+        self._value_labels["r"].setText(resistance)
+        self._value_labels["d"].setText(f"{D_nm:.2f}" if np.isfinite(D_nm) else "n/a")
         self._quality_lbl.setStyleSheet("")
         self._quality_lbl.setText(
             f"R² {d['r2']:.5f}   ·   RMSE {d['rmse'] / i_scale:.4g} {i_unit}   ·   "
@@ -750,12 +788,11 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         det += f"  b         : {offset_nA/i_scale:.5g} ± {d['b_err']/i_scale:.2g} {i_unit}\n"
         det += f"  R²        : {d['r2']:.6f}\n"
         det += f"  RMSE      : {d['rmse']/i_scale:.4g} {i_unit}\n"
-        det += f"\nPore Size   D = (4/κ) (1/(R·π·tanθ))\n{'─'*42}\n"
-        det += f"  R         : {R_GOhm:.4g} GΩ\n"
+        det += f"\nPore Size   {_PORE_FORMULA} · {_PORE_SOURCE}\n{'─'*42}\n"
+        det += f"  R         : {resistance} GΩ\n"
         det += f"  κ         : {kappa:.3f} S/m\n"
         det += f"  θ         : {theta:.2f}°\n"
-        det += f"  Diameter  : {D_nm:.2f} nm\n"
-        det += f"  Radius    : {D_nm/2:.2f} nm\n"
+        det += _pore_report(D_nm, "negative conductance" if G_nS < 0 else "")
         self._last_result_text = det
 
     def _show_fit_problem(self, message):

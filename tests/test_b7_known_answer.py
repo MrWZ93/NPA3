@@ -218,10 +218,72 @@ def test_iv_display_copy_and_export(app, tmp_path, monkeypatch, vu, vf, iu, cf):
 
 @pytest.mark.parametrize("r,kappa,degrees", [(1, 1, 45), (2, 1, 45), (1, 4, 45), (1, 1, 30)])
 def test_pore_documented_units(r, kappa, degrees):
-    # Docstring only, no claim of physical validity. SI resistance in ohms,
+    # User decision: remove the empirical coefficient. Perry (2016), Eq. (3)
+    # includes one-sided access resistance. SI resistance in ohms,
     # conductivity S/m, exact special-angle tangents. Allow rounding of the
     # conversions, tangent and divisions (16 double-precision epsilons).
     tangent = {45: 1, 30: 1 / math.sqrt(3)}[degrees]
-    meters = 4 / (kappa * r * 1e9 * math.pi * tangent)
+    meters = 2 * (1 / (math.pi * tangent) + 1 / 4) / (kappa * r * 1e9)
     assert calculate_pore_diameter(r, kappa, degrees) == pytest.approx(
         meters * 1e9, rel=16 * np.finfo(float).eps, abs=0)
+
+
+def test_pore_known_answer():
+    assert calculate_pore_diameter(1, 10.5, 5) == pytest.approx(
+        0.7406283138, rel=1e-9, abs=0)
+
+
+@pytest.mark.parametrize("radius_nm,kappa,degrees", [(2, 10.5, 5), (50, 2, 12), (8, 15, 35)])
+def test_pore_round_trip(radius_nm, kappa, degrees):
+    radius_m = radius_nm * 1e-9
+    cone = 1 / (kappa * math.pi * radius_m * math.tan(math.radians(degrees)))
+    access = 1 / (4 * kappa * radius_m)
+    assert calculate_pore_diameter((cone + access) / 1e9, kappa, degrees) == pytest.approx(
+        2 * radius_nm, rel=16 * np.finfo(float).eps, abs=0)
+
+
+@pytest.mark.parametrize("g", [1, -2, 0, np.nan, np.inf, -np.inf])
+def test_pore_fit_report(app, monkeypatch, g):
+    from gui.components.fitter_dialog import simple_fitter
+
+    dialog = SimpleFitterDialog()
+    try:
+        v = np.linspace(-0.1, 0.1, 51)
+        dialog._v_gain.setValue(1)
+        dialog._v_unit.setCurrentText("V")
+        dialog._i_unit.setCurrentText("nA")
+        dialog._kappa.setValue(10.5)
+        dialog._theta.setValue(5)
+        if g == 0 or not np.isfinite(g):
+            # Force exact zero or an invalid optimizer result, independent of rounding.
+            monkeypatch.setattr(simple_fitter.optimize, "curve_fit",
+                                lambda *args: (np.array([g, 0]), np.eye(2)))
+        i = g * v + 0.1 if np.isfinite(g) else v
+        dialog.set_data(DataContext({"Voltage": v, "Current": i}, 1000))
+        values = {k: label.text() for k, label in dialog._value_labels.items()}
+        report = dialog._last_result_text
+        if g == 0:
+            assert dialog._quality_lbl.text() == "Fitted conductance is zero; resistance is undefined."
+            assert values["d"] == "—" and not report
+            return
+        if not np.isfinite(g):
+            assert values["g"] == values["r"] == values["d"] == "n/a"
+            assert dialog._quality_lbl.text() == "Fitted conductance is non-finite."
+            assert not dialog._copy_btn.isEnabled()
+            assert not report
+            return
+        assert dialog._copy_btn.isEnabled()
+        if g == 1:
+            assert values["d"] == "0.74"
+            assert "Diameter (estimate): 0.74 nm" in report
+            assert "Radius (estimate): 0.37 nm" in report
+            assert "Perry 2016" in report and "may be inaccurate" in report
+            assert "low ionic strength" in report
+            return
+        assert values["d"] == "n/a"
+        assert "Diameter (estimate): n/a" in report and "Radius (estimate): n/a" in report
+        assert values["g"] == "-2" and values["r"] == "-0.5"
+        assert "negative conductance" in report and "-0.5 GΩ" in report
+        assert any(line.strip().startswith("G ") and ": -2 " in line for line in report.splitlines())
+    finally:
+        dialog.close()

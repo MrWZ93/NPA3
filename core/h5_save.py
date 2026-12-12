@@ -12,6 +12,7 @@ import stat
 import h5py
 import numpy as np
 
+from core.array_verification import same_array_bytes
 from core.data_context import channel_info
 from core.lda_recording import LdaRecording
 from core.provenance import provenance_attrs
@@ -106,15 +107,12 @@ def _verify_datasets(h5, expected, *, check_units=True):
             raise _SaveError("H5 dataset shape or type does not match")
         if check_units and dict(ds.attrs) != attrs:
             raise _SaveError("H5 unit attributes do not match")
-        # Bound readback memory for long traces and preserve exact NaN positions.
-        rows = max(1, (4 << 20) // max(1, values.dtype.itemsize * int(np.prod(values.shape[1:]))))
-        if values.ndim:
-            blocks = (slice(i, i + rows) for i in range(0, len(values), rows))
-        else:
-            blocks = [()]
-        for block in blocks:
-            if not np.array_equal(ds[block], values[block], equal_nan=True):
-                raise _SaveError("H5 sample values do not match")
+        # Waveforms are numeric. Do not compare object pointers or admit
+        # string channels that the H5 waveform reader cannot load.
+        if values.dtype.hasobject or values.dtype.kind in "SU":
+            raise _SaveError("Unsupported H5 sample type")
+        if not same_array_bytes(values, ds):
+            raise _SaveError("H5 sample values do not match")
 
 
 def verify_replay_arrays(h5, data):

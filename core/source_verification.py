@@ -2,9 +2,8 @@
 import os
 from threading import Event
 
-import numpy as np
-
 from core import provenance
+from core.array_verification import same_array_bytes
 from core.data_processor import FileDataProcessor
 from core.lda_recording import LdaRecording
 
@@ -54,23 +53,6 @@ def loaded_data_too_large(source):
     return total > physical_memory_bytes() * MAX_LOADED_MEMORY_FRACTION
 
 
-def _same_array(left, right, cancelled):
-    if left.shape != right.shape or left.dtype != right.dtype:
-        return False
-    # Bound temporary memory for strided input. Compare bytes, including signed
-    # zero and NaN payloads, rather than floating-point equality.
-    rows = max(1, (4 << 20) // max(1, left.nbytes // max(1, len(left))))
-    for start in range(0, len(left), rows):
-        if cancelled.is_set():
-            return False
-        block = slice(start, start + rows)
-        a = np.ascontiguousarray(left[block]).view(np.uint8)
-        b = np.ascontiguousarray(right[block]).view(np.uint8)
-        if not np.array_equal(a, b):
-            return False
-    return True
-
-
 def _same_recording(source, reread, cancelled):
     if type(source) is not type(reread) or list(source) != list(reread):
         return False
@@ -79,11 +61,11 @@ def _same_recording(source, reread, cancelled):
     if getattr(source, "provenance", None) != getattr(reread, "provenance", None):
         return False
     if isinstance(source, LdaRecording):
-        if not _same_array(source.elapsed, reread.elapsed, cancelled):
+        if not same_array_bytes(source.elapsed, reread.elapsed, cancelled):
             return False
         if not _same_recording(source.positions, reread.positions, cancelled):
             return False
-    return all(_same_array(source[k], reread[k], cancelled) for k in source)
+    return all(same_array_bytes(source[k], reread[k], cancelled) for k in source)
 
 
 class SourceVerification:

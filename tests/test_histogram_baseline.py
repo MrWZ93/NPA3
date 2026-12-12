@@ -325,8 +325,8 @@ def test_mouse_interaction_like_main_window(app, dialog):
     _mouse(pc, 'button_release_event', ax1, 1.0, button=3)
     _pump(app)
     assert ax1.get_xlim() == pytest.approx(z)
-    # 右键拖拽：选定高亮区域，视图不变
-    _drag(app, pc, ax1, 0.6, 0.9, button=3)
+    # Shift+左键拖拽：选定高亮区域，视图不变
+    _drag(app, pc, ax1, 0.6, 0.9, button=1, key='shift')
     assert pc.highlight_min == pytest.approx(0.6 * d.fs, abs=0.01 * d.fs)
     assert pc.highlight_max == pytest.approx(0.9 * d.fs, abs=0.01 * d.fs)
     assert ax1.get_xlim() == pytest.approx(z)
@@ -340,7 +340,7 @@ def test_mouse_interaction_like_main_window(app, dialog):
     assert ax1.get_xlim()[1] == pytest.approx((d.n - 1) / d.fs)
 
 
-def test_baseline_window_by_right_drag(app, dialog):
+def test_baseline_window_by_shift_drag(app, dialog):
     d = dialog
     pc = d.plot_canvas
     pc.draw()
@@ -348,7 +348,7 @@ def test_baseline_window_by_right_drag(app, dialog):
     hl = (pc.highlight_min, pc.highlight_max)
     d.on_baseline_window()
     _pump(app)
-    _drag(app, pc, pc.ax1, 0.05, 0.45, button=3)
+    _drag(app, pc, pc.ax1, 0.05, 0.45, button=1, key='shift')
     assert (pc.highlight_min, pc.highlight_max) == hl
     assert d.baseline.mode == 'fixed' and d.baseline.value == pytest.approx(0.003, abs=0.001)
     assert not pc._baseline_pick

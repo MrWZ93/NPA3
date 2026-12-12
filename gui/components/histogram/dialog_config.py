@@ -58,7 +58,7 @@ class DialogConfig:
         'ready': 'Ready',
         'loading': 'Loading file...',
         'main_view': 'Main View - Signal analysis and region selection',
-        'histogram_view': 'Histogram Analysis - Click and drag to select regions for Gaussian fitting',
+        'histogram_view': 'Histogram Analysis - Shift+left-drag to select regions for Gaussian fitting',
         'fit_cleared': 'Cleared all Gaussian fits',
         'cursors_cleared': 'Cleared all cursors',
         'export_success': 'Export completed successfully',
@@ -111,25 +111,3 @@ class UITexts:
     LOG_Y_TOOLTIP = "Apply logarithmic scale to Y-axis"
     KDE_TOOLTIP = "Show Kernel Density Estimation curve"
     INVERT_DATA_TOOLTIP = "Invert data values (multiply by -1)"
-
-
-class StyleSheets:
-    """样式表常量。外观统一由 gui.styles.dialog_style() 控制，这里只保留按钮的三种类型。"""
-    
-    @staticmethod
-    def get_button_style(button_type='normal'):
-        """获取按钮样式"""
-        from gui.styles import button_css
-        return button_css(button_type)
-    
-    @staticmethod
-    def get_groupbox_style():
-        return ""
-    
-    @staticmethod
-    def get_tabwidget_style():
-        return ""
-    
-    @staticmethod
-    def get_toolbar_style():
-        return ""

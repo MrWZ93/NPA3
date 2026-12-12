@@ -5,6 +5,7 @@ State Label Dialog - 直方图 HMM 状态标记与分析窗口
 从 Histogram 窗口左侧按钮触发，支持高斯拟合自动提取、采样率与滤波配置、HMM 状态解码与可视化
 """
 
+from gui.export_tools import export_directory, remember_export_directory
 import os
 import time
 import numpy as np
@@ -16,7 +17,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont, QIcon, QColor
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
-from gui.styles import COLORS, StyleHelper
+from gui.styles import COLORS, StyleHelper, STATE_LABEL_PALETTE, STATE_LABEL_CSS
 from .state_label_plot import StateLabelPlot
 from .hmm_engine import HMMStateAnalyzer
 from .exporter import StateLabelExporter
@@ -195,7 +196,7 @@ class StateLabelDialog(QDialog):
         
         # 状态来源标注 Label
         self.param_source_label = QLabel("Source: Auto-Guessed")
-        self.param_source_label.setStyleSheet("color: #7f8c8d; font-size: 8.5pt; font-style: italic;")
+        self.param_source_label.setStyleSheet(STATE_LABEL_CSS['source_auto'])
         settings_layout.addWidget(self.param_source_label)
         
         layout.addWidget(settings_group)
@@ -334,10 +335,7 @@ class StateLabelDialog(QDialog):
         """重新构建参数输入表格"""
         self.params_table.setRowCount(num_states)
         
-        color_palette = [
-            '#e74c3c', '#2ecc71', '#3498db', '#f39c12', '#9b59b6', 
-            '#1abc9c', '#d35400', '#34495e', '#e67e22', '#7f8c8d'
-        ]
+        color_palette = STATE_LABEL_PALETTE
         
         new_params = []
         for i in range(num_states):
@@ -450,7 +448,7 @@ class StateLabelDialog(QDialog):
                 
         self.param_source_str = f"Imported from {K} Gaussian Fits"
         self.param_source_label.setText(f"Source: {self.param_source_str}")
-        self.param_source_label.setStyleSheet("color: #27ae60; font-size: 8.5pt; font-weight: bold;")
+        self.param_source_label.setStyleSheet(STATE_LABEL_CSS['source_imported'])
 
     def _get_current_data(self):
         """获取当前 Highlighted Region 区域的物理数据片段"""
@@ -490,7 +488,7 @@ class StateLabelDialog(QDialog):
                     
         self.param_source_str = "Auto-Guessed (Percentiles)"
         self.param_source_label.setText(f"Source: {self.param_source_str}")
-        self.param_source_label.setStyleSheet("color: #7f8c8d; font-size: 8.5pt; font-style: italic;")
+        self.param_source_label.setStyleSheet(STATE_LABEL_CSS['source_auto'])
 
     def run_hmm_analysis(self):
         """提取参数输入，基于真实采样率与高级算法参数执行 HMM Viterbi 状态解码并渲染"""
@@ -559,9 +557,9 @@ class StateLabelDialog(QDialog):
         m_dwell = self.min_dwell_spin.value()
         max_sig_frac = self.max_sigma_frac_spin.value()
         
-        html = "<style>table {width:100%; border-collapse:collapse;} td,th {padding:4px; border-bottom:1px solid #ddd; font-size:9pt;} th {background-color:#f2f2f2; text-align:left;}</style>"
-        html += "<h4 style='margin-bottom:4px; color:#2c3e50;'>Active Parameters & Summary</h4>"
-        html += f"<div style='font-size:9pt; margin-bottom:8px; color:#444; background-color:#f8f9fa; padding:6px; border-radius:4px; border:1px solid #e9ecef;'>"
+        html = STATE_LABEL_CSS['summary_table']
+        html += STATE_LABEL_CSS['summary_title']
+        html += STATE_LABEL_CSS['summary_box']
         html += f"<b>Sampling Rate (fs):</b> {sr:.1f} Hz | <b>Source:</b> {self.param_source_str}<br/>"
         html += f"<b>Exp Dwell (τ):</b> {exp_dwell:.2f} ms | <b>Jump Decay (λ):</b> {j_decay:.1f} | <b>Min Dwell:</b> {m_dwell:.2f} ms | <b>Max Sigma Frac:</b> {max_sig_frac:.2f}<br/>"
         html += f"<b>Total Region Duration:</b> {total_duration_sec:.4f} s ({total_duration_sec*1000.0:.1f} ms) | <b>Points:</b> {total_pts}"
@@ -598,7 +596,7 @@ class StateLabelDialog(QDialog):
         
         if 'transition_rates_per_s' in result:
             tr = result['transition_rates_per_s']
-            html += "<h4 style='margin-top:10px; margin-bottom:4px; color:#2c3e50;'>Transition Rates Matrix (s<sup>-1</sup>)</h4>"
+            html += STATE_LABEL_CSS['transition_title']
             html += "<table><tr><th>From \\ To</th>"
             for s in stats:
                 html += f"<th style='color:{s['color']};'>{s['name']}</th>"
@@ -780,7 +778,7 @@ class StateLabelExportDialog(QDialog):
         
         # 1. 保存路径 (Save Location Directory)
         dir_layout = QHBoxLayout()
-        self.dir_line = QLineEdit(default_dir)
+        self.dir_line = QLineEdit(export_directory(default_dir))
         self.browse_btn = QPushButton("Browse...")
         self.browse_btn.clicked.connect(self._browse_dir)
         
@@ -812,12 +810,16 @@ class StateLabelExportDialog(QDialog):
         layout.addLayout(btn_layout)
         
     def _browse_dir(self):
-        curr = self.dir_line.text().strip() or os.path.expanduser("~/Desktop")
-        chosen = QFileDialog.getExistingDirectory(self, "Select Save Location Directory", curr)
+        curr = self.dir_line.text().strip()
+        initial = curr if os.path.isdir(curr) else export_directory()
+        # Browsing is provisional: the outer dialog may still be cancelled.
+        chosen = QFileDialog.getExistingDirectory(self, "Select Save Location Directory", initial)
         if chosen:
             self.dir_line.setText(chosen)
 
     def get_export_path(self):
         parent_dir = self.dir_line.text().strip() or os.path.expanduser("~/Desktop")
         folder_name = self.folder_name_line.text().strip() or "StateLabel_Export"
+        if self.result() == QDialog.DialogCode.Accepted:
+            remember_export_directory(parent_dir)
         return os.path.join(parent_dir, folder_name)

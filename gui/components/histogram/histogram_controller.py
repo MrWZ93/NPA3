@@ -5,6 +5,7 @@ Histogram Controller - 直方图控制器
 负责协调模型（数据管理器）和视图（对话框）之间的交互
 """
 
+from gui.export_tools import choose_export_file
 import os
 import numpy as np
 from gui.styles import trace_color
@@ -301,10 +302,9 @@ class HistogramController:
     
     def export_image(self):
         """导出当前图像"""
-        from PyQt6.QtWidgets import QFileDialog
         
         # 获取保存路径
-        file_path, _ = QFileDialog.getSaveFileName(
+        file_path, _ = choose_export_file(
             self.view,
             "Export Image",
             "",

@@ -6,7 +6,7 @@ UI Builder - UI构建器
 """
 
 from PyQt6.QtWidgets import (QVBoxLayout, QHBoxLayout, QGroupBox, QWidget, 
-                            QSplitter, QPushButton, QTabWidget, QStatusBar)
+                            QSplitter, QPushButton, QTabWidget, QStatusBar, QLabel)
 from PyQt6.QtCore import Qt
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
@@ -15,10 +15,11 @@ from .controls import HistogramControlPanel, FileChannelControl
 from .export_tools import ExportToolsPanel
 from .fit_info_panel import FitInfoPanel
 from .cursor_info_panel import CursorInfoPanel
-from .dialog_config import DialogConfig, UITexts, StyleSheets
+from .dialog_config import DialogConfig, UITexts
+from gui.styles import StyleSheets, GESTURE_HINT_STYLE
 
 
-# UIStyleManager类已移至dialog_config.py中的StyleSheets类
+# Histogram 样式统一来自 gui.styles.StyleSheets
 
 
 class HistogramUIBuilder:
@@ -305,6 +306,15 @@ class HistogramUIBuilder:
         
         layout.addWidget(toolbar)
         layout.addWidget(plot_canvas)
+        for name, text in (
+            ("full_data_gesture_hint", "Full Data - Shift+drag: select | Right-drag: zoom | Double-click: reset"),
+            ("highlighted_gesture_hint", "Highlighted Region - Shift+drag: select | Right-drag: zoom | Double-click: reset | Drag line: move cursor"),
+        ):
+            hint = QLabel(text)
+            hint.setObjectName(name)
+            hint.setStyleSheet(GESTURE_HINT_STYLE)
+            hint.setWordWrap(True)
+            layout.addWidget(hint)
         
         # 保存引用
         self.dialog.plot_canvas = plot_canvas

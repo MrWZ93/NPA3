@@ -938,7 +938,7 @@ class HistogramDialog(QDialog):
         if self.plot_canvas.start_baseline_pick():
             self.fit_info_panel.set_baseline_pick_active(True)
             self.status_bar.showMessage(
-                "Drag on the Full Data plot over a stretch that is baseline only "
+                "Shift+left-drag on the Full Data plot over a stretch that is baseline only "
                 "(the highlighted region stays unchanged). Click Cancel to abort.")
     
     def on_baseline_window_picked(self, t0, t1, samples):

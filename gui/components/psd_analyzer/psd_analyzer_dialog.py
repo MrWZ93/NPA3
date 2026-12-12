@@ -9,6 +9,7 @@ PSD Analyzer (v3.6 单窗口版)
 PSD 为单边功率谱密度，单位 (数据单位)²/Hz，始终是绝对值（除非勾选 Normalize to peak）。
 """
 
+from gui.export_tools import choose_export_file
 import os
 import numpy as np
 
@@ -23,12 +24,12 @@ from PyQt6.QtGui import QColor
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 from matplotlib.figure import Figure
-from matplotlib.widgets import SpanSelector
+from gui.plot_interaction import bind_navigation
 
 from core.data_processor import FileDataProcessor
 from core.plot_decimation import plot_line
 from utils.config_manager import ConfigManager
-from gui.styles import UI, MAIN_PLOT_GRID_COLOR, COMPARE_PALETTE, trace_color, dialog_style
+from gui.styles import UI, MAIN_PLOT_GRID_COLOR, COMPARE_PALETTE, trace_color, dialog_style, GESTURE_HINT_STYLE
 
 from .psd_core import (WINDOWS, band_rms, default_nperseg, segment_count,
                        unit_from_channel_name)
@@ -291,6 +292,11 @@ class PSDAnalyzerDialog(QDialog):
         self._trace_canvas.setMinimumHeight(130)
         self._trace_canvas.setMaximumHeight(190)
         tl.addWidget(self._trace_canvas)
+        hint = QLabel("Shift+drag: select time | Right-drag: zoom | Double-click: reset")
+        hint.setObjectName("trace_gesture_hint")
+        hint.setStyleSheet(GESTURE_HINT_STYLE)
+        hint.setWordWrap(True)
+        tl.addWidget(hint)
         lay.addWidget(trace_card)
 
         # PSD
@@ -312,6 +318,11 @@ class PSDAnalyzerDialog(QDialog):
         head.addWidget(self._status_lbl)
         pl.addLayout(head)
         pl.addWidget(self._psd_canvas, 1)
+        hint = QLabel("Shift+drag: select band | Right-drag: zoom | Double-click: reset")
+        hint.setObjectName("psd_gesture_hint")
+        hint.setStyleSheet(GESTURE_HINT_STYLE)
+        hint.setWordWrap(True)
+        pl.addWidget(hint)
         lay.addWidget(psd_card, 1)
 
         self._trace_span = None
@@ -326,6 +337,8 @@ class PSDAnalyzerDialog(QDialog):
             if text:
                 ax.text(0.5, 0.5, text, ha="center", va="center",
                         transform=ax.transAxes, color=UI["muted"])
+        self._trace_span = bind_navigation(self._trace_canvas, self._trace_ax, self._on_time_span, previous=self._trace_span, color=SPAN_COLOR)
+        self._psd_span = bind_navigation(self._psd_canvas, self._psd_ax, self._on_band_selected, previous=self._psd_span, color=SPAN_COLOR)
         self._trace_canvas.draw_idle()
         self._psd_canvas.draw_idle()
 
@@ -491,13 +504,15 @@ class PSDAnalyzerDialog(QDialog):
         ax.clear()
         _style_axes(ax)
         if data is None:
+            self._trace_span = bind_navigation(
+                self._trace_canvas, ax, self._on_time_span, previous=self._trace_span, color=SPAN_COLOR)
             self._trace_canvas.draw_idle()
             return
         fs = self._rate_spin.value()
         plot_line(ax, data, sampling_rate=fs, linewidth=0.7, color=self._curve_color())
         ax.set_xlim(0, len(data) / fs)
         ax.margins(y=0.05)
-        ax.set_xlabel("Time (s)  —  drag to analyze only part of the trace", fontsize=9, color=UI["muted"])
+        ax.set_xlabel("Time (s)  —  Shift+drag to analyze only part of the trace", fontsize=9, color=UI["muted"])
         unit = self._unit()
         ax.set_ylabel(unit or "Amplitude", fontsize=9, color=UI["muted"])
         self._trace_fig.subplots_adjust(left=0.07, right=0.99, top=0.97, bottom=0.30)
@@ -506,9 +521,7 @@ class PSDAnalyzerDialog(QDialog):
 
         if self._trace_span is not None:
             self._trace_span.disconnect_events()
-        self._trace_span = SpanSelector(
-            ax, self._on_time_span, "horizontal", useblit=True,
-            props=dict(alpha=0.25, facecolor=SPAN_COLOR), interactive=False, minspan=0)
+        self._trace_span = bind_navigation(self._trace_canvas, ax, self._on_time_span, color=SPAN_COLOR)
         self._trace_canvas.draw_idle()
 
     def _show_time_range(self):
@@ -659,6 +672,8 @@ class PSDAnalyzerDialog(QDialog):
                     transform=ax.transAxes, color=UI["muted"])
             if not keep_message:
                 self._info_lbl.setText("—")
+            self._psd_span = bind_navigation(
+                self._psd_canvas, ax, self._on_band_selected, previous=self._psd_span, color=SPAN_COLOR)
             self._psd_canvas.draw_idle()
             return
 
@@ -691,9 +706,7 @@ class PSDAnalyzerDialog(QDialog):
 
         if self._psd_span is not None:
             self._psd_span.disconnect_events()
-        self._psd_span = SpanSelector(
-            ax, self._on_band_selected, "horizontal", useblit=True,
-            props=dict(alpha=0.25, facecolor=SPAN_COLOR), interactive=False, minspan=0)
+        self._psd_span = bind_navigation(self._psd_canvas, ax, self._on_band_selected, color=SPAN_COLOR)
 
         if result is not None:
             self._update_readout()
@@ -778,7 +791,7 @@ class PSDAnalyzerDialog(QDialog):
         if r is None:
             return
         base = os.path.splitext(r["source"])[0].replace(" ", "_") or "psd"
-        file_path, selected = QFileDialog.getSaveFileName(
+        file_path, selected = choose_export_file(
             self, "Export PSD", os.path.join(self._folder, f"{base}_psd.csv"),
             "CSV (*.csv);;JSON (*.json);;NumPy (*.npy)")
         if not file_path:

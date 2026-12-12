@@ -5,21 +5,16 @@ Export Tools - 导出工具
 提供直方图数据导出和图像复制功能
 """
 
+from gui.export_tools import (open_csv, csv_writer, choose_export_file, export_directory,
+                              copy_pixmap_to_clipboard, copy_text_to_clipboard)
 import os
 import io
 import numpy as np
-import csv
-import json
 from datetime import datetime
-from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, 
-                            QFileDialog, QLabel, QMessageBox, 
-                            QApplication, QProgressDialog)
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QPushButton, QProgressDialog
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QIcon, QPixmap, QImage
+from PyQt6.QtGui import QPixmap, QImage
 from PIL import Image
-
-from .settings_manager import SettingsManager
-
 
 class ExportToolsPanel(QWidget):
     """导出和复制工具面板"""
@@ -59,21 +54,12 @@ class IntegratedDataExporter:
     
     def __init__(self, dialog_instance):
         self.dialog = dialog_instance
-        self.settings_manager = SettingsManager()
         
     def export_comprehensive_data(self):
         """综合导出所有数据 - 改进版，创建文件夹并包含原文件路径"""
         try:
-            # 获取上次保存的路径
-            settings = self.settings_manager.load_settings("histogram_export")
-            last_export_dir = settings.get("last_export_directory", "")
-            
-            # 如果没有保存的路径，使用原文件所在路径
-            if not last_export_dir or not os.path.exists(last_export_dir):
-                if hasattr(self.dialog.data_manager, 'file_path') and self.dialog.data_manager.file_path:
-                    last_export_dir = os.path.dirname(self.dialog.data_manager.file_path)
-                else:
-                    last_export_dir = os.getcwd()
+            source = getattr(self.dialog.data_manager, 'file_path', None)
+            last_export_dir = export_directory(os.path.dirname(source) if source else os.getcwd())
             
             # 获取基础文件名
             current_time = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -87,7 +73,7 @@ class IntegratedDataExporter:
             default_path = os.path.join(last_export_dir, default_foldername)
             
             # 显示文件保存对话框，让用户选择路径和文件夹名
-            folder_path, _ = QFileDialog.getSaveFileName(
+            folder_path, _ = choose_export_file(
                 self.dialog,
                 "Export Comprehensive Data - Choose folder name and location",
                 default_path,
@@ -99,11 +85,6 @@ class IntegratedDataExporter:
             
             # 移除可能的扩展名，获取纯文件夹名
             folder_path = os.path.splitext(folder_path)[0]
-            
-            # 保存新选择的目录
-            new_export_dir = os.path.dirname(folder_path)
-            settings["last_export_directory"] = new_export_dir
-            self.settings_manager.save_settings("histogram_export", settings)
             
             # 创建导出文件夹
             try:
@@ -292,7 +273,7 @@ class IntegratedDataExporter:
             }
             
             # 写入CSV文件
-            with open(file_path, 'w', newline='', encoding='utf-8') as csvfile:
+            with open_csv(file_path) as csvfile:
                 # 写入文件头信息
                 csvfile.write(f"# Histogram Statistics Export\n")
                 csvfile.write(f"# Export Date: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
@@ -310,7 +291,7 @@ class IntegratedDataExporter:
                 
                 # 写入直方图数据
                 csvfile.write("# Histogram Data\n")
-                writer = csv.writer(csvfile)
+                writer = csv_writer(csvfile)
                 writer.writerow(["bin_min", "bin_max", "bin_center", "count"])
                 
                 for i in range(len(hist_counts)):
@@ -333,7 +314,7 @@ class IntegratedDataExporter:
                 
             fit_list = self.dialog.fit_info_panel.fit_list
             
-            with open(file_path, 'w', newline='', encoding='utf-8') as csvfile:
+            with open_csv(file_path) as csvfile:
                 # 写入文件头信息
                 csvfile.write(f"# Gaussian Fit Data Export\n")
                 csvfile.write(f"# Export Date: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
@@ -365,7 +346,7 @@ class IntegratedDataExporter:
                 csvfile.write(f"# Inverted: {inverted}\n")
                 csvfile.write("#\n")
                 
-                writer = csv.writer(csvfile)
+                writer = csv_writer(csvfile)
                 writer.writerow(["fit_index", "amplitude", "mu", "mu_se", "sigma", "fwhm", "x_range_min", "x_range_max",
                                  "delta_mu", "delta_std", "delta_mu_se", "is_baseline"])
                 
@@ -411,7 +392,7 @@ class IntegratedDataExporter:
             highlight_max = self.dialog.plot_canvas.highlight_max
             current_channel = self.dialog.data_manager.selected_channel
             
-            with open(file_path, 'w', newline='', encoding='utf-8') as csvfile:
+            with open_csv(file_path) as csvfile:
                 # 写入文件头信息
                 csvfile.write(f"# Raw Data Export - Highlighted Region\n")
                 csvfile.write(f"# Export Date: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
@@ -425,7 +406,7 @@ class IntegratedDataExporter:
                 csvfile.write(f"# Data inverted: {self.dialog.plot_canvas.invert_data}\n")
                 csvfile.write("#\n")
                 
-                writer = csv.writer(csvfile)
+                writer = csv_writer(csvfile)
                 
                 # 获取所有通道数据
                 channels = self.dialog.data_manager.get_channels()
@@ -559,8 +540,7 @@ class ImageClipboardManager:
             pixmap = QPixmap.fromImage(qimage)
             
             # 复制到剪贴板
-            clipboard = QApplication.clipboard()
-            clipboard.setPixmap(pixmap)
+            copy_pixmap_to_clipboard(pixmap)
             
             return True, "Images copied to clipboard successfully"
             
@@ -577,8 +557,7 @@ class HistogramExporter:
     def copy_fit_info_to_clipboard(self, fit_info_str):
         """复制拟合信息到剪贴板（保持向后兼容）"""
         try:
-            clipboard = QApplication.clipboard()
-            clipboard.setText(fit_info_str)
+            copy_text_to_clipboard(fit_info_str)
             return True, "Fit information copied to clipboard"
         except Exception as e:
             return False, str(e)

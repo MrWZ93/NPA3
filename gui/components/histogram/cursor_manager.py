@@ -9,6 +9,7 @@ Cursor Manager - Cursor管理器（性能优化版本）
 import numpy as np
 from PyQt6.QtCore import pyqtSignal, Qt, QObject
 from .plot_utils import ColorManager, RecursionGuard
+from utils.plot_input import shift_pressed
 
 
 class CursorManager(QObject):
@@ -295,6 +296,10 @@ class CursorManager(QObject):
     
     def on_cursor_mouse_press(self, event):
         """处理鼠标按下事件 - 添加防护，在histogram模式下不响应"""
+        if event.button != 1 or getattr(event, 'dblclick', False) or shift_pressed(event):
+            return
+        if getattr(getattr(self.plot_canvas, 'toolbar', None), 'mode', ''):
+            return
         if not event.inaxes or self.guard.is_updating("mouse_press"):
             return
         
@@ -330,6 +335,12 @@ class CursorManager(QObject):
     
     def on_cursor_mouse_move(self, event):
         """处理鼠标移动事件 - 🚀 Blitting优化版（高性能）"""
+        if getattr(getattr(self.plot_canvas, 'toolbar', None), 'mode', ''):
+            return
+        near = (self.cursors_visible and event.inaxes is getattr(self.plot_canvas, 'ax2', None)
+                and not shift_pressed(event)
+                and self._find_cursor_near_click(event) is not None)
+        self.plot_canvas.setCursor(Qt.CursorShape.SizeVerCursor if near else Qt.CursorShape.ArrowCursor)
         if not self.dragging or not self.selected_cursor or not event.inaxes:
             return
         
@@ -918,81 +929,30 @@ class CursorManager(QObject):
         
         print(f"Reordered cursors: {[c['id'] for c in cursors_sorted]}")
     
+    CURSOR_HIT_RADIUS = 8.0  # Qt logical pixels: stable on Retina and normal displays.
+
     def _find_cursor_near_click(self, event):
-        """查找点击位置附近的cursor（优化精度）"""
-        if not event.xdata and not event.ydata:
+        """Hit only a visible cursor artist within eight logical screen pixels."""
+        if not self.cursors_visible or event.inaxes is None or event.ydata is None:
             return None
-        
-        # 动态计算点击容忍度（相对于轴范围的百分比）
-        try:
-            # 判断是否为直方图模式（只有一个ax）
-            is_histogram_mode = (hasattr(self.plot_canvas, 'is_histogram_mode') and 
-                               self.plot_canvas.is_histogram_mode and 
-                               hasattr(self.plot_canvas, 'ax') and 
-                               event.inaxes == self.plot_canvas.ax)
-            
-            if is_histogram_mode:
-                # 直方图模式：cursor是垂直线，检查x坐标
-                if not event.xdata:
-                    return None
-                x_min, x_max = self.plot_canvas.ax.get_xlim()
-                range_val = abs(x_max - x_min)
-                click_pos = event.xdata
-                
-                closest_cursor = None
-                closest_distance = float('inf')
-                
-                for cursor in self.cursors:
-                    cursor_pos = cursor['y_position']  # 在直方图中，y_position存储的是x坐标值
-                    distance = abs(click_pos - cursor_pos)
-                    
-                    if distance < closest_distance:
-                        closest_distance = distance
-                        closest_cursor = cursor
-                        
-            else:
-                # 主视图模式：cursor是水平线，检查y坐标
-                if not event.ydata:
-                    return None
-                    
-                if event.inaxes == getattr(self.plot_canvas, 'ax2', None):
-                    y_min, y_max = self.plot_canvas.ax2.get_ylim()
-                elif event.inaxes == getattr(self.plot_canvas, 'ax3', None):
-                    y_min, y_max = self.plot_canvas.ax3.get_ylim()
-                else:
-                    return None
-                
-                range_val = abs(y_max - y_min)
-                click_pos = event.ydata
-                
-                closest_cursor = None
-                closest_distance = float('inf')
-                
-                for cursor in self.cursors:
-                    cursor_pos = cursor['y_position']
-                    distance = abs(click_pos - cursor_pos)
-                    
-                    if distance < closest_distance:
-                        closest_distance = distance
-                        closest_cursor = cursor
-            
-            # 设置为轴范围的2%，更加精确
-            click_tolerance = range_val * 0.02
-            
-            # 设置最小和最大容忍度以防止过小或过大
-            min_tolerance = range_val * 0.005  # 0.5%
-            max_tolerance = range_val * 0.05   # 5%
-            click_tolerance = max(min_tolerance, min(click_tolerance, max_tolerance))
-            
-            # 检查最近的cursor是否在容忍范围内
-            if closest_cursor and closest_distance < click_tolerance:
-                mode = "histogram" if is_histogram_mode else "main view"
-                print(f"Found cursor {closest_cursor['id']} in {mode} at distance {closest_distance:.4f} (tolerance: {click_tolerance:.4f})")
-                return closest_cursor
-            
-        except Exception as e:
-            print(f"Error calculating click tolerance: {e}")
-            import traceback
-            traceback.print_exc()
-        
-        return None
+        ax = event.inaxes
+        if ax is getattr(self.plot_canvas, "ax2", None):
+            line_key = "line_ax2"
+        elif ax is getattr(self.plot_canvas, "ax3", None):
+            line_key = "line_ax3"
+        else:
+            return None  # The standalone histogram has no visible cursor lines.
+        low, high = sorted(ax.get_ylim())
+        ratio = max(float(self.plot_canvas.device_pixel_ratio), 1.0)
+        closest, distance = None, self.CURSOR_HIT_RADIUS
+        for cursor in self.cursors:
+            line = cursor.get(line_key)
+            value = cursor["y_position"]
+            if (line is None or line.axes is not ax or line not in ax.lines
+                    or not line.get_visible() or not np.isfinite(value) or not low <= value <= high):
+                continue
+            screen_y = ax.transData.transform((event.xdata, value))[1]
+            delta = abs(event.y - screen_y) / ratio
+            if delta <= distance:
+                closest, distance = cursor, delta
+        return closest

@@ -9,6 +9,7 @@ Nanopipette IV-Curve Fitter (v3.4 单窗口版)
 公式：I = G·V + b,  D = (4/κ) × (1 / (R·π·tanθ))
 """
 
+from gui.export_tools import choose_export_directory, export_array_csv, copy_text_to_clipboard
 import os
 import numpy as np
 from scipy import optimize
@@ -25,13 +26,13 @@ from PyQt6.QtCore import Qt, QSize
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 from matplotlib.figure import Figure
-from matplotlib.widgets import SpanSelector
+from gui.plot_interaction import bind_navigation
 
 from core.data_processor import FileDataProcessor
 from utils.config_manager import ConfigManager, get_voltage_gain, set_voltage_gain
 from core.lda_recording import LdaRecording, channel_unit
 from gui.styles import (UI, MAIN_PLOT_GRID_COLOR, CURRENT_COLOR as _CURRENT, VOLTAGE_COLOR as _VOLTAGE,
-                        COMPARE_PALETTE, dialog_style)
+                        COMPARE_PALETTE, dialog_style, GESTURE_HINT_STYLE)
 
 # 图上显示用的颜色
 VOLTAGE_COLOR = _VOLTAGE                 # 橙（与主界面电压一致）
@@ -91,6 +92,7 @@ class IVPlotCanvas(FigureCanvas):
         self.ax = self.fig.add_subplot(111)
         super().__init__(self.fig)
         self.setParent(parent)
+        self.interaction = None
         self.show_curves(None, [])
 
     @staticmethod
@@ -139,6 +141,7 @@ class IVPlotCanvas(FigureCanvas):
         self.ax.set_xlabel(f"Voltage ({v_unit})", fontsize=10, color=UI["muted"])
         self.ax.set_ylabel(f"Current ({i_unit})", fontsize=10, color=UI["muted"])
         self.ax.set_title("I-V", fontsize=10, color=UI["text"], loc="left")
+        self.interaction = bind_navigation(self, self.ax, previous=self.interaction)
         self.draw_idle()
 
 
@@ -176,7 +179,7 @@ class DataPlotCanvas(FigureCanvas):
 
         self.ax_i.plot(indices, current, color=CURRENT_COLOR, linewidth=0.9)
         self.ax_i.set_ylabel(i_label, fontsize=10, color=UI["muted"])
-        self.ax_i.set_xlabel("Sample index  (drag to choose the fit range)",
+        self.ax_i.set_xlabel("Sample index  (Shift+drag to choose the fit range)",
                              fontsize=9, color=UI["muted"])
         self.draw()
         self._install_spans()
@@ -196,20 +199,11 @@ class DataPlotCanvas(FigureCanvas):
         self.draw_idle()
 
     def _install_spans(self):
-        for span in self._spans:
-            try:
-                span.set_visible(False)
-                span.disconnect_events()
-            except Exception:
-                pass
-        self._spans = []
-        if self._on_region_selected:
-            for ax in (self.ax_v, self.ax_i):
-                self._spans.append(SpanSelector(
-                    ax, self._on_region_selected, "horizontal",
-                    useblit=True,
-                    props=dict(alpha=0.25, facecolor=SPAN_COLOR),
-                    interactive=False, minspan=1))
+        for controller in self._spans:
+            controller.disconnect_events()
+        # Shared X axes must undo together, including each axis's independent Y limits.
+        self._spans = [bind_navigation(self, [self.ax_v, self.ax_i], self._on_region_selected,
+                                      color=SPAN_COLOR, minspan=1)]
 
 
 # ---------------------------------------------------------------------------
@@ -451,6 +445,11 @@ class SimpleFitterDialog(QDialog):
         plots.addWidget(self._iv_canvas)
         plots.setSizes([520, 380])
         card_lay.addWidget(plots, 1)
+        hint = QLabel("Raw data - Shift+drag: select fit range | Right-drag: zoom | Double-click: reset")
+        hint.setObjectName("raw_data_gesture_hint")
+        hint.setStyleSheet(GESTURE_HINT_STYLE)
+        hint.setWordWrap(True)
+        card_lay.addWidget(hint)
         lay.addWidget(card, 1)
 
         # 拟合区间
@@ -916,7 +915,7 @@ class SimpleFitterDialog(QDialog):
 
     def _copy_results(self):
         if self._last_result_text:
-            QApplication.clipboard().setText(self._last_result_text)
+            copy_text_to_clipboard(self._last_result_text)
             self._quality_lbl.setToolTip("Copied to clipboard")
             self._copy_btn.setText("Copied")
             from PyQt6.QtCore import QTimer
@@ -966,7 +965,7 @@ class SimpleFitterDialog(QDialog):
                 "Pin a fit first, then select it in the comparison list to export.")
             return
 
-        folder = QFileDialog.getExistingDirectory(self, "Select Export Folder", self._current_folder)
+        folder = choose_export_directory(self, "Select Export Folder", self._current_folder)
         if not folder:
             return
 
@@ -981,7 +980,7 @@ class SimpleFitterDialog(QDialog):
                 arr = np.column_stack((data["v_fit"] / data["v_scale"],
                                        data["i_fit"] / data["i_scale"]))
                 header = f"Voltage ({data['v_unit']}),Current ({data['i_unit']})"
-                np.savetxt(fname, arr, delimiter=",", header=header, comments="")
+                export_array_csv(fname, arr, header=header)
                 exported += 1
             except Exception as e:
                 QMessageBox.warning(self, "Export Error", f"Failed to export {name}:\n{e}")

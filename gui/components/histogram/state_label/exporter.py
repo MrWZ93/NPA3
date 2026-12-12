@@ -5,6 +5,7 @@ State Label Exporter - 一键导出分析数据与图表模块
 将原始数据、阶梯序列、HMM 统计指标与高分辨率图形一键保存至指定文件夹
 """
 
+from gui.export_tools import export_dataframe_csv
 import os
 import time
 import numpy as np
@@ -50,7 +51,7 @@ class StateLabelExporter:
                 df_dict['HMM_Fitted_Level'] = hmm_result['fitted_trace']
                 
             df_data = pd.DataFrame(df_dict)
-            df_data.to_csv(csv_data_path, index=False, float_format='%.6f')
+            export_dataframe_csv(csv_data_path, df_data, index=False, float_format='%.6f')
             saved_files.append(csv_data_path)
             
             # 2. 导出统计指标 CSV 文件 (state_statistics.csv)
@@ -72,7 +73,7 @@ class StateLabelExporter:
                     })
                     
                 df_stats = pd.DataFrame(stats_rows)
-                df_stats.to_csv(csv_stats_path, index=False, float_format='%.6f')
+                export_dataframe_csv(csv_stats_path, df_stats, index=False, float_format='%.6f')
                 saved_files.append(csv_stats_path)
                 
             # 3. 导出状态转换矩阵 CSV 文件 (transition_counts.csv & transition_rates_per_s.csv)
@@ -83,12 +84,12 @@ class StateLabelExporter:
                 if len(st_names) == tc.shape[0]:
                     df_tc = pd.DataFrame(tc, index=st_names, columns=st_names)
                     tc_path = os.path.join(target_dir, "transition_counts.csv")
-                    df_tc.to_csv(tc_path)
+                    export_dataframe_csv(tc_path, df_tc)
                     saved_files.append(tc_path)
                     
                     df_tr = pd.DataFrame(tr, index=st_names, columns=st_names)
                     tr_path = os.path.join(target_dir, "transition_rates_per_s.csv")
-                    df_tr.to_csv(tr_path, float_format='%.4f')
+                    export_dataframe_csv(tr_path, df_tr, float_format='%.4f')
                     saved_files.append(tr_path)
                 
             # 3. 导出文本摘要报告 (analysis_summary.txt)

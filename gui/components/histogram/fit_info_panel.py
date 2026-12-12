@@ -13,6 +13,7 @@ Fit Info Panel - 拟合结果面板
 为兼容其它模块，保留 fit_list（count / item(i).data(UserRole) / clear）、info_label、stats_label。
 """
 
+from gui.export_tools import copy_text_to_clipboard
 from gui.styles import button_css
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QGridLayout,
                             QPushButton, QAbstractItemView, QMenu, QDialog, QFormLayout,
@@ -594,7 +595,7 @@ class FitInfoPanel(QWidget):
     def copy_table(self):
         text = self.copy_text()
         if text:
-            QApplication.clipboard().setText(text)
+            copy_text_to_clipboard(text)
         return text
 
     # 旧接口

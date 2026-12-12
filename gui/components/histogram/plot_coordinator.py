@@ -94,7 +94,7 @@ class HistogramPlot(BasePlot):
             # 只在Main View模式下处理右键菜单
             if not self.is_histogram_mode:
                 # 只在右侧 Histogram (ax3) 中右键添加 cursor；Highlighted Region (ax2) 中右键
-                # 用于撤销视图 / 右键拖拽选区（与主界面的操作一致）
+                # 用于撤销视图 / 右键拖拽框选放大（与主界面的操作一致）
                 if event.inaxes == self.ax3:
                     # 直接添加cursor，无需弹出菜单
                     self._add_cursor_at_position_directly(event)

@@ -4,6 +4,7 @@
 PSD计算工作线程模块
 """
 
+from gui.export_tools import open_csv, csv_writer
 import os
 import numpy as np
 import traceback
@@ -56,8 +57,8 @@ def export_psd_to_csv(file_path, frequencies, psd, is_db_scale, normalized, plot
     """导出PSD数据到CSV文件"""
     try:
         # 使用UTF-8编码打开文件，并添加BOM头以支持Excel
-        with open(file_path, 'w', newline='', encoding='utf-8-sig') as csvfile:
-            writer = csv.writer(csvfile)
+        with open_csv(file_path, encoding='utf-8-sig') as csvfile:
+            writer = csv_writer(csvfile)
             
             # 写入元数据头 (注释行)
             metadata = [f"# PSD Analysis - Exported on {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"]

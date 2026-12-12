@@ -11,6 +11,7 @@ import subprocess
 from PyQt6.QtCore import QUrl, QMimeData, Qt
 from PyQt6.QtWidgets import QApplication, QMenu
 from PyQt6.QtGui import QDesktopServices
+from gui.export_tools import copy_mime_to_clipboard, copy_text_to_clipboard
 
 
 def copy_file_to_clipboard(file_path: str) -> bool:
@@ -21,7 +22,7 @@ def copy_file_to_clipboard(file_path: str) -> bool:
         mime_data = QMimeData()
         url = QUrl.fromLocalFile(os.path.abspath(file_path))
         mime_data.setUrls([url])
-        QApplication.clipboard().setMimeData(mime_data)
+        copy_mime_to_clipboard(mime_data)
         return True
     except Exception as e:
         print(f"Error copying file to clipboard: {e}")
@@ -34,7 +35,7 @@ def copy_path_to_clipboard(file_path: str) -> bool:
         return False
     try:
         abs_path = os.path.abspath(file_path)
-        QApplication.clipboard().setText(abs_path)
+        copy_text_to_clipboard(abs_path)
         return True
     except Exception as e:
         print(f"Error copying path to clipboard: {e}")

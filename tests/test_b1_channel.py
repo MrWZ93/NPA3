@@ -8,14 +8,14 @@ from PyQt6.QtWidgets import QApplication, QLabel
 
 
 @pytest.mark.parametrize('result,suffix,accent', [
-    ('stable\n', ' · 稳定版 B1', False),
-    ('arch-ux\n', ' · 测试版 B1', True),
-    ('HEAD\n', ' · B1', False),
-    ('', ' · B1', False),
-    (1, ' · B1', False),
-    (FileNotFoundError('git'), ' · B1', False),
-    (subprocess.TimeoutExpired('git', 1), ' · B1', False),
-    (RuntimeError('unavailable'), ' · B1', False),
+    ('stable\n', ' · 稳定版 B2', False),
+    ('arch-ux\n', ' · 测试版 B2', True),
+    ('HEAD\n', ' · B2', False),
+    ('', ' · B2', False),
+    (1, ' · B2', False),
+    (FileNotFoundError('git'), ' · B2', False),
+    (subprocess.TimeoutExpired('git', 1), ' · B2', False),
+    (RuntimeError('unavailable'), ' · B2', False),
 ])
 def test_startup_channel_text_color_and_single_detection(monkeypatch, result, suffix, accent):
     import gui.main_window as module
@@ -57,7 +57,7 @@ def test_real_workspace_channel_shows_test_stage_without_branch_name():
     app = QApplication.instance() or QApplication([])
     window = FileExplorerApp()
     try:
-        assert any(label.text() == f'NPA v{APP_VERSION} · 测试版 B1'
+        assert any(label.text() == f'NPA v{APP_VERSION} · 测试版 B2'
                    for label in window.statusBar.findChildren(QLabel))
     finally:
         window.close()
@@ -67,5 +67,5 @@ def test_app_stage_constant_exists_and_has_phase_format():
     import re
     import gui
     assert hasattr(gui, 'APP_STAGE')
-    assert gui.APP_STAGE == 'B1'
+    assert gui.APP_STAGE == 'B2'
     assert re.fullmatch(r'B[0-9]+', gui.APP_STAGE)

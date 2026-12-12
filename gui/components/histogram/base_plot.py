@@ -270,7 +270,7 @@ class BasePlot(FigureCanvas):
                 self.plot_kde(highlighted_data)
     
     def _create_span_selector(self):
-        """（已不用）Full Data 的选区改由 RegionInteraction 的右键拖拽 / Shift+左键拖拽完成"""
+        """（已不用）Full Data 的选区改由 RegionInteraction 的Shift+左键拖拽完成"""
         self.span_selector = None
     
     def update_highlighted_plots(self):
@@ -638,7 +638,7 @@ class BasePlot(FigureCanvas):
     # ---- Full Data 图的缩放 / 平移 ----
 
     # ------------------------------------------------------------------
-    # 鼠标交互（与主界面相同的缩放 / 平移，另加右键拖拽选区）
+    # 鼠标交互（与主界面相同的缩放 / 平移，另加右键拖拽框选放大）
     # ------------------------------------------------------------------
     REGION_SELECT_COLOR = "#f2b705"
 
@@ -657,8 +657,10 @@ class BasePlot(FigureCanvas):
         from .plot_interaction import AxisView, RegionInteraction
         if self._ax1_ctrl is None:
             self._ax1_ctrl = RegionInteraction(AxisView(self, self.ax1), on_select=self._on_drag_select,
+                                               can_render=self._navigation_can_render,
                                                color=self.REGION_SELECT_COLOR)
             self._ax2_ctrl = RegionInteraction(AxisView(self, self.ax2), on_select=self._on_drag_select,
+                                               can_render=self._navigation_can_render,
                                                can_pan=self._can_pan_ax2, after_reset=self._reset_ax2_y,
                                                color=self.REGION_SELECT_COLOR)
             toolbar = getattr(self.parent_dialog, 'plot_toolbar', None)
@@ -677,6 +679,10 @@ class BasePlot(FigureCanvas):
         if self._ax2_ctrl is None or self.data is None:
             return
         self._ax2_ctrl.rebind(*self._ax2_view_range())
+
+    def _navigation_can_render(self):
+        manager = getattr(self, 'cursor_manager', None)
+        return manager is None or not manager.dragging
 
     def _can_pan_ax2(self, event):
         """在 cursor 线附近按下时不平移，交给 cursor 拖动"""
@@ -717,7 +723,7 @@ class BasePlot(FigureCanvas):
             self.ax1.set_ylim(padded_ylim(*rng))
 
     def _on_drag_select(self, t0, t1):
-        """右键拖拽 / Shift+左键拖拽选出的时间段：拾取基线时为基线窗，否则为新的高亮区域"""
+        """Shift+左键拖拽选出的时间段：拾取基线时为基线窗，否则为新的高亮区域"""
         if self.data is None or (t1 - t0) * self.sampling_rate < 2:
             return
         if getattr(self, '_baseline_pick', False):

@@ -6,7 +6,7 @@ Fitting Manager - 拟合管理器
 """
 
 import numpy as np
-from matplotlib.widgets import RectangleSelector
+from gui.plot_interaction import AnalysisRectangleSelector
 from scipy.optimize import curve_fit
 from PyQt6.QtCore import QTimer, QObject, pyqtSignal
 from .plot_utils import ColorManager, DataHasher
@@ -108,11 +108,12 @@ class FittingManager(QObject):
             return
             
         # 创建矩形选择器
-        self.rect_selector = RectangleSelector(
+        self.rect_selector = AnalysisRectangleSelector(
             self.plot_canvas.ax,
             self.on_rect_select,
             useblit=True,
             button=[1],  # 只使用左键
+            state_modifier_keys={'square': 'not-applicable'},
             minspanx=10,
             minspany=10,
             spancoords='pixels',

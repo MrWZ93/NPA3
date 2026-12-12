@@ -18,23 +18,13 @@ HMM State Analyzer Engine
 """
 
 import numpy as np
+from gui.styles import STATE_LABEL_PALETTE
 
 
 class HMMStateAnalyzer:
     """一维 Gaussian-HMM 状态分析器。"""
 
-    COLOR_PALETTE = [
-        "#e74c3c",
-        "#2ecc71",
-        "#3498db",
-        "#f39c12",
-        "#9b59b6",
-        "#1abc9c",
-        "#d35400",
-        "#34495e",
-        "#e67e22",
-        "#7f8c8d",
-    ]
+    COLOR_PALETTE = STATE_LABEL_PALETTE
 
     # ============================================================
     # 自动猜测参数

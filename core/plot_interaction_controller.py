@@ -16,9 +16,9 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 from matplotlib.lines import Line2D
-from PyQt6.QtCore import QObject, pyqtSignal, Qt, QTimer
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtCore import QObject, pyqtSignal, QTimer
 from core.lda_recording import LdaRecording
+from utils.plot_input import shift_pressed
 
 class PlotInteractionController(QObject):
     """Matplotlib 画布交互控制器类"""
@@ -158,6 +158,12 @@ class PlotInteractionController(QObject):
         """弹出并恢复上一级视图历史"""
         if not self.history_stack:
             return False
+        # A scale may have changed since the snapshot was saved.
+        for ax, xlim, ylim in self.history_stack[-1]:
+            if ax in self.visualizer.axes and (
+                    (ax.get_xscale() == 'log' and not self._positive_finite(xlim)) or
+                    (ax.get_yscale() == 'log' and not self._positive_finite(ylim))):
+                return False
         
         snapshot = self.history_stack.pop()
         if self.manual_y_history:
@@ -176,20 +182,51 @@ class PlotInteractionController(QObject):
         self._need_bg_update = True
         self.fig.canvas.draw_idle()
 
+    @staticmethod
+    def _positive_finite(values):
+        return all(value is not None and np.isfinite(value) and value > 0 for value in values)
+
+    def _valid_log_event(self, ax, event):
+        """Ignore invalid log coordinates; other scale types retain legacy behavior."""
+        return ((ax.get_xscale() != 'log' or self._positive_finite((*ax.get_xlim(), event.xdata)))
+                and (ax.get_yscale() != 'log' or self._positive_finite((*ax.get_ylim(), event.ydata))))
+
+    @classmethod
+    def _zoom_limits(cls, limits, center, factor, scale):
+        if scale != 'log':
+            # Keep the original operation order for exact linear/symlog compatibility.
+            return (center - (center - limits[0]) * factor,
+                    center + (limits[1] - center) * factor)
+        if not cls._positive_finite((*limits, center)):
+            return None
+        with np.errstate(over='ignore', under='ignore', invalid='ignore'):
+            log_limits, log_center = np.log(limits), np.log(center)
+            result = np.exp(log_center + (log_limits - log_center) * factor)
+        return tuple(result) if cls._positive_finite(result) and result[0] != result[1] else None
+
+    @classmethod
+    def _pan_limits(cls, limits, pixels, size, scale):
+        if scale != 'log':
+            per_pixel = (limits[1] - limits[0]) / size
+            return limits[0] - pixels * per_pixel, limits[1] - pixels * per_pixel
+        if not cls._positive_finite(limits):
+            return None
+        with np.errstate(over='ignore', under='ignore', invalid='ignore'):
+            log_limits = np.log(limits)
+            per_pixel = (log_limits[1] - log_limits[0]) / size
+            result = np.exp(log_limits - pixels * per_pixel)
+        return tuple(result) if cls._positive_finite(result) and result[0] != result[1] else None
+
     def on_scroll(self, event):
         """鼠标滚轮事件处理：渐变连贯 X/Y 轴缩放"""
         if self.is_toolbar_active():
             return
         if event.inaxes is None or event.xdata is None or event.ydata is None:
             return
+        if not self._valid_log_event(event.inaxes, event):
+            return
 
-        shift_pressed = False
-        if event.key and 'shift' in event.key:
-            shift_pressed = True
-        else:
-            modifiers = QApplication.keyboardModifiers()
-            if modifiers & Qt.KeyboardModifier.ShiftModifier:
-                shift_pressed = True
+        shift_active = shift_pressed(event)
 
         step = getattr(event, 'step', 0)
         if step == 0:
@@ -206,20 +243,27 @@ class PlotInteractionController(QObject):
             self.push_view_history()
 
         ax = event.inaxes
-        if shift_pressed:
+        if shift_active:
             cur_ylim = ax.get_ylim()
             y_center = event.ydata
-            new_ymin = y_center - (y_center - cur_ylim[0]) * scale_factor
-            new_ymax = y_center + (cur_ylim[1] - y_center) * scale_factor
+            limits = self._zoom_limits(cur_ylim, y_center, scale_factor, ax.get_yscale())
+            if limits is None:
+                return
+            new_ymin, new_ymax = limits
             ax.set_ylim(new_ymin, new_ymax)
             self.manual_y_axes.add(ax)   # 手动缩放了 Y 轴，该子图不再自动调节
         else:
             cur_xlim = ax.get_xlim()
             x_center = event.xdata
-            new_xmin = x_center - (x_center - cur_xlim[0]) * scale_factor
-            new_xmax = x_center + (cur_xlim[1] - x_center) * scale_factor
+            limits = self._zoom_limits(cur_xlim, x_center, scale_factor, ax.get_xscale())
+            if limits is None:
+                return
+            new_xmin, new_xmax = limits
 
             if self.visualizer.sync_mode:
+                if any(sub_ax.get_xscale() == 'log' and not self._positive_finite((*sub_ax.get_xlim(), *limits))
+                       for sub_ax in self.visualizer.axes):
+                    return
                 for sub_ax in self.visualizer.axes:
                     sub_ax.set_xlim(new_xmin, new_xmax)
             else:
@@ -251,6 +295,8 @@ class PlotInteractionController(QObject):
         if self._splitter_owns(event):
             return
         if event.inaxes is None:
+            return
+        if not self._valid_log_event(event.inaxes, event):
             return
 
         # 1. 左键双击 (button == 1 & dblclick)：恢复 Full View
@@ -294,6 +340,8 @@ class PlotInteractionController(QObject):
         if event.inaxes is None or event.xdata is None or event.ydata is None:
             self.on_leave(event)
             return
+        if not self._valid_log_event(event.inaxes, event):
+            return
 
         self.last_cursor_time = event.xdata
         self.last_cursor_val = event.ydata
@@ -320,22 +368,21 @@ class PlotInteractionController(QObject):
                 bbox = pan_ax.get_window_extent()
                 if bbox.width > 0 and bbox.height > 0:
                     orig_xlim, orig_ylim = self.pan_init_limits[pan_ax]
-                    x_per_pix = (orig_xlim[1] - orig_xlim[0]) / bbox.width
-                    y_per_pix = (orig_ylim[1] - orig_ylim[0]) / bbox.height
+                    targets = self.visualizer.axes if self.visualizer.sync_mode else [pan_ax]
+                    x_updates = [(sub_ax, self._pan_limits(self.pan_init_limits[sub_ax][0],
+                                                          dx_pix, bbox.width, sub_ax.get_xscale()))
+                                 for sub_ax in targets if sub_ax in self.pan_init_limits]
+                    manual_y = not self.visualizer.is_auto_y(pan_ax)
+                    y_limits = self._pan_limits(orig_ylim, dy_pix, bbox.height, pan_ax.get_yscale()) if manual_y else orig_ylim
+                    if y_limits is None or any(limits is None for _, limits in x_updates):
+                        return
 
                     # Y 轴处于自动调节状态的子图，拖拽只平移 X，Y 范围跟随可见数据；
                     # Y 轴已手动设定（或关闭了 Auto Y）的子图保持原来的上下平移。
-                    if not self.visualizer.is_auto_y(pan_ax):
-                        pan_ax.set_ylim(orig_ylim[0] - dy_pix * y_per_pix, orig_ylim[1] - dy_pix * y_per_pix)
-
-                    if self.visualizer.sync_mode:
-                        for sub_ax in self.visualizer.axes:
-                            if sub_ax in self.pan_init_limits:
-                                sub_xlim, _ = self.pan_init_limits[sub_ax]
-                                sub_x_per_pix = (sub_xlim[1] - sub_xlim[0]) / bbox.width
-                                sub_ax.set_xlim(sub_xlim[0] - dx_pix * sub_x_per_pix, sub_xlim[1] - dx_pix * sub_x_per_pix)
-                    else:
-                        pan_ax.set_xlim(orig_xlim[0] - dx_pix * x_per_pix, orig_xlim[1] - dx_pix * x_per_pix)
+                    if manual_y:
+                        pan_ax.set_ylim(*y_limits)
+                    for sub_ax, limits in x_updates:
+                        sub_ax.set_xlim(*limits)
 
                     self._need_bg_update = True
                     now = time.time()
@@ -414,11 +461,18 @@ class PlotInteractionController(QObject):
                 self.rect_patch = None
 
             did_zoom = False
-            if self.rect_has_moved and self.rect_start_pos and event.xdata is not None and event.ydata is not None and self.rect_ax:
+            if (self.rect_has_moved and self.rect_start_pos and event.xdata is not None
+                    and event.ydata is not None and self.rect_ax and self._valid_log_event(self.rect_ax, event)):
                 start_x, start_y = self.rect_start_pos
                 end_x, end_y = event.xdata, event.ydata
 
-                if abs(end_x - start_x) > 1e-6 and abs(end_y - start_y) > 1e-6:
+                targets = self.visualizer.axes if self.visualizer.sync_mode else [self.rect_ax]
+                valid_x = all(sub_ax.get_xscale() != 'log' or
+                              self._positive_finite((*sub_ax.get_xlim(), start_x, end_x))
+                              for sub_ax in targets)
+                valid_y = (self.rect_ax.get_yscale() != 'log' or
+                           self._positive_finite((start_y, end_y)))
+                if valid_x and valid_y and abs(end_x - start_x) > 1e-6 and abs(end_y - start_y) > 1e-6:
                     self.push_view_history()
                     x_min, x_max = min(start_x, end_x), max(start_x, end_x)
                     y_min, y_max = min(start_y, end_y), max(start_y, end_y)
@@ -500,12 +554,20 @@ class PlotInteractionController(QObject):
         if not self.visualizer.axes:
             return
         
-        self.push_view_history()
-        
         full_x_min, full_x_max = float('inf'), float('-inf')
         if hasattr(self.visualizer, 'current_time_axis') and self.visualizer.current_time_axis is not None:
             t_axis = self.visualizer.current_time_axis
             full_x_min, full_x_max = np.min(t_axis), np.max(t_axis)
+
+        for ax in self.visualizer.axes:
+            if ax.get_xscale() == 'log':
+                if not self._positive_finite(ax.get_xlim()):
+                    return
+                if full_x_min != float('inf') and not self._positive_finite((full_x_min, full_x_max)):
+                    return
+            if ax.get_yscale() == 'log' and not self._positive_finite(ax.get_ylim()):
+                return
+        self.push_view_history()
 
         self.manual_y_axes.clear()   # 恢复全图后，所有子图的 Y 轴重新自动调节
         for ax in self.visualizer.axes:

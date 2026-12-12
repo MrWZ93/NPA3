@@ -10,7 +10,7 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 
 from gui.components.histogram.plot_utils import DataCleaner
-from gui.styles import CURRENT_COLOR
+from gui.styles import CURRENT_COLOR, STATE_LABEL_COLORS
 
 
 class StateLabelPlot(FigureCanvas):
@@ -156,7 +156,7 @@ class StateLabelPlot(FigureCanvas):
                     if getattr(self, 'show_state_level', True):
                         if fitted_trace is not None and len(fitted_trace) == len(h_data):
                             # 将 alpha 调高透明度（alpha=0.6）
-                            self.ax1.plot(h_time, fitted_trace, linewidth=2.0, color='#e74c3c', alpha=0.6, label='HMM State Level', zorder=5)
+                            self.ax1.plot(h_time, fitted_trace, linewidth=2.0, color=STATE_LABEL_COLORS['level'], alpha=0.6, label='HMM State Level', zorder=5)
                         
                     # 绘制各状态均值虚线与高斯曲线
                     if hasattr(self, 'state_params') and self.state_params:
@@ -165,7 +165,7 @@ class StateLabelPlot(FigureCanvas):
                         for p in self.state_params:
                             m = p['mean']
                             s = max(1e-5, p['std'])
-                            c = p.get('color', '#e74c3c')
+                            c = p.get('color', STATE_LABEL_COLORS['level'])
                             st_name = p.get('name', f"State {p['id']+1}")
                             
                             # ax1 水平均值线（当 show_state_level 为 True 时显示），使用相对 x 坐标 0.015 避开 y 轴重叠
@@ -175,7 +175,7 @@ class StateLabelPlot(FigureCanvas):
                                     0.015, m, f" {st_name} ({m:.3f})",
                                     transform=self.ax1.get_yaxis_transform(),
                                     color=c, fontsize=8, verticalalignment='bottom', fontweight='bold',
-                                    bbox=dict(boxstyle='round,pad=0.15', facecolor='white', alpha=0.75, edgecolor='none')
+                                    bbox=dict(boxstyle='round,pad=0.15', facecolor=STATE_LABEL_COLORS['annotation'], alpha=0.75, edgecolor='none')
                                 )
                             
                             # ax2 高斯分布拟合曲线
@@ -184,7 +184,7 @@ class StateLabelPlot(FigureCanvas):
                             self.ax2.plot(pdf * scale_factor, y_grid, color=c, linewidth=2.0, label=f"{st_name} PDF")
                             self.ax2.axhline(m, color=c, linestyle='--', linewidth=1.2, alpha=0.85)
                             
-                self.ax1.legend(loc='upper right', fontsize=8, framealpha=0.85, edgecolor='#cccccc')
+                self.ax1.legend(loc='upper right', fontsize=8, framealpha=0.85, edgecolor=STATE_LABEL_COLORS['legend_edge'])
                 
                 # 对数轴处理
                 if log_x:

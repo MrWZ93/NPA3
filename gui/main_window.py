@@ -39,9 +39,8 @@ from gui.tabs import FileDetailsTab, NotesTab, VisualizationControlsTab, Process
 from gui.processed_files_widget import ProcessedFilesWidget
 from gui.components.copy_figure_dialog import (
     CopyFigureDialog,
-    copy_array_to_clipboard,
-    copy_png_bytes_to_clipboard,
 )
+from gui.export_tools import copy_array_to_clipboard, copy_png_bytes_to_clipboard
 from gui.components.image_viewer import ImageViewerWidget
 from gui.components.psd_analyzer import PSDAnalyzerDialog
 from utils.config_manager import ConfigManager, DEFAULT_CONFIG

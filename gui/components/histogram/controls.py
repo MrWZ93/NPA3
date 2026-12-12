@@ -174,7 +174,7 @@ class HistogramControlPanel(QWidget):
         self.main_layout.addLayout(zoom_row)
         hint = QLabel("Same as the main window: wheel = zoom, drag = pan, right-click = undo, "
                       "double-click = full view, Shift+wheel = Y zoom.\n"
-                      "Right-drag (or Shift+drag) = select the region — in Full Data, "
+                      "Right-drag = box zoom; Shift+left-drag = select the region — in Full Data, "
                       "or in Highlighted Region to tighten it. Right-click the Histogram to add a cursor.")
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #6b7480; font-size: 10px;")

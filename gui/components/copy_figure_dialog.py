@@ -52,27 +52,7 @@ from core.figure_exporter import (
 from gui.styles import button_css, dialog_style
 
 
-def copy_png_bytes_to_clipboard(png_bytes: bytes) -> tuple[int, int]:
-    """将高 DPI PNG 字节流与位图同时写入系统剪切板，返回 (width, height)。"""
-    qimg = QImage.fromData(png_bytes)
-    if qimg.isNull():
-        raise ValueError("Failed to decode rendered PNG bytes into QImage")
-
-    mime = QMimeData()
-    mime.setData("image/png", QByteArray(png_bytes))
-    mime.setImageData(qimg)
-    clipboard = QApplication.clipboard()
-    if clipboard is None:
-        raise RuntimeError("System clipboard is not available")
-    clipboard.setMimeData(mime)
-    return qimg.width(), qimg.height()
-
-
-def copy_array_to_clipboard(arr_u8: np.ndarray) -> tuple[int, int]:
-    """将连续 uint8 图像数组编码为 PNG 后写入剪切板，返回 (width, height)。"""
-    buf = BytesIO()
-    Image.fromarray(np.ascontiguousarray(arr_u8, dtype=np.uint8)).save(buf, format="PNG")
-    return copy_png_bytes_to_clipboard(buf.getvalue())
+from gui.export_tools import (copy_png_bytes_to_clipboard, copy_array_to_clipboard, choose_export_file)
 
 
 def _fmt_factor(val: float) -> str:
@@ -678,7 +658,7 @@ class CopyFigureDialog(QDialog):
             QMessageBox.warning(self, "Export Error", str(exc))
             return
 
-        path, selected_filter = QFileDialog.getSaveFileName(
+        path, selected_filter = choose_export_file(
             self,
             "Export Figure",
             "figure.png",

@@ -31,7 +31,20 @@
 | 可裁切的时序信号 | 依次 Apply Trim、Low-pass，删除首步，再 Undo 和 Clear | 后续步骤从源数据重放，清空后原数组未改动 | [test_process_ui.py](../tests/test_process_ui.py) · `test_remove_replays_successors_undo_clear_and_stale` |
 | 已提交至少一步 | 预览后取消、输入非法参数或删除被依赖的步骤 | 取消及失败保留上次有效结果。接受预览只增加一步 | [test_process_ui.py](../tests/test_process_ui.py) · `test_preview_compares_to_current_result_and_accepts_one_step`、`test_closed_preview_releases_both_waveforms`、`test_invalid_apply_keeps_last_commit`、`test_cannot_remove_step_needed_by_successor` |
 | 多步处理结果 | 保存预设和 H5，撤销，再换文件 | 预设可恢复整链，H5 仍是保存时的最终数组，换文件后旧步骤清空 | [test_process_ui.py](../tests/test_process_ui.py) · `test_preset_round_trip_replace_delete`、`test_save_final_result_survives_undo_then_file_change` |
-| 普通与 LDA 记录 | 裁切、低通、保存，用 h5py 读回 | 数组、来源、时间戳、采样率和通道名可核对。两者都无完整步骤历史，普通 H5 记录已知单位及来源 | [test_b7_provenance.py](../tests/test_b7_provenance.py) · `test_saved_metadata` |
+| 主窗口加载后暂停第一次散列 | 处理数据、换文件或关闭窗口 | 先显示，处理不受阻。旧任务完成后不写回原处理器或新处理器，无关闭异常 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_display_and_processing_before_hash`、`test_discard_verification` |
+| 显示后、第一次散列前等长改写并恢复时间戳 | 模拟 stat 信息不变，改变一个样本的零符号位 | 重读逐字节核对失败，不记录新文件的指纹 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_new_content_before_first_hash_is_not_original` |
+| 指纹待定时保存 | 分别等待成功、取消等待、模拟核对失败，另测打开损坏文件后保存原文件 | 打开失败不影响原核对，等待成功后写入已确认指纹。取消等待或核对失败仍保存数据，写空指纹及原因，状态栏提示无法重放核验。取消等待后再保存可使用核对结果 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_save_while_verifying` |
+| 模拟不同物理内存，计入时间轴和 LDA 位移 | 载入数组占比低于、等于和超过 20%，另存后重开再保存 | 不超过阈值时正常核对。超过时跳过核对，无等待框，保存不记录指纹，父链保留原因。状态栏提示无法重放核验，磁盘重放明确拒绝 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_verification_within_memory_limit`、`test_memory_limit_includes_lda_positions`、`test_large_recording_parent_and_replay` |
+| 源文件超过两个散列块 | 比较标准库摘要，另测读完首块时取消 | SHA-256 一致，两次散列都接收任务取消信号，取消后不再读下一块 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_chunked_fingerprint`、`test_both_hash_passes_use_worker_cancellation` |
+| 部分载入 H5，低通、裁切、基线、智能填补后撤销最后追加的高通 | 修改采样率后保存，重开并计算电导，再保存 | 后台计算指纹。两代按各自记录重放逐位一致，上一代记录完整，步骤没有本机路径 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_undo_and_parent_replay` |
+| 记录损坏、版本未知，或计算指纹前源文件被删除或更换 | 加载或保存 | 无效记录只产生脱敏警告，不继承历史。无法核实指纹时仍可保存，指纹为空并有原因 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_bad_record_still_loads`、`test_missing_or_changed_source` |
+| 加载 A 期间请求 B，载入后替换同一路径文件，另测覆盖后再次保存 | 分别核对各次结果的源指纹、父记录 | 忙碌时拒绝新请求，重试后 B 只关联 B。保存只引用加载时的输入，磁盘重放拒绝不匹配的原件 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_busy_load_fingerprint_isolation`、`test_source_replacement_and_repeat_overwrite` |
+| 多级历史中含 Windows 和 POSIX 路径 | 另存并模拟替换失败 | 父链每级只保留文件名，参数、根属性、错误提示和日志均不泄露上游目录 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_scrub_all_generations` |
+| 部分通道，用户补 pA 和 V，修改采样率并计算电导 | 分别保留和移除原电流，在新配置目录的独立进程重放 | 仅凭原件和结果文件还原输入通道数、采样率及换算系数，逐位相同 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_clean_process_replay` |
+| H5、CSV 解析期间等长原地改写并恢复修改时间，另测只读调用 | 模拟修改前后 stat 不变，比较显式核对与默认读取 | 内容不同时指纹为空并记录原因，默认加载不计算指纹 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_same_size_rewrite_during_load`、`test_default_loader_skips_hash` |
+| 通道名含冒号、分组、反斜杠或点，LDA 位移含 NaN | 保存后重放，再篡改波形或位移 | 保留完整通道参数。正常数据逐位一致，篡改后重放失败 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_exact_channel_and_tampered_waveform`、`test_replay_checks_lda_stage_including_nan` |
+| 独立调用保存，步骤省略或为空，含谐波拟合、陷波、非有限数或不可序列化对象 | 保存并读回步骤和结果 | 区分未知和空链，能表示的参数可还原，部分记录失败仍保留波形并标明异常类型 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_unknown_steps_distinct_from_no_processing`、`test_extended_operations_roundtrip`、`test_partial_serialization_keeps_data` |
+| 普通与 LDA 记录 | 裁切、低通、保存，用 h5py 读回 | 数组、来源、时间戳、采样率和通道名可核对。两者都记录步骤、NPA 版本、源文件名与指纹，普通 H5 保留单位及来源，LDA 原读取器可读 | [test_b7_provenance.py](../tests/test_b7_provenance.py) · `test_saved_metadata` |
 
 ## 自动覆盖 · 分析窗口
 

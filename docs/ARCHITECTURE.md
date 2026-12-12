@@ -16,6 +16,20 @@
 4. **建立快照。** `analysis_context()` 收集当前波形、主窗口采样率、来源、通道可见性与派生标记。单位从通道名提取。Histogram、PSD 和 Curve Fit 通过 `set_data(context)` 接收，默认优先使用 View 可见通道。State Label 跟随 Histogram 的通道。
 5. **通知与刷新。** 主窗口用 `_analysis_windows` 管理非模态实例。[AnalysisSourceTitle](../gui/analysis_window.py) 提供来源标题和变化横幅。切换文件、成功重放或采样率变化时，旧分析继续显示。Dismiss 只收起横幅。Refresh 请求当前上下文，替换当前分析并保留窗口内的对比项。切到图像后没有可刷新的时序数据。
 
+## H5 处理溯源
+
+主窗口在 `BackgroundJob` 中按默认方式解析，`_apply_timeseries` 发布波形后再向 Qt 线程池提交[源文件核对](../core/source_verification.py)。核对不占用主窗口的 `_job`。任务保留这次加载的原始数组引用、通道上限和采样率。计算第一次 SHA-256 后，用独立处理器重读并分块逐字节核对原始波形、时间轴和 LDA 位移，再计算第二次 SHA-256。核对内容和两次摘要都一致才接受指纹。Spikes 等只读调用方沿用默认读取方式。磁盘重放仍用 `compute_fingerprint=True` 进行同步核对。
+
+主窗口在提交核对前统计已载入数组的字节数，含 LDA 的独立时间轴和位移。超过物理内存的 20% 时跳过核对，以免重新解析时复制大数组。物理内存由 POSIX `sysconf` 或 Windows `GlobalMemoryStatusEx` 提供，查询失败时按 8 GiB 计算。
+
+窗口自己的 `QTimer` 只接收当前任务的结果，确认处理器和源数据对象仍一致后才写回。新文件成功替换显示或关窗时才停止接收，打开失败会保留原任务。两次散列都在 4 MiB 块之间检查取消标志，重新解析仍须等待读取器返回。工作线程不回调窗口。保存时若核对未完成，可在等待框中选择 **Save without waiting**，只为本次保存写入空指纹和等待取消原因。
+
+同名覆盖后，未重新加载前连续保存均引用原输入及其上级记录。H5 读取器校验历史，成功加载后处理器的 `source_record` 持有上一级记录。重放不会替换它。版本常量在不依赖 Qt 的 `core` 定义，由 `gui` 重新导出。
+
+[溯源模块](../core/provenance.py) 采用 v1 操作键，独立调用的谐波拟合及陷波用枚举值。保留处理器接受的参数名，不按内容删改通道名。各级 `source_file` 只保留文件名。非有限浮点以字符串存储，仅对数值参数解码。独立调用 `save_processed_data` 时应传入实际执行的 `steps`，省略表示未知。不可序列化的参数会留下异常类型标记，仍保存其余信息及数据。
+
+[磁盘重放](../core/processing_chain.py) 通过 `replay_saved_h5(source_path, result_path)` 从输出信号数扣除保留原电流时新增的电导通道数，恢复载入的前 N 个信号，核对指纹和通道顺序。新增改变通道数的操作时需同步更新此规则。`replay_saved_steps(source, steps, sampling_rate, saved_h5=h5)` 接受原始数组和已打开的结果文件。两个入口都复用 `run_chain` 和 [H5 分块核验](../core/h5_save.py)，核对每个数据集的名称、形状、类型和数值，包括独立的 LDA 位移及其时钟。同位置 NaN 视为相等。普通和 LDA 文件保存时还会核对全部根属性和单位属性。
+
 ## 模块边界
 
 | 位置 | 负责什么 |

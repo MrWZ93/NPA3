@@ -317,7 +317,8 @@ def test_existing_mode_and_symlink(tmp_path, linked):
 
 
 @pytest.mark.parametrize("key", ["sampling_rate", "source_file", "source_type", "processed_date",
-                                 "npa_schema", "signal_order"])
+                                 "npa_schema", "signal_order", "channels", "processing_json",
+                                 "source_sha256", "npa_version", "npa_stage"])
 def test_root_attribute_mismatch(tmp_path, monkeypatch, key):
     target = tmp_path / "original.h5"
     target.write_bytes(b"original")

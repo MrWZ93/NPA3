@@ -435,7 +435,7 @@ def test_direct_timeseries_load_cancels_pending_right_load(monkeypatch, wait_for
     widget = window.processed_files_widget
     widget.add_file('/unused/a.h5')
     widget.files_list.itemClicked.emit(widget.files_list.item(0))
-    monkeypatch.setattr(FileDataProcessor, 'load_file', lambda self, path: (False, None, {}))
+    monkeypatch.setattr(FileDataProcessor, 'load_file', lambda self, path, *, compute_fingerprint: (False, None, {}))
     monkeypatch.setattr(QMessageBox, 'warning', lambda *args: None)
     window._load_timeseries_file('/unused/b.h5', is_processed=True)
     wait_for_background(window)

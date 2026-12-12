@@ -7,6 +7,7 @@ import numpy as np
 
 from core.data_context import FileUnit, H5Signals, normalize_unit, unit_from_channel_name
 from core.lda_recording import H5_SCHEMA, LdaRecording
+from core.provenance import read_provenance
 from .common import _is_time_channel
 
 
@@ -16,9 +17,9 @@ def _text(value):
     return value.strip() if isinstance(value, str) else ""
 
 
-def _load_h5(self, file_path, max_data_channels=None):
+def _load_h5(self, file_path, max_data_channels=None, *, stream=None):
     """加载H5文件（保留 Time 数据集并默认最多读取前 max_data_channels 个数据通道）"""
-    with h5py.File(file_path, 'r') as h5file:
+    with h5py.File(stream if stream is not None else file_path, 'r') as h5file:
         # 获取基本信息
         self.file_info = {
             "File Type": "HDF5",
@@ -36,9 +37,11 @@ def _load_h5(self, file_path, max_data_channels=None):
                 self.sampling_rate = rate
                 self._update_processors_sampling_rate()
                 self.file_info["Sampling Rate"] = f"{rate:.10g} Hz"
+        provenance = read_provenance(h5file.attrs)
         unloaded = []
         if h5file.attrs.get("npa_schema") == H5_SCHEMA:
             recording, total = LdaRecording.from_h5(h5file, max_data_channels, unloaded=unloaded)
+            recording.provenance = provenance
             self.replace_data(recording)
             self.file_info.update({"Schema": H5_SCHEMA, "Channels": total,
                                    "XE observations": len(self.current_data.elapsed)})
@@ -46,6 +49,7 @@ def _load_h5(self, file_path, max_data_channels=None):
         
         # 加载主要数据集
         self.replace_data(H5Signals())
+        self.current_data.provenance = provenance
         conflicts = []
         total_data_channels = 0
         loaded_data_channels = 0

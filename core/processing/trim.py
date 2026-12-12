@@ -19,6 +19,8 @@ class TrimProcessor(DataProcessorBase):
         if trim_mode == "negative":
             print(f"TRIM: Negative strategy={negative_strategy}")
         
+        # Keep the legacy normal sampler, isolating seeded replay from global RNG state.
+        self._rng = np.random.RandomState(params["fill_seed"]) if "fill_seed" in params else np.random
         processed_data = {}
         
         if isinstance(data, dict):
@@ -319,7 +321,7 @@ class TrimProcessor(DataProcessorBase):
         
         # 生成新数据
         fill_length = end_sample - start_sample
-        fill_data = np.random.normal(fill_mean, fill_std, fill_length)
+        fill_data = self._rng.normal(fill_mean, fill_std, fill_length)
         
         print(f"SMART_FILL: Generated {fill_length} points with mean={fill_mean:.6f}, std={fill_std:.6f}")
         

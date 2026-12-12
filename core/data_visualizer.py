@@ -56,6 +56,7 @@ class DataVisualizer(FigureCanvas):
         
         # 子图 -> 通道名（拖动分隔条后按通道名保存高度比例）
         self.axes_channels = {}
+        self.channel_infos = {}
         # 每个通道的曲线颜色按通道在文件中的位置取（隐藏其它通道时颜色不变）
         self._color_order = []
         
@@ -213,6 +214,17 @@ class DataVisualizer(FigureCanvas):
         """Projection for figure export and legacy tools, never the source of a replay."""
         return self._project_channels(self.data)[0]
 
+    def _channel_label(self, name):
+        info = self.channel_infos.get(name)
+        if name == "Data" and isinstance(self.data, np.ndarray) and self.data.ndim == 1:
+            info = self.channel_infos.get("Channel 1")
+        return info.label(name) if info else name
+
+    def refresh_unit_labels(self):
+        for ax, name in self.axes_channels.items():
+            ax.set_ylabel(self._channel_label(name))
+        self.draw_idle()
+
     def _project_channels(self, data):
         if not self.visible_channels:
             return data, None
@@ -283,6 +295,7 @@ class DataVisualizer(FigureCanvas):
         self.fig.clear()
         self.axes = []
         self.axes_channels = {}
+        self.channel_infos = {}
         if isinstance(data, dict):
             self._color_order = [k for k in data.keys() if k.lower() != "time"] + list(positions)
         elif isinstance(data, np.ndarray) and data.ndim == 2:
@@ -405,7 +418,7 @@ class DataVisualizer(FigureCanvas):
                         print(f"Error plotting channel {channel}: {str(e)}")
                         
                     # 美化轴标签
-                    ax.set_ylabel(channel, fontsize=10, color=UI["muted"])
+                    ax.set_ylabel(self._channel_label(channel), fontsize=10, color=UI["muted"])
                     ax.tick_params(labelsize=9, colors=UI["muted"], length=3)
                     self._style_axes(ax)
                     ax.spines['top'].set_visible(False)
@@ -426,6 +439,7 @@ class DataVisualizer(FigureCanvas):
                     # Single channel data
                     ax = self.fig.add_subplot(111)
                     self.axes = [ax]
+                    self.axes_channels[ax] = "Data"
                     
                     # Generate time axis
                     _, time_axis = plot_line(ax, display,
@@ -439,7 +453,7 @@ class DataVisualizer(FigureCanvas):
                     self.current_time_axis = time_axis
                     
                     ax.set_xlabel(xlabel, fontsize=10, color=UI["muted"])
-                    ax.set_ylabel(ylabel, fontsize=10, color=UI["muted"])
+                    ax.set_ylabel(self._channel_label("Data") if self.channel_infos else ylabel, fontsize=10, color=UI["muted"])
                     ax.tick_params(labelsize=9, colors=UI["muted"], length=3)
                     self._style_axes(ax)
                     ax.spines['top'].set_visible(False)
@@ -485,7 +499,7 @@ class DataVisualizer(FigureCanvas):
                             self.current_time_axis = time_axis
                         
                         # 美化轴标签
-                        ax.set_ylabel(channel, fontsize=10, color=UI["muted"])
+                        ax.set_ylabel(self._channel_label(channel), fontsize=10, color=UI["muted"])
                         ax.tick_params(labelsize=9, colors=UI["muted"], length=3)
                         self._style_axes(ax)
                         ax.spines['top'].set_visible(False)

@@ -568,7 +568,10 @@ class StateLabelDialog(AnalysisSourceTitle, QDialog):
         html += f"<b>Total Region Duration:</b> {total_duration_sec:.4f} s ({total_duration_sec*1000.0:.1f} ms) | <b>Points:</b> {total_pts}"
         html += f"</div>"
         
-        html += "<table><tr><th>State</th><th>Mean (μ)</th><th>Std (σ)</th><th>Total Time</th><th>Occ. %</th><th>Events</th><th>Avg Dwell</th></tr>"
+        from html import escape
+        mean, std = (escape(self.params_table.horizontalHeaderItem(i).text()) for i in (1, 2))
+        html += (f"<table><tr><th>State</th><th>{mean}</th><th>{std}</th><th>Total Time</th>"
+                 "<th>Occ. %</th><th>Events</th><th>Avg Dwell</th></tr>")
         
         for s in stats:
             st_color = s['color']
@@ -627,6 +630,9 @@ class StateLabelDialog(AnalysisSourceTitle, QDialog):
         self.context = context
         self.main_plot = target_plot = self.parent_dialog.plot_canvas
         if target_plot is not None and hasattr(target_plot, 'data') and target_plot.data is not None:
+            unit = context.channels[self.parent_dialog.data_manager.selected_channel].unit
+            suffix = f" ({unit})" if unit else ""
+            self.params_table.setHorizontalHeaderLabels(["State", "Mean (μ)" + suffix, "Std Dev (σ)" + suffix])
             self.plot_canvas.sync_with_main_plot(target_plot)
             
             # 自动同步采样率
@@ -648,7 +654,7 @@ class StateLabelDialog(AnalysisSourceTitle, QDialog):
         manager = self.parent_dialog.data_manager
         self.info_label.setText(
             f"{manager.context.source_name} · {len(self.parent_dialog.plot_canvas.data):,} pts\n"
-            f"Histogram · {manager.selected_channel} · {start:.6g}–{end:.6g}\u00a0s")
+            f"Histogram · {manager.context.channels[manager.selected_channel].label(manager.selected_channel)} · {start:.6g}–{end:.6g}\u00a0s")
         self.info_label.setToolTip("Change the channel and highlighted region in Histogram, then sync.")
 
     def _get_default_export_info(self):

@@ -273,7 +273,7 @@ class HistogramPlot(BasePlot):
             if log_y and np.any(self.hist_counts > 0):
                 self.ax.set_yscale('log')
             self.ax.margins(x=0.005, y=0.14)
-            self.ax.set_xlabel("Amplitude", fontsize=10)
+            self.ax.set_xlabel(self.amplitude_label, fontsize=10)
             self.ax.set_ylabel("Count", fontsize=10)
             
             # 添加KDE曲线

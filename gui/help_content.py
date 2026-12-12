@@ -35,8 +35,17 @@ def show_navigation_help(window):
     or use Clear All to restore the source. Opening a file starts a new chain.
     Save as Preset stores the steps. Click a preset to replace the chain, or right-click
     a file and choose Apply Preset. Save Results writes the current result to HDF5.
-    Undo leaves saved files unchanged. The View tab controls channels
-    and display settings; Info shows metadata; Notes stores file notes.</p>
+    Undo leaves saved files unchanged. Info shows metadata. Notes stores file notes.</p>
+    <p>By default, only the first two data channels load. To load all, clear
+    <b>Load only first 2 data channels</b> in View. Overwriting the open H5 removes
+    unloaded channels. The prompt lists their names or a preview and count.
+    Save to a new file to keep the original. NPA writes and checks a temporary
+    file before replacing the destination. A failed save leaves the original intact.</p>
+    <p>Use View → Channel Units… to label signals without changing their values.
+    Generic names such as Group/ai0, CH1 and Unnamed: 1 use the unit for this file only.
+    Custom labels such as (counts) skip the missing-unit prompt. You can still set a
+    physical unit in the menu.
+    Process → Conductance accepts µV, mV and V.</p>
     <h3>Mouse gestures</h3>
     <p>These rules apply when Matplotlib toolbar Pan/Zoom is off. Wheel up zooms
     in; wheel down zooms out, anchored at the pointer. Wheel zooms X;
@@ -106,6 +115,7 @@ def show_navigation_help(window):
     Refresh and are cleared when you close the tool. Comparisons use the current
     axis units. For spectra with incompatible units, choose Normalize to peak
     to compare shapes. Exports keep the original units.
+    Right-click a kept spectrum and choose Export kept spectrum… to save it.
     To correct the sampling rate, change it in View and refresh the tool.
     Analysis tools use the sampling rate from the main window snapshot.</p>
     <p>Histogram remembers bins, log scales and KDE. Log X (amplitude) and Log Y

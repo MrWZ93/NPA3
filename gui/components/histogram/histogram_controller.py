@@ -71,7 +71,13 @@ class HistogramController:
             invert_data = self.view.histogram_control.invert_data_check.isChecked()
             
             # 曲线颜色跟随通道：电流蓝、电压橙（与主界面一致）
-            self.view.plot_canvas.trace_color = trace_color(channel_name or self.data_manager.selected_channel)
+            name = self.data_manager.selected_channel
+            info = self.data_manager.context.channels[name]
+            self.view.plot_canvas.trace_color = trace_color(info.label(name))
+            label = f"Amplitude ({info.unit})" if info.unit else "Amplitude"
+            self.view.plot_canvas.amplitude_label = self.view.subplot3_canvas.amplitude_label = label
+            self.view.fit_info_panel.unit_label.setText(label if info.unit else "")
+            self.view.fit_info_panel.unit_label.setToolTip(info.unit_hint)
             
             # 绘制数据
             self.view.plot_canvas.plot_data(

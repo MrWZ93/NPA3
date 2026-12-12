@@ -28,6 +28,8 @@ import numpy as np
 from contextlib import contextmanager
 from typing import Any, Iterator, TypedDict
 
+from core.data_context import unit_from_channel_name
+from core.units import QUANTITY_SPECS, UNIT_SCALES, normalize_unit, unit_quantity
 from core.plot_decimation import MinMaxDecimator
 from gui.styles import MAIN_PLOT_COLOR, CURRENT_COLOR, VOLTAGE_COLOR, COMPARE_PALETTE
 
@@ -40,13 +42,6 @@ class PresetSpec(TypedDict):
     font_pt: float
     trace_lw: float
     default_dpi: int
-
-
-class QuantitySpec(TypedDict):
-    label: str
-    symbol: str
-    units: dict[str, float]
-    default_unit: str
 
 
 PRESET_SPECS: dict[str, PresetSpec] = {
@@ -114,82 +109,28 @@ class ChannelViewSlice:
     raw_y: np.ndarray | None = None
     raw_stride: int = 1
     points_only: bool = False
+    data_unit: str | None = None
 
 
 # ------------------------------------------------------------------------------
 # 物理量与单位体系 (数据单位 → 显示单位自动换算)
 # ------------------------------------------------------------------------------
-QUANTITY_SPECS: dict[str, QuantitySpec] = {
-    "current": {
-        "label": "Current",
-        "symbol": "I",
-        "units": {"pA": 1e-12, "nA": 1e-9, "µA": 1e-6, "mA": 1e-3, "A": 1.0},
-        "default_unit": "nA",
-    },
-    "voltage": {
-        "label": "Voltage",
-        "symbol": "V",
-        "units": {"µV": 1e-6, "mV": 1e-3, "V": 1.0},
-        "default_unit": "V",
-    },
-    "conductance": {
-        "label": "Conductance",
-        "symbol": "G",
-        "units": {"pS": 1e-12, "nS": 1e-9, "µS": 1e-6, "mS": 1e-3, "S": 1.0},
-        "default_unit": "nS",
-    },
-    "resistance": {
-        "label": "Resistance",
-        "symbol": "R",
-        "units": {"Ω": 1.0, "kΩ": 1e3, "MΩ": 1e6, "GΩ": 1e9},
-        "default_unit": "MΩ",
-    },
-    "other": {
-        "label": "Other",
-        "symbol": "",
-        "units": {},
-        "default_unit": "",
-    },
-}
-
-
-def normalize_unit(unit: str) -> str:
-    """统一单位写法：uA/μA → µA，Ohm/ohm → Ω。"""
-    u = str(unit or "").strip()
-    if not u:
-        return ""
-    u = u.replace("μ", "µ")
-    if len(u) >= 2 and u[0] == "u":
-        u = "µ" + u[1:]
-    u = re.sub(r"(?i)ohms?$", "Ω", u)
-    return u
-
-
-def unit_quantity(unit: str) -> str:
-    """返回单位所属物理量 key；未知单位返回空字符串。"""
-    u = normalize_unit(unit)
-    for key, spec in QUANTITY_SPECS.items():
-        if u in spec["units"]:
-            return key
-    return ""
-
-
 def unit_conversion_factor(quantity: str, data_unit: str, display_unit: str) -> float:
     """数据单位 → 显示单位的乘数；单位未知或不同族时返回 1。"""
-    spec = QUANTITY_SPECS.get(quantity)
-    if spec is None:
-        return 1.0
-    units = spec["units"]
+    units = UNIT_SCALES.get(quantity, {})
     du, pu = normalize_unit(data_unit), normalize_unit(display_unit)
     if du in units and pu in units:
         return float(units[du] / units[pu])
     return 1.0
 
 
-def guess_channel_quantity(raw_name: str) -> tuple[str, str]:
+def guess_channel_quantity(raw_name: str, data_unit: str | None = None) -> tuple[str, str]:
     """根据通道名猜测 (物理量, 数据单位)。无法判断时返回 ("other", 已标注单位或空)。"""
     name = clean_channel_label(raw_name)
-    unit = normalize_unit(_extract_unit_from_label(name))
+    if data_unit is not None:
+        unit = normalize_unit(data_unit)
+        return unit_quantity(unit) or "other", unit
+    unit = normalize_unit(unit_from_channel_name(name))
     q_from_unit = unit_quantity(unit)
     if q_from_unit:
         return q_from_unit, unit
@@ -232,6 +173,8 @@ class ChannelOverride:
     data_unit: str = ""
     display_unit: str = ""
     height_ratio: float = 0.0
+    # Only a live edit may override resolved input units. Saved styles are reused across files.
+    override_input_units: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -288,26 +231,32 @@ class ResolvedChannel:
     label: str
 
 
-def resolve_channel(raw_name: str, ov: "ChannelOverride | None") -> ResolvedChannel:
+def resolve_channel(raw_name: str, ov: "ChannelOverride | None", data_unit: str | None = None) -> ResolvedChannel:
     """合并通道名推断与用户覆盖，得到导出所需的单位、倍数与标签。"""
-    guess_q, guess_unit = guess_channel_quantity(raw_name)
+    guess_q, guess_unit = guess_channel_quantity(raw_name, data_unit)
     if ov is None:
         ov = ChannelOverride()
-    quantity = ov.quantity or guess_q
+    # A saved style may describe a different file with the same raw name.
+    resolved = data_unit is not None and not ov.override_input_units
+    quantity = guess_q if resolved else ov.quantity or guess_q
+    same_quantity = not ov.quantity or ov.quantity == quantity
     spec = QUANTITY_SPECS.get(quantity, QUANTITY_SPECS["other"])
 
-    data_unit = normalize_unit(ov.data_unit)
-    if not data_unit:
+    data_unit = guess_unit if resolved else normalize_unit(ov.data_unit)
+    if not resolved and not data_unit:
         data_unit = guess_unit if (guess_q == quantity and guess_unit) else spec["default_unit"]
     display_unit = normalize_unit(ov.display_unit) or data_unit
+    if resolved and (not data_unit or unit_quantity(display_unit) != quantity):
+        display_unit = data_unit
+    custom_symbol = ov.symbol.strip() if same_quantity else ""
 
     if quantity == "other":
-        symbol = ov.symbol.strip() or re.sub(r"\s*[\(\[][^\)\]]*[\)\]]\s*$", "", clean_channel_label(raw_name))
+        symbol = custom_symbol or re.sub(r"\s*[\(\[][^\)\]]*[\)\]]\s*$", "", clean_channel_label(raw_name))
     else:
-        symbol = ov.symbol.strip() or spec["symbol"]
+        symbol = custom_symbol or spec["symbol"]
 
     factor = float(ov.scale_factor) * unit_conversion_factor(quantity, data_unit, display_unit)
-    label = ov.label.strip() or compose_axis_label(symbol, display_unit)
+    label = (ov.label.strip() if same_quantity else "") or compose_axis_label(symbol, display_unit)
     return ResolvedChannel(quantity, symbol, data_unit, display_unit, factor, label)
 
 
@@ -585,6 +534,10 @@ def extract_visible_slices(
     heights = getattr(visualizer, "subplot_heights", {}) or {}
     time_fallback = getattr(visualizer, "current_time_axis", None)
 
+    def resolved_unit(name):
+        info = getattr(visualizer, "channel_infos", {}).get(name)
+        return info.unit if info and (info.unit or info.conflict) else None
+
     slices: list[ChannelViewSlice] = []
     if isinstance(data, dict):
         time_data = None
@@ -621,6 +574,7 @@ def extract_visible_slices(
             slices.append(
                 ChannelViewSlice(
                     raw_name=str(ch),
+                    data_unit=resolved_unit(ch),
                     x=xs,
                     y=ys,
                     xlim=(float(min(x0, x1)), float(max(x0, x1))),
@@ -644,6 +598,7 @@ def extract_visible_slices(
             return [
                 ChannelViewSlice(
                     raw_name="Data",
+                    data_unit=resolved_unit("Channel 1"),
                     x=xs,
                     y=ys,
                     xlim=(float(min(x0, x1)), float(max(x0, x1))),
@@ -669,6 +624,7 @@ def extract_visible_slices(
                 slices.append(
                     ChannelViewSlice(
                         raw_name=str(name),
+                        data_unit=resolved_unit(name),
                         x=xs,
                         y=ys,
                         xlim=(float(min(x0, x1)), float(max(x0, x1))),
@@ -914,7 +870,7 @@ def render_publication_figure(
     for s in slices:
         ov = config.channel_overrides.get(s.raw_name)
         if ov is None or ov.visible:
-            active.append((s, ov, resolve_channel(s.raw_name, ov)))
+            active.append((s, ov, resolve_channel(s.raw_name, ov, s.data_unit)))
     if not active:
         raise ValueError("No visible channels selected for export")
 

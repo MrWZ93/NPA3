@@ -189,7 +189,9 @@ class FitInfoPanel(QWidget):
         # ---- 标题行 ----
         head = QHBoxLayout()
         head.setSpacing(4)
-        # 标题已在外面的分组框上（Gaussian Fit Results），这里只放按钮
+        self.unit_label = QLabel()
+        self.unit_label.setTextFormat(Qt.TextFormat.PlainText)
+        head.addWidget(self.unit_label)
         head.addStretch(1)
         self.copy_btn = QToolButton()
         self.copy_btn.setText("Copy")

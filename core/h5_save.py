@@ -1,0 +1,155 @@
+"""Write H5 results beside the destination, then verify before publishing."""
+from contextlib import contextmanager
+from datetime import datetime
+import errno
+import logging
+import os
+from pathlib import Path
+import secrets
+import shutil
+import stat
+
+import h5py
+import numpy as np
+
+from core.data_context import channel_info
+from core.lda_recording import LdaRecording
+
+
+logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _save_stage(stage):
+    """Log only diagnostic categories. Exception messages can include private data."""
+    try:
+        yield
+    except Exception as exc:
+        code = getattr(exc, "errno", None)
+        suffix = f" errno={code:d}" if isinstance(code, int) else ""
+        logger.warning("stage=%s exception=%s%s", stage, type(exc).__name__, suffix)
+        raise
+
+
+class _SaveError(Exception):
+    """Fixed user-facing reason. Never include a path or an underlying exception."""
+
+
+def save_error_reason(exc):
+    if isinstance(exc, _SaveError):
+        return str(exc)
+    if isinstance(exc, OSError):
+        if exc.errno == errno.ENOSPC:
+            return "Not enough disk space."
+        if isinstance(exc, PermissionError) or exc.errno == errno.EROFS:
+            return "Permission denied."
+        if isinstance(exc, FileNotFoundError):
+            return "File or folder not found."
+    return "Could not save the H5 file."
+
+
+def _unit_attrs(info):
+    if info.unit:
+        return {"unit_string": info.unit, "unit_source": info.unit_source}
+    if info.conflict:
+        # Keep both pieces of evidence until the user chooses a unit.
+        return {"unit_string": info.conflict, "unit_source": "file"}
+    return {}
+
+
+def _write_datasets(h5, data, user_units, local_units):
+    """Retain references to the original arrays and expected unit attributes."""
+    if isinstance(data, LdaRecording):
+        return data.write_h5(h5)
+    datasets = {}
+    if isinstance(data, dict):
+        for name, values in data.items():
+            if isinstance(values, np.ndarray):
+                saved = None if name.lower() == "time" else user_units
+                info = channel_info(data, name, saved, local_units)
+                datasets[name] = (values, _unit_attrs(info))
+    elif isinstance(data, np.ndarray):
+        attrs = {}
+        if data.ndim == 1:
+            attrs = _unit_attrs(channel_info(data, "Channel 1", user_units, local_units))
+        datasets["data"] = (data, attrs)
+    if not datasets:
+        raise _SaveError("No data to save")
+    for name, (values, attrs) in datasets.items():
+        h5.create_dataset(name, data=values).attrs.update(attrs)
+    return datasets
+
+
+def _verify_datasets(h5, expected):
+    names = set()
+
+    def collect(name, obj):
+        if isinstance(obj, h5py.Dataset):
+            names.add(name)
+
+    h5.visititems(collect)
+    if names != set(expected):
+        raise _SaveError("H5 dataset names do not match")
+    for name, (values, attrs) in expected.items():
+        ds = h5[name]
+        if ds.shape != values.shape or ds.dtype != values.dtype:
+            raise _SaveError("H5 dataset shape or type does not match")
+        if dict(ds.attrs) != attrs:
+            raise _SaveError("H5 unit attributes do not match")
+        # Bound readback memory for long traces and preserve exact NaN positions.
+        rows = max(1, (4 << 20) // max(1, values.dtype.itemsize * int(np.prod(values.shape[1:]))))
+        if values.ndim:
+            blocks = (slice(i, i + rows) for i in range(0, len(values), rows))
+        else:
+            blocks = [()]
+        for block in blocks:
+            if not np.array_equal(ds[block], values[block], equal_nan=True):
+                raise _SaveError("H5 sample values do not match")
+
+
+def save_verified_h5(data, destination, source, source_type, sampling_rate, *, user_units, local_units):
+    with _save_stage("permission_check"):
+        destination = Path(os.path.realpath(destination))
+        existing = destination.exists()
+        if existing and not os.access(destination, os.W_OK):
+            raise _SaveError("The target file is read-only.")
+
+    # Exclusive creation lets the OS apply the current umask without changing
+    # process-wide state. Only the empty file has the default mode during staging.
+    try:
+        with _save_stage("write"):
+            temporary = destination.with_name(f".npa-{secrets.token_hex(16)}.tmp")
+            fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
+    except PermissionError:
+        raise _SaveError("Folder is not writable.") from None
+    try:
+        with _save_stage("write"):
+            os.close(fd)
+            default_mode = stat.S_IMODE(temporary.stat().st_mode)
+            temporary.chmod(0o600)
+            attrs = {
+                "source_file": os.fspath(source),
+                "source_type": source_type,
+                "processed_date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "sampling_rate": sampling_rate,
+            }
+            with h5py.File(temporary, "w") as h5:
+                h5.attrs.update(attrs)
+                expected = _write_datasets(h5, data, user_units, local_units)
+            if isinstance(data, LdaRecording):
+                attrs.update(data.h5_root_attrs())
+        with _save_stage("readback"):
+            with h5py.File(temporary, "r") as h5:
+                if dict(h5.attrs) != attrs:
+                    raise _SaveError("H5 root attributes do not match")
+                _verify_datasets(h5, expected)
+        with _save_stage("permission_check"):
+            if existing:
+                shutil.copymode(destination, temporary)
+            else:
+                temporary.chmod(default_mode)
+        with _save_stage("replace"):
+            os.replace(temporary, destination)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise

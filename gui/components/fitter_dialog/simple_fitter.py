@@ -30,7 +30,9 @@ from gui.plot_interaction import bind_navigation
 from gui.analysis_window import AnalysisSourceTitle
 
 from utils.config_manager import ConfigManager, get_voltage_gain, set_voltage_gain
-from core.lda_recording import LdaRecording, channel_unit
+from core.lda_recording import LdaRecording
+from core.units import UNIT_SCALES, normalize_unit
+from gui.channel_units import UnitChoice
 from gui.styles import (UI, MAIN_PLOT_GRID_COLOR, CURRENT_COLOR as _CURRENT, VOLTAGE_COLOR as _VOLTAGE,
                         COMPARE_PALETTE, dialog_style, GESTURE_HINT_STYLE)
 
@@ -216,7 +218,8 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
 
     # unit -> scale factor to convert TO the working unit (V and nA)
     V_UNITS = {"V": 1.0, "mV": 1e-3}
-    I_UNITS = {"nA": 1.0, "pA": 1e-3, "μA": 1e3}
+    I_UNITS = {"nA": 1.0, "pA": 1e-3, "μA": 1e3,
+               "fA": UNIT_SCALES["current"]["fA"] / UNIT_SCALES["current"]["nA"]}
 
     _SETTINGS_KEY = "fitter_settings"
     analysis_title = 'I-V Curve Fit'
@@ -287,6 +290,9 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         self._v_unit = QComboBox()
         self._v_unit.addItems(list(self.V_UNITS.keys()))
         row.addWidget(self._v_unit)
+        self._v_hint = QLabel()
+        self._v_hint.hide()
+        row.addWidget(self._v_hint)
         separator()
         row.addWidget(QLabel("Current"))
         self._i_combo = QComboBox(); self._i_combo.setMinimumWidth(100)
@@ -294,6 +300,9 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         self._i_unit = QComboBox()
         self._i_unit.addItems(list(self.I_UNITS.keys()))
         row.addWidget(self._i_unit)
+        self._i_hint = QLabel()
+        self._i_hint.hide()
+        row.addWidget(self._i_hint)
         separator()
         # 电压倍数因子：实际电压 = 记录值 ÷ 因子（与 Conductance 换算共用同一个设置）
         gain_lbl = QLabel("Gain ÷")
@@ -317,8 +326,12 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         self.channel_hint.setProperty("role", "hint")
         lay.addWidget(self.channel_hint)
 
+        self._v_choice = UnitChoice("V")
+        self._i_choice = UnitChoice("nA")
+        self._v_choice.bind(self._v_unit)
+        self._i_choice.bind(self._i_unit)
         for combo in (self._v_combo, self._i_combo, self._v_unit, self._i_unit):
-            combo.currentIndexChanged.connect(lambda _: self._on_setup_changed())
+            combo.currentIndexChanged.connect(lambda _, c=combo: self._on_setup_changed(c))
         self._v_gain.valueChanged.connect(lambda _: self._on_setup_changed())
         self._inv_v.toggled.connect(lambda _: self._on_setup_changed())
         self._inv_i.toggled.connect(lambda _: self._on_setup_changed())
@@ -515,7 +528,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
             combo.addItems(list(data))
             eligible = []
             for index, name in enumerate(data):
-                if calibrated and channel_unit(name) not in units:
+                if calibrated and self._known_unit(name) not in units:
                     combo.model().item(index).setEnabled(False)
                 else:
                     eligible.append(name)
@@ -531,19 +544,33 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         self._i_combo.blockSignals(False)
         self._loading = True
         if calibrated:
-            self._set_calibrated_units()
+            self._v_gain.setValue(1.0)
         elif not self._v_gain.isEnabled():
             self._v_gain.setValue(get_voltage_gain())
-            self._v_unit.setCurrentText(s.get("v_unit", "V"))
-            self._i_unit.setCurrentText(s.get("i_unit", "nA"))
+        self._sync_units()
         for widget in (self._v_gain, self._v_unit, self._i_unit):
             widget.setEnabled(not calibrated)
         self._loading = False
 
-    def _set_calibrated_units(self):
-        self._v_unit.setCurrentText(channel_unit(self._v_combo.currentText()))
-        self._i_unit.setCurrentText(channel_unit(self._i_combo.currentText()))
-        self._v_gain.setValue(1.0)
+    def _known_unit(self, name):
+        info = self.context.channels.get(name)
+        return normalize_unit(info.unit).replace("µ", "μ") if info else ""
+
+    def _sync_units(self, changed=None):
+        for channel, selector, hint, choice in (
+            (self._i_combo, self._i_unit, self._i_hint, self._i_choice),
+            (self._v_combo, self._v_unit, self._v_hint, self._v_choice),
+        ):
+            name = channel.currentText()
+            unit = self._known_unit(name)
+            known = selector.findText(unit) >= 0
+            if changed is None or changed is channel:
+                choice.show(selector, name, unit if known else "")
+            mismatch = known and unit != selector.currentText()
+            if mismatch:
+                source = "Your" if self.context.channels[name].unit_source == "user" else "File"
+                hint.setText(f"{source} unit: {unit}")
+            hint.setVisible(mismatch)
 
     def _get_channel(self, data, combo):
         ch = combo.currentText()
@@ -554,12 +581,16 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
             return (data[:, idx] if data.ndim > 1 else data).astype(float)
         return None
 
-    def _on_setup_changed(self):
+    def _on_setup_changed(self, changed=None):
         if self._loading:
             return
-        if isinstance(self._raw_data, LdaRecording):
+        if self._raw_data is not None:
             self._loading = True
-            self._set_calibrated_units()
+            if isinstance(self._raw_data, LdaRecording):
+                self._v_gain.setValue(1.0)
+                self._sync_units()
+            elif changed is not None:
+                self._sync_units(changed)
             self._loading = False
         self._save_settings()
         self._auto_plot()
@@ -745,8 +776,8 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
     # ------------------------------------------------------------------
     def _settings_dict(self) -> dict:
         return {
-            "v_unit":       self._v_unit.currentText(),
-            "i_unit":       self._i_unit.currentText(),
+            "v_unit":       self._v_choice.fallback,
+            "i_unit":       self._i_choice.fallback,
             "v_channel":    self._v_combo.currentText(),
             "i_channel":    self._i_combo.currentText(),
             "invert_v":     self._inv_v.isChecked(),

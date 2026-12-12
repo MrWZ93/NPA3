@@ -11,6 +11,14 @@
 | LDA TDMS，含校准变化和采集间隙 | 加载并处理，再保存 H5 | 信号按样本区间校准，独立时钟的位移观测保留 | [test_lda_recording.py](../tests/test_lda_recording.py) · `test_piecewise_calibration_after_gap_and_optional_stage`、`test_hidden_stage_survives_processing_and_h5` |
 | 灰度 OME-TIFF、RGB 位图和损坏图像 | 分别打开 | 支持的图像取得像素和可用元数据，损坏或缺失图像返回失败 | [test_image_loader.py](../tests/test_image_loader.py) · `test_load_ome_tiff_grayscale_and_metadata`、`test_load_rgb_png_jpg_bmp_and_exif_transpose`、`test_load_invalid_or_missing_image_returns_error` |
 | 先加载有效记录 | 再打开空 CSV、不可读 CSV 或读到一半出错的 H5 | 失败不生成替代波形。空 CSV 在主窗口提示错误，保留原文件和显示数据 | [test_b7_provenance.py](../tests/test_b7_provenance.py) · `test_main_window_rejects_empty_csv`、`test_reject_unreadable_csv`、`test_h5_read_error_cannot_be_a_channel` |
+| 普通 H5、TDMS 和无单位信号 | 补单位、换文件、清除记忆、选择冲突单位并另存 | 文件单位优先，冲突选择限当前文件，读回保留来源和数值，普通 TDMS 忽略采集单位 | [test_b73_units.py](../tests/test_b73_units.py) · `test_memory_and_roundtrip`、`test_conflict_and_legacy`、`test_conflict_is_local_and_saved_unit_is_explained`、`test_saved_user_unit_is_locked`、`test_ordinary_tdms_ignores_acquisition_units`、`test_gui_save_after_replay` |
+| 通用名与普通通道混合，另有历史配置 | 补单位后换文件，另存单列数组 | 通用名只对当前文件生效，换文件重新提示，普通名称沿用，单列 H5 保留标注 | [test_b73_review.py](../tests/test_b73_review.py) · `test_generic_units_only_apply_to_open_file`、`test_generic_ignores_old_preference_and_saves_vector` |
+| 普通和 LDA H5，默认只载入前 2 个数据通道，可在 View 页关闭限制 | 处理后同名保存，分别取消、确认，另试全部载入或覆盖其他文件 | 仅部分载入且覆盖源文件时列出将删除的通道，超过 5 个显示前 5 个和总数。仅列出待删除通道时默认 No，其余确认框沿用原默认按钮。取消后原件逐字节不变，确认后未载入通道已删除，已处理数组和 LDA 位置数据一致 | [test_b73_save.py](../tests/test_b73_save.py) · `test_overwrite_prompt_and_result`、`test_overwrite_prompt_scope` |
+| 只读文件、只读目录、权限位和符号链接 | 确认覆盖，模拟根属性被篡改、带路径的底层异常，另测不同 umask 下新建文件 | 只读或核验失败时原件不变，无路径泄漏。新文件使用系统默认权限，覆盖保留权限位，符号链接指向的真实文件得到更新 | [test_b73_save.py](../tests/test_b73_save.py) · `test_read_only_target_in_ui`、`test_read_only_folder_is_private`、`test_new_file_mode`、`test_existing_mode_and_symlink`、`test_root_attribute_mismatch`、`test_untrusted_exception_message_is_private` |
+| 新建与覆盖 H5 | 第二个数据集写入失败、读回内容或单位不符、替换失败，另测含 NaN 的正常保存 | 先写同目录临时文件并读回再替换。失败返回 Save error，原件不变，无新目标和临时文件残留 | [test_b73_save.py](../tests/test_b73_save.py) · `test_midwrite_failure_in_ui`、`test_failed_save_never_publishes`、`test_new_file_readback_before_replace` |
+| 多级分组、CH1、Unnamed: 1、带自定义标签与无单位通道 | 按末段匹配通用名，载入纯标签与混合文件，从菜单补单位 | 自定义标签不触发提示，混合文件只提示真正缺单位的通道，菜单可补单位 | [test_b73_save.py](../tests/test_b73_save.py) · `test_generic_channel_leaf`、`test_custom_tag_banner_and_menu` |
+| 打开已处理 H5 | 再做低通，同名保存，依次取消和确认覆盖 | 取消后原数组不变，确认后重读得到滤波数组和用户单位 | [test_b73_review.py](../tests/test_b73_review.py) · `test_overwrite_open_processed_h5` |
+| 含 `(raw)`、`(na)`、带分组的时间通道及 H5 冲突记录 | 重载、直接确认列表外记忆、清除、解决或保留冲突后连续另存两次 | 普通括号可补单位，分组时间通道仍可选。直接确认保留记忆，只有明确清除才移除。未解决冲突保留原证据，已解决按用户选择读回 | [test_b73_review.py](../tests/test_b73_review.py) · `test_non_unit_suffix_can_be_annotated`、`test_unlisted_unit_survives_accept`、`test_grouped_time_remains_available`、`test_conflict_survives_save_until_resolved` |
 | 有效全零记录 | 分别读普通与示波器 CSV、H5、TDMS、模拟 ABF | 保留原零波形，不因振幅为零拒绝文件 | [test_b7_provenance.py](../tests/test_b7_provenance.py) · `test_zero_waveform_is_valid` |
 | 同名通道、两种文件格式 | 在 View 改选择，先不 Apply，再 Apply 并切换格式 | 只有 Apply 改变显示和保存偏好。返回原格式后恢复选择 | [test_b4_navigation.py](../tests/test_b4_navigation.py) · `test_channels_only_applied_and_saved_on_apply` |
 | 已识别 stable、其他分支或无法识别分支 | 启动，观察状态栏右下角 | 依次显示 NPA v版本 · Stable 期号、Test 期号或仅期号后缀。启动探测一次 | [test_b1_channel.py](../tests/test_b1_channel.py) · `test_startup_channel_text_color_and_single_detection`、`test_app_stage_constant_exists_and_has_phase_format` |
@@ -23,7 +31,7 @@
 | 可裁切的时序信号 | 依次 Apply Trim、Low-pass，删除首步，再 Undo 和 Clear | 后续步骤从源数据重放，清空后原数组未改动 | [test_process_ui.py](../tests/test_process_ui.py) · `test_remove_replays_successors_undo_clear_and_stale` |
 | 已提交至少一步 | 预览后取消、输入非法参数或删除被依赖的步骤 | 取消及失败保留上次有效结果。接受预览只增加一步 | [test_process_ui.py](../tests/test_process_ui.py) · `test_preview_compares_to_current_result_and_accepts_one_step`、`test_closed_preview_releases_both_waveforms`、`test_invalid_apply_keeps_last_commit`、`test_cannot_remove_step_needed_by_successor` |
 | 多步处理结果 | 保存预设和 H5，撤销，再换文件 | 预设可恢复整链，H5 仍是保存时的最终数组，换文件后旧步骤清空 | [test_process_ui.py](../tests/test_process_ui.py) · `test_preset_round_trip_replace_delete`、`test_save_final_result_survives_undo_then_file_change` |
-| 普通与 LDA 记录 | 裁切、低通、保存，用 h5py 读回 | 数组、来源、时间戳、采样率和通道名可核对。两者都无完整步骤历史，普通 H5 无独立单位属性 | [test_b7_provenance.py](../tests/test_b7_provenance.py) · `test_saved_metadata` |
+| 普通与 LDA 记录 | 裁切、低通、保存，用 h5py 读回 | 数组、来源、时间戳、采样率和通道名可核对。两者都无完整步骤历史，普通 H5 记录已知单位及来源 | [test_b7_provenance.py](../tests/test_b7_provenance.py) · `test_saved_metadata` |
 
 ## 自动覆盖 · 分析窗口
 
@@ -32,7 +40,10 @@
 | View 仅显示部分已读通道 | 打开 Histogram、PSD、Curve Fit，切换工具通道 | 默认优先可见通道，其他已读通道仍可选。View 不变，State Label 跟随 Histogram | [test_b3_context.py](../tests/test_b3_context.py) · `test_all_channels_with_view_defaults` |
 | 分析窗口已打开 | 改采样率、Dismiss、换文件、Refresh，另试 Apply 和 Undo | 变化时保留旧快照并提示。Dismiss 不替换数据，Refresh 更新来源、通道和采样率。State Label 清旧解码 | [test_b3_context.py](../tests/test_b3_context.py) · `test_banner_dismiss_and_refresh`、`test_replay_and_undo_notify`、`test_refresh_reselects_from_view` |
 | PSD 已 Keep 或 I–V 已固定曲线 | 换文件后刷新 | 旧比较项、来源名和选择状态保留，当前分析被替换。关闭 PSD 再打开无旧曲线 | [test_b3_context.py](../tests/test_b3_context.py) · `test_psd_refresh_preserves_comparisons_and_replaces_result`、`test_curve_refresh_preserves_selected_fits_and_sources` |
-| 同量纲不同单位、异量纲或缺单位的 PSD | 对比绝对谱，再切 Normalize to peak | 同量纲按系数平方换算后再转 dB。异量纲或单侧缺单位时旧谱置灰隐藏，归一化可比较形状。两侧均缺单位时原值叠加 | [test_b3_comparison_units.py](../tests/test_b3_comparison_units.py) · `test_psd_converts_power_before_display`、`test_incompatible_psd_hidden_until_normalized`、`test_matching_unspecified_or_custom_units_overlay_as_is` |
+| 已选 Current，另有 Leak (pA) 和两个未标注电流通道 | 重载、手选 μA 后往返切换、计算、导出 CSV，另试编辑导出图单位 | Curve Fit 和 Process 保留通道选择，未知单位保留手选值。拟合、电导数组与 CSV 对应原通道，可单独修改导出图的物理量和单位 | [test_b73_review.py](../tests/test_b73_review.py) · `test_fit_keeps_saved_channels`、`test_conductance_keeps_saved_channels`、`test_unknown_switch_keeps_manual_unit`、`test_fit_results_and_csv`、`test_conductance_results_and_csv`、`test_figure_units_are_editable_per_figure` |
+| 自定义后缀和带 µV 标注的电压 | 比较相同与不同标签，补 pA 或读取 H5 属性，再计算微伏输入的电导 | 标签只按原文匹配，标注后 PSD 峰值比为 1，属性不冲突。Process 电压系数为 10⁻⁶，得到 2 nS | [test_b73_review.py](../tests/test_b73_review.py) · `test_custom_label_is_only_for_comparison`、`test_equal_custom_labels_are_specified`、`test_process_voltage_microvolts` |
+| 同一信号以 nA 和无单位的千倍数值存储 | 补 pA，Refresh，再手改单位，右键导出保留谱 | PSD 峰值比 1，改为 nA 后为 10⁶；双侧缺单位提示。拟合和电导为 2 nS，固定结果按原单位导出，图轴同步标注 | [test_b73_units.py](../tests/test_b73_units.py) · `test_keep_refresh`、`test_unspecified`、`test_fit`、`test_process_and_export`、`test_histogram_state_refresh`、`test_snapshot_exports_survive_relabel`、`test_anonymous_channel_roles_and_stale_style` |
+| 同量纲不同单位、异量纲或缺单位的 PSD | 对比绝对谱，再切 Normalize to peak | 同量纲按系数平方换算后再转 dB。异量纲或单侧缺单位时旧谱置灰隐藏，归一化可比较形状。两侧均缺单位时提示并按原值叠加 | [test_b3_comparison_units.py](../tests/test_b3_comparison_units.py) · `test_psd_converts_power_before_display`、`test_incompatible_psd_hidden_until_normalized`、`test_matching_unspecified_or_custom_units_overlay_as_is` |
 | Histogram 已有可见游标 | 近线普通左拖，再按 Shift 左拖。切到拟合区选峰 | 普通近线拖动移动游标，Shift 优先选区。拟合区 Shift 选峰，同一拟合可在两视图查看和删除 | [test_b2_interactions.py](../tests/test_b2_interactions.py) · `test_histogram_cursor_priority`、`test_histogram_fit_selection_requires_shift`、`test_histogram_side_fit_and_analysis_share_table_and_deletion` |
 | 两平台合成记录，Histogram 已打开 | 改 bins、开关 KDE、Log X/Log Y；添加、选择、删除游标；拟合后导入 State Label 并导出 | 直方图计数与边界不变，KDE 唯一且数值有限；游标编号、颜色、面板与两视图一致；HMM 路径与导出一致 | [test_b6_histogram.py](../tests/test_b6_histogram.py) · `test_bins_kde_and_log_redraw_preserve_counts`、`test_cursor_list_selection_visibility_and_delete`、`test_fit_import_hmm_overlay_and_export` |
 | Histogram 已有拟合 | 将选区终点设为文件末尾（End、Position、Size、拖选四个入口），或超出总时长 | 高亮正常更新并清除旧拟合，选区包含最后一个采样点，超出部分截断到末尾 | [test_b6_histogram.py](../tests/test_b6_histogram.py) · `test_region_end_updates_highlight_and_clears_fits`、`test_region_end_includes_last_sample_from_controls` |
@@ -49,6 +60,7 @@
 
 | 准备条件 | 操作 | 预期结果 |
 |---|---|---|
+| 真屏，同一组 nA 与未标注 pA 的信号和 2 nS 线性 I–V | 先保留 nA 谱和拟合，再从提示条补 pA，Refresh，在 View → Channel Units… 复查，试选 (none) 并打开单位冲突和通用名样例 | 提示条不挡操作，文件单位只读，用户来源可见，清除后再次提示，冲突两种来源均可读，通用名注明仅限本文件。两谱重合，拟合自动选 pA 并显示 2 nS，手改 nA 后出现单位提示和 2000 nS |
 | 真屏、外接鼠标或触控板、Histogram 可见游标 | 在不同缩放比例和窗口尺寸下拖动，Shift 选区、右拖缩放、双击复位 | 不抢焦点、不误移动游标，能复位，标签与手势提示可读 |
 | 两份合成记录、并排打开分析窗口 | 切换文件并检查来源、横幅和 Refresh，调整窗口大小 | 用户能区分当前数据与旧快照，按钮、比较项和图轴不被截断 |
 | 含已知频率信号的 PSD，另有一条 I–V 拟合 | Shift 拖频带，复制 Curve Fit 结果到文本编辑器 | 频带和 RMS 单位可读，粘贴文本与屏幕 G 值及 nS 单位一致 |

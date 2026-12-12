@@ -14,6 +14,8 @@ class AnalysisSourceTitle:
             for i in range(combo.count()):
                 info = self.context.channels[combo.itemText(i)]
                 hint = "Visible in View" if info.visible else "Hidden in View"
+                if info.unit_hint:
+                    hint += f" · {info.unit_hint}"
                 combo.setItemData(i, hint, Qt.ItemDataRole.ToolTipRole)
         count = sum(info.visible for info in self.context.channels.values())
         self.channel_hint.setText(f"Defaults from View · {count} of {len(self.context.channels)} visible")

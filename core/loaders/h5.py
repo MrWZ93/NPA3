@@ -1,11 +1,19 @@
+import logging
 import os
 from datetime import datetime
 
 import h5py
 import numpy as np
 
+from core.data_context import FileUnit, H5Signals, normalize_unit, unit_from_channel_name
 from core.lda_recording import H5_SCHEMA, LdaRecording
 from .common import _is_time_channel
+
+
+def _text(value):
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", errors="replace")
+    return value.strip() if isinstance(value, str) else ""
 
 
 def _load_h5(self, file_path, max_data_channels=None):
@@ -28,15 +36,17 @@ def _load_h5(self, file_path, max_data_channels=None):
                 self.sampling_rate = rate
                 self._update_processors_sampling_rate()
                 self.file_info["Sampling Rate"] = f"{rate:.10g} Hz"
+        unloaded = []
         if h5file.attrs.get("npa_schema") == H5_SCHEMA:
-            recording, total = LdaRecording.from_h5(h5file, max_data_channels)
+            recording, total = LdaRecording.from_h5(h5file, max_data_channels, unloaded=unloaded)
             self.replace_data(recording)
             self.file_info.update({"Schema": H5_SCHEMA, "Channels": total,
                                    "XE observations": len(self.current_data.elapsed)})
-            return
+            return tuple(unloaded)
         
         # 加载主要数据集
-        self.replace_data({})
+        self.replace_data(H5Signals())
+        conflicts = []
         total_data_channels = 0
         loaded_data_channels = 0
         
@@ -49,14 +59,28 @@ def _load_h5(self, file_path, max_data_channels=None):
                     if not is_time:
                         total_data_channels += 1
                         if max_data_channels is not None and loaded_data_channels >= max_data_channels:
+                            unloaded.append(name)
                             return
                     # A failed selected dataset invalidates the whole load.
                     self.current_data[name] = obj[:]
+                    unit = _text(obj.attrs.get("unit_string"))
+                    suffix = unit_from_channel_name(name)
+                    origin = "user" if _text(obj.attrs.get("unit_source")) == "user" else "file"
+                    # A saved user decision resolves a mismatch without renaming the dataset.
+                    if origin == "file" and unit and suffix and normalize_unit(unit) != normalize_unit(suffix):
+                        conflicts.append(f"{name} vs {unit}")
+                        self.current_data.units[name] = FileUnit("", conflict=unit)
+                    elif unit:
+                        self.current_data.units[name] = FileUnit(unit, origin)
                     if not is_time:
                         loaded_data_channels += 1
 
         h5file.visititems(extract_datasets)
+        if conflicts:
+            self.file_info["Unit conflicts"] = ", ".join(conflicts)
+            logging.getLogger(__name__).warning("Conflicting H5 channel units ignored")
         if loaded_data_channels < total_data_channels:
             self.file_info["Loaded Channels"] = (
                 f"{loaded_data_channels} of {total_data_channels} data channels"
             )
+        return tuple(unloaded)

@@ -31,6 +31,8 @@ class BasePlot(FigureCanvas):
     # 高亮区域变化后发出 (起始时间, 结束时间)，用于同步左侧 Start / End 输入框
     highlight_changed = pyqtSignal(float, float)
     
+    amplitude_label = "Amplitude"
+
     def __init__(self, parent=None, width=8, height=6, dpi=100):
         self.fig = Figure(figsize=(width, height), dpi=dpi)
         super(BasePlot, self).__init__(self.fig)
@@ -110,9 +112,9 @@ class BasePlot(FigureCanvas):
         self.ax3.set_title("Histogram", fontsize=10, pad=2)
         
         self.ax1.set_xlabel("Time (s)", fontsize=9, labelpad=1)
-        self.ax1.set_ylabel("Amplitude", fontsize=9, labelpad=2, rotation=90)
+        self.ax1.set_ylabel(self.amplitude_label, fontsize=9, labelpad=2, rotation=90)
         self.ax2.set_xlabel("Time (s)", fontsize=9, labelpad=1)
-        self.ax2.set_ylabel("Amplitude", fontsize=9, labelpad=2, rotation=90)
+        self.ax2.set_ylabel(self.amplitude_label, fontsize=9, labelpad=2, rotation=90)
         self.ax3.set_xlabel("Count", fontsize=9, labelpad=1)
         
         # 减小刻度大小
@@ -205,9 +207,9 @@ class BasePlot(FigureCanvas):
         self.ax3.set_title("Histogram", fontsize=10, pad=2)
         
         self.ax1.set_xlabel("Time (s)", fontsize=9, labelpad=1)
-        self.ax1.set_ylabel("Amplitude", fontsize=9, labelpad=2, rotation=90)
+        self.ax1.set_ylabel(self.amplitude_label, fontsize=9, labelpad=2, rotation=90)
         self.ax2.set_xlabel("Time (s)", fontsize=9, labelpad=1)
-        self.ax2.set_ylabel("Amplitude", fontsize=9, labelpad=2, rotation=90)
+        self.ax2.set_ylabel(self.amplitude_label, fontsize=9, labelpad=2, rotation=90)
         self.ax3.set_xlabel("Count", fontsize=9, labelpad=1)
         
         self.ax1.tick_params(labelsize=8, pad=1)
@@ -298,7 +300,7 @@ class BasePlot(FigureCanvas):
             self.ax2.set_title("Highlighted Region", fontsize=10, pad=2)
             self.ax3.set_title("Histogram", fontsize=10, pad=2)
             self.ax2.set_xlabel("Time (s)", fontsize=9, labelpad=1)
-            self.ax2.set_ylabel("Amplitude", fontsize=9, labelpad=2, rotation=90)
+            self.ax2.set_ylabel(self.amplitude_label, fontsize=9, labelpad=2, rotation=90)
             self.ax3.set_xlabel("Count", fontsize=9, labelpad=1)
             self.ax2.tick_params(labelsize=8, pad=1)
             self.ax3.tick_params(labelsize=8, pad=1, labelleft=False)

@@ -94,7 +94,7 @@ def test_image_viewer_zoom_adjustments_and_pixel_readout():
     viewer.close()
 
 
-def test_main_window_image_and_timeseries_mode_switching(tmp_path, monkeypatch, isolated_user_data):
+def test_main_window_image_and_timeseries_mode_switching(tmp_path, monkeypatch, isolated_user_data, wait_for_background):
     import h5py
     from PIL import Image, TiffImagePlugin
     from PyQt6.QtWidgets import QMessageBox
@@ -161,6 +161,7 @@ Gain: 1.20x</Description>
         if window.file_list.item(i).text() == "trace.csv"
     )
     window.on_file_selected(csv_item)
+    wait_for_background(window)
     assert window.center_stack.currentIndex() == 0
     assert window.header_stack.currentIndex() == 0
     assert window.tabs.isTabEnabled(1) is True
@@ -175,6 +176,7 @@ Gain: 1.20x</Description>
         if window.file_list.item(i).text() == "lipid.tif"
     )
     window.on_file_selected(tif_item)
+    wait_for_background(window)
     assert window.center_stack.currentIndex() == 1
     assert window.header_stack.currentIndex() == 1
     assert window.tabs.currentIndex() == 0
@@ -196,6 +198,7 @@ Gain: 1.20x</Description>
         if window.file_list.item(i).text() == "broken.png"
     )
     window.on_file_selected(bad_item)
+    wait_for_background(window)
     assert len(warnings) == 1
     assert window.current_file_path == str(tif_path)
     assert window.center_stack.currentIndex() == 1
@@ -204,6 +207,7 @@ Gain: 1.20x</Description>
     proc_item = window.processed_files_widget.files_list.item(0)
     window.processed_files_widget.files_list.setCurrentItem(proc_item)
     window.on_processed_file_selected(proc_item)
+    wait_for_background(window)
     assert window.center_stack.currentIndex() == 0
     assert window.header_stack.currentIndex() == 0
     assert window.tabs.isTabEnabled(1) is True

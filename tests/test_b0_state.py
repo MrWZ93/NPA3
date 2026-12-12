@@ -259,7 +259,7 @@ def test_window_invalid_state_falls_back(isolated_user_data, bad, monkeypatch):
     window.close()
 
 
-def test_saved_channel_fallback_and_explicit_preference_priority(isolated_user_data, write_lda):
+def test_saved_channel_fallback_and_explicit_preference_priority(isolated_user_data, write_lda, wait_for_background):
     from utils.config_manager import ConfigManager
     from gui.main_window import FileExplorerApp
     app = QApplication.instance() or QApplication([])
@@ -269,11 +269,13 @@ def test_saved_channel_fallback_and_explicit_preference_priority(isolated_user_d
     path = write_lda(isolated_user_data.work / 'recording.tdms')['path']
     window = FileExplorerApp()
     assert window._load_timeseries_file(path)
+    wait_for_background(window)
     assert window.visualizer.visible_channels == [i]
     window.close()
     ConfigManager().save_config({'visible_channels': [v]})
     window = FileExplorerApp()
     assert window._load_timeseries_file(path)
+    wait_for_background(window)
     assert window.visualizer.visible_channels == [v]
     window.close()
 
@@ -312,7 +314,7 @@ def test_notes_bad_legacy_index_preserves_note_files(isolated_user_data):
     assert (isolated_user_data.notes_dir / 'notes_index.json').read_text() == '{broken'
 
 
-def test_left_load_cancels_pending_right_load(isolated_user_data, monkeypatch):
+def test_left_load_cancels_pending_right_load(isolated_user_data, monkeypatch, wait_for_background):
     from gui.main_window import FileExplorerApp
     from PyQt6.QtWidgets import QListWidgetItem
     app = QApplication.instance() or QApplication([])
@@ -329,6 +331,7 @@ def test_left_load_cancels_pending_right_load(isolated_user_data, monkeypatch):
     left = QListWidgetItem('left.csv')
     left.setData(Qt.ItemDataRole.UserRole, left_path)
     window.on_file_selected(left)
+    wait_for_background(window)
     QTest.qWait(QApplication.doubleClickInterval() + 100)
     assert loaded == [left_path]
     window.close()
@@ -415,15 +418,19 @@ def test_corrupt_config_backup_failure_does_not_overwrite(isolated_user_data, mo
     assert path.read_bytes() == b'{broken'
 
 
-def test_direct_timeseries_load_cancels_pending_right_load(monkeypatch):
+def test_direct_timeseries_load_cancels_pending_right_load(monkeypatch, wait_for_background):
     from gui.main_window import FileExplorerApp
+    from core.data_processor import FileDataProcessor
+    from PyQt6.QtWidgets import QMessageBox
     app = QApplication.instance() or QApplication([])
     window = FileExplorerApp()
     widget = window.processed_files_widget
     widget.add_file('/unused/a.h5')
     widget.files_list.itemClicked.emit(widget.files_list.item(0))
-    monkeypatch.setattr(window.data_processor, 'load_file', lambda path: (False, None, {}))
+    monkeypatch.setattr(FileDataProcessor, 'load_file', lambda self, path: (False, None, {}))
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *args: None)
     window._load_timeseries_file('/unused/b.h5', is_processed=True)
+    wait_for_background(window)
     assert not widget._click_timer.isActive()
     assert widget._pending_item is None
     window.close()

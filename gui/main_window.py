@@ -6,6 +6,7 @@
 
 import os
 import sys
+import subprocess
 import numpy as np
 
 from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
@@ -17,8 +18,9 @@ from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
 from PyQt6.QtGui import QFont, QIcon, QAction, QPainter, QPixmap, QColor, QPen, QKeySequence, QShortcut
 # 导入样式
 from gui.styles import app_style, main_window_style, STATUS_BAR_STYLE, StyleHelper, COLORS, UI
-from gui import APP_NAME, APP_VERSION
-from PyQt6.QtCore import Qt, QDir, QSize, QFileInfo, QTimer, QPointF
+from gui import APP_VERSION, APP_STAGE
+from PyQt6.QtCore import Qt, QDir, QSize, QFileInfo, QTimer, QPointF, pyqtSignal, QEvent
+from gui.background_job import BackgroundJob
 
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
@@ -57,11 +59,35 @@ logging.basicConfig(level=logging.INFO,
 
 
 
+def _detect_release_branch():
+    """Best-effort startup probe, independent of the launch working directory."""
+    try:
+        result = subprocess.run(
+            ['git', 'rev-parse', '--abbrev-ref', 'HEAD'],
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            capture_output=True, text=True, timeout=1,
+        )
+        if result.returncode != 0:
+            return None
+        branch = result.stdout.strip()
+        return branch if branch and branch != 'HEAD' else None
+    except Exception:
+        return None
+
+
 class FileExplorerApp(QMainWindow):
     """主应用窗口"""
+    load_finished = pyqtSignal(str, bool)
+    processing_finished = pyqtSignal(str, bool)
+
     def closeEvent(self, event):
         """Window closing event - save configuration and clean up threads"""
         self.processed_files_widget.cancel_pending_load()
+        if self._job is not None:
+            self._close_pending = True
+            self.statusBar.showMessage("正在等待后台任务结束后关闭…")
+            event.ignore()
+            return
         # Save window size
         self.config_manager.update_config('window_size', [self.width(), self.height()])
         
@@ -117,6 +143,9 @@ class FileExplorerApp(QMainWindow):
         
     def __init__(self):
         super(FileExplorerApp, self).__init__()
+        self._job = None
+        self._close_pending = False
+        self.setAcceptDrops(True)
         
         # 创建配置管理器
         self.config_manager = ConfigManager()
@@ -190,6 +219,7 @@ class FileExplorerApp(QMainWindow):
         # 文件列表
         self.file_list = QListWidget()
         self.file_list.itemClicked.connect(self.on_file_selected)
+        self.file_list.installEventFilter(self)
         self.file_list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
         self.file_list.setMinimumWidth(180)
         self.file_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -378,7 +408,17 @@ class FileExplorerApp(QMainWindow):
         self.statusBar.setSizeGripEnabled(False)
         
         # 状态栏右侧固定显示版本
-        version_label = QLabel(f"{APP_NAME} v{APP_VERSION}")
+        branch = _detect_release_branch()
+        version_text = f"NPA v{APP_VERSION}"
+        if branch == 'stable':
+            version_text += f" · 稳定版 {APP_STAGE}"
+        elif branch:
+            version_text += f" · 测试版 {APP_STAGE}"
+        else:
+            version_text += f" · {APP_STAGE}"
+        version_label = QLabel(version_text)
+        if branch and branch != 'stable':
+            version_label.setStyleSheet(f"color: {COLORS['warning']};")
         self.statusBar.addPermanentWidget(version_label)
         
         self.statusBar.showMessage("Ready")
@@ -396,6 +436,70 @@ class FileExplorerApp(QMainWindow):
         channels = self._saved_visible_channels()
         self.visualizer.visible_channels = channels.copy()
         self.viz_controls_tab.selected_channels = channels.copy()
+        file_menu = self.menuBar().addMenu("File")
+        self.recent_folders_menu = file_menu.addMenu("Recent Folders")
+        self._refresh_recent_folders()
+
+    def eventFilter(self, watched, event):
+        if (watched is self.file_list and event.type() == QEvent.Type.KeyPress
+                and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)):
+            item = self.file_list.currentItem()
+            if item is not None:
+                self.on_file_selected(item)
+            return True
+        return super().eventFilter(watched, event)
+
+    @staticmethod
+    def _drop_path(mime):
+        # A drop is one request: choose the first supported local file.
+        for url in mime.urls():
+            if url.isLocalFile():
+                path = url.toLocalFile()
+                if (os.path.isfile(path) and
+                        (is_image_file(path) or os.path.splitext(path)[1].lower() in DATA_EXTENSIONS)):
+                    return path
+        return None
+
+    def dragEnterEvent(self, event):
+        if self._drop_path(event.mimeData()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        self.processed_files_widget.cancel_pending_load()
+        path = self._drop_path(event.mimeData())
+        if path:
+            event.acceptProposedAction()
+            if is_image_file(path):
+                self._start_file_load(path, image=True)
+            else:
+                self._load_timeseries_file(path)
+
+    def _refresh_recent_folders(self):
+        if not hasattr(self, 'recent_folders_menu'):
+            return
+        self.recent_folders_menu.clear()
+        for folder in self.config_manager.get_recent_folders():
+            action = self.recent_folders_menu.addAction(folder)
+            action.triggered.connect(lambda checked=False, path=folder: self._open_recent_folder(path))
+        self.recent_folders_menu.addSeparator()
+        self.recent_folders_menu.addAction("Clear Recent Folders", self._clear_recent_folders)
+
+    def _clear_recent_folders(self):
+        self.config_manager.update_config('recent_folders', [])
+        self._refresh_recent_folders()
+
+    def _open_recent_folder(self, folder):
+        self.processed_files_widget.cancel_pending_load()
+        if self._busy():
+            return
+        if not os.path.isdir(folder):
+            QMessageBox.warning(self, "Error", f"Folder no longer exists: {folder}")
+            return
+        self.current_folder = folder
+        self.folder_path.setText(folder)
+        self.load_folder_contents(folder)
+        self.scan_processed_files()
+        self.statusBar.showMessage(f"Browsing folder: {folder}")
 
     def _restored_window_size(self):
         size = self._saved_sizes('window_size', 2, allow_zero=False)
@@ -733,7 +837,9 @@ class FileExplorerApp(QMainWindow):
                 # 如果这是需要高亮的项目，选中它
                 if highlight_path and file_path == highlight_path:
                     self.file_list.setCurrentItem(list_item)
-                
+
+            self.config_manager.add_recent_folder(os.path.abspath(folder_path))
+            self._refresh_recent_folders()
         except Exception as e:
             QMessageBox.warning(self, "Error", f"Failed to load folder contents: {str(e)}")
 
@@ -789,6 +895,9 @@ class FileExplorerApp(QMainWindow):
     
     def browse_folder(self):
         """浏览并选择文件夹"""
+        self.processed_files_widget.cancel_pending_load()
+        if self._busy():
+            return
         folder = QFileDialog.getExistingDirectory(self, "Select Folder", self.current_folder)
         
         if folder:  # 如果用户没有取消对话框
@@ -850,6 +959,8 @@ class FileExplorerApp(QMainWindow):
         item_path = item.data(Qt.ItemDataRole.UserRole)
         
         if os.path.isdir(item_path):
+            if self._busy():
+                return
             # 记录导航历史：从当前文件夹进入了哪个子文件夹
             parent_folder = self.current_folder
             
@@ -872,37 +983,110 @@ class FileExplorerApp(QMainWindow):
             ext = os.path.splitext(file_path)[1].lower()
 
             if is_image_file(file_path):
-                success, image_data, info = load_image(file_path)
-                if not success:
-                    QMessageBox.warning(self, "Error", f"Cannot load image: {info.get('Error', 'Unknown error')}")
-                    return
-
-                self.current_file_path = file_path
-                self.processed_data = None
-                self.data_processor.current_data = None
-                self.visualizer.data = None
-                self.visualizer.original_data = None
-                self.visualizer.current_time_axis = None
-
-                self._set_view_mode("image")
-                self.image_viewer.set_image(image_data, title=os.path.basename(file_path))
-                self.details_tab.update_info(info)
-                self.notes_tab.load_file_note(file_path)
-                self.statusBar.showMessage(
-                    f"Loaded image: {os.path.basename(file_path)} ({image_data.width}×{image_data.height})"
-                )
+                self._start_file_load(file_path, image=True)
             elif ext in DATA_EXTENSIONS:
                 self._load_timeseries_file(file_path, is_processed=False)
 
-    def _load_timeseries_file(self, file_path, is_processed=False):
-        """加载并绘制时序数据文件（原始数据或右侧已处理 .h5 文件）"""
-        self.processed_files_widget.cancel_pending_load()
-        success, data, info = self.data_processor.load_file(file_path)
-        if not success:
-            if not is_processed:
-                QMessageBox.warning(self, "Error", f"Cannot load file: {info.get('Error', 'Unknown error')}")
+    def _busy(self):
+        if self._job is None:
             return False
+        self.statusBar.showMessage("忙碌：正在执行后台任务，已忽略新请求")
+        return True
 
+    def _start_job(self, kind, work, apply, message, path=None):
+        if self._busy():
+            return False
+        job = BackgroundJob(work, self)
+        self._job = job
+        self._job_context = (kind, apply, path)
+        self._busy_controls = [
+            (control, control.isEnabled()) for control in (
+                self.processing_tab, self.viz_controls_tab.sampling_rate_input,
+                self.viz_controls_tab.limit_channels_check)]
+        for control, _ in self._busy_controls:
+            control.setEnabled(False)
+        self.setCursor(Qt.CursorShape.BusyCursor)
+        self.statusBar.showMessage(message)
+        job.finished.connect(self._finish_job, Qt.ConnectionType.QueuedConnection)
+        job.start()
+        return True
+
+    def _finish_job(self):
+        job = self._job
+        kind, apply, path = self._job_context
+        job.wait()  # run has returned; synchronize native thread cleanup too.
+        success = False
+        try:
+            if not self._close_pending:
+                if job.error is not None:
+                    raise RuntimeError(job.error)
+                self.unsetCursor()
+                success = apply(job.result)
+        except Exception as exc:
+            self.statusBar.showMessage(f"任务失败: {exc}")
+            QMessageBox.warning(self, "Error", str(exc))
+        finally:
+            self.unsetCursor()
+            for control, enabled in self._busy_controls:
+                control.setEnabled(enabled)
+            self._job = None
+            self._job_context = None
+            job.deleteLater()
+            if kind == "load":
+                self.load_finished.emit(path, success)
+            else:
+                self.processing_finished.emit(kind, success)
+            if self._close_pending:
+                self._close_pending = False
+                self.close()
+
+    def _start_file_load(self, file_path, is_processed=False, image=False):
+        # Cancel BEFORE rejecting: ignored requests also supersede pending clicks.
+        self.processed_files_widget.cancel_pending_load()
+        if self._busy():
+            return False
+        processor = FileDataProcessor()
+        processor.max_data_channels = self.data_processor.max_data_channels
+        # Legacy files without rate metadata retained the previous rate.
+        processor.sampling_rate = self.data_processor.sampling_rate
+        processor._update_processors_sampling_rate()
+
+        def work():
+            return load_image(file_path) if image else processor.load_file(file_path)
+
+        def apply(result):
+            success, data, info = result
+            if not success:
+                raise RuntimeError(f"Cannot load file: {info.get('Error', 'Unknown error')}")
+            if image:
+                self._apply_image(file_path, data, info)
+            else:
+                self.data_processor = processor
+                self._apply_timeseries(file_path, data, info, is_processed)
+            return True
+
+        return self._start_job("load", work, apply,
+                               f"正在加载 {os.path.basename(file_path)}…", file_path)
+
+    def _apply_image(self, file_path, image_data, info):
+        self.current_file_path = file_path
+        self.processed_data = None
+        self.data_processor.current_data = None
+        self.visualizer.data = None
+        self.visualizer.original_data = None
+        self.visualizer.current_time_axis = None
+        self._set_view_mode("image")
+        self.image_viewer.set_image(image_data, title=os.path.basename(file_path))
+        self.details_tab.update_info(info)
+        self.notes_tab.load_file_note(file_path)
+        self.statusBar.showMessage(
+            f"Loaded image: {os.path.basename(file_path)} ({image_data.width}×{image_data.height})")
+
+    def _load_timeseries_file(self, file_path, is_processed=False):
+        """True means accepted; load_finished reports completion on the GUI thread."""
+        return self._start_file_load(file_path, is_processed)
+
+    def _apply_timeseries(self, file_path, data, info, is_processed):
         self.current_file_path = file_path
         self._current_is_processed = bool(is_processed)
         self._set_view_mode("timeseries")
@@ -950,10 +1134,8 @@ class FileExplorerApp(QMainWindow):
         self.update_channel_selector(data)
 
         if not is_processed:
-            QTimer.singleShot(1000, lambda: self.statusBar.showMessage(
-                "Tip: You can select a specific channel for processing in the Data Processing tab", 5000))
             self.notes_tab.load_file_note(file_path)
-            self.statusBar.showMessage(f"Loaded file: {os.path.basename(file_path)}")
+        self.statusBar.showMessage(f"Loaded file: {os.path.basename(file_path)}")
         return True
     
     def configure_subplot_heights(self):
@@ -1048,42 +1230,16 @@ class FileExplorerApp(QMainWindow):
             self._load_timeseries_file(file_path, is_processed=True)
     
     def process_data(self):
-        """处理数据"""
-        if not self.current_file_path:
-            QMessageBox.warning(self, "Error", "Please select a file first")
-            return
-        
-        operation = self.processing_tab.current_operation
-        if not operation:
-            QMessageBox.warning(self, "Error", "Please select a processing operation")
-            return
-        
-        params = self.processing_tab.get_parameters()
-        if params is None:
-            QMessageBox.warning(self, "Error", "Invalid parameters")
-            return
-        
-        # Add current sampling rate to params
-        params["sampling_rate"] = self.viz_controls_tab.sampling_rate_input.value()
-        
-        # 获取当前可视化的时间轴，传递给数据处理器
-        current_time_axis = None
-        if hasattr(self.visualizer, 'get_current_time_axis'):
-            current_time_axis = self.visualizer.get_current_time_axis()
-            if current_time_axis is not None:
-                print(f"**MAIN_WINDOW**: Passing time axis to processor, range: {np.min(current_time_axis):.3f}s to {np.max(current_time_axis):.3f}s")
-            else:
-                print(f"**MAIN_WINDOW**: No time axis available from visualizer")
-        
-        success, processed_data, message = self.data_processor.process_data(operation, params, current_time_axis)
-        
-        if success:
-            self._apply_processed_result(operation, processed_data, message, show_info_dialog=True)
-        else:
-            QMessageBox.warning(self, "Error", message)
+        """Capture UI inputs on the GUI thread, calculate in the worker."""
+        return self._start_processing(preview=False)
 
     def preview_filter_comparison(self):
         """预览并对比滤波前后的差异（弹出 FilterComparisonDialog）"""
+        return self._start_processing(preview=True)
+
+    def _start_processing(self, preview):
+        if self._busy():
+            return False
         if not self.current_file_path or self.data_processor.current_data is None:
             QMessageBox.warning(self, "Error", "Please select and load a file first")
             return
@@ -1105,23 +1261,33 @@ class FileExplorerApp(QMainWindow):
             current_time_axis = self.visualizer.get_current_time_axis()
             
         raw_data = self.data_processor.current_data
-        
-        success, processed_data, message = self.data_processor.process_data(operation, params, current_time_axis)
-        if not success:
-            QMessageBox.warning(self, "Error", f"Processing error: {message}")
-            return
-            
-        from gui.components.filter_comparison_dialog import FilterComparisonDialog
-        dialog = FilterComparisonDialog(
-            original_data=raw_data,
-            filtered_data=processed_data,
-            sampling_rate=params["sampling_rate"],
-            time_axis=current_time_axis,
-            parent=self
-        )
-        if dialog.exec():
-            # 用户点击了 "Apply to Data"
+        # Own algorithm instances; input arrays are shared for read-only use.
+        processor = FileDataProcessor()
+        processor.current_data = raw_data
+        processor.sampling_rate = self.data_processor.sampling_rate
+        processor._update_processors_sampling_rate()
+
+        def work():
+            return processor.process_data(operation, params, current_time_axis)
+
+        def apply(result):
+            success, processed_data, message = result
+            if not success:
+                raise RuntimeError(message)
+            if preview:
+                from gui.components.filter_comparison_dialog import FilterComparisonDialog
+                dialog = FilterComparisonDialog(
+                    original_data=raw_data, filtered_data=processed_data,
+                    sampling_rate=params["sampling_rate"], time_axis=current_time_axis,
+                    parent=self)
+                self.statusBar.showMessage("Preview ready")
+                if not dialog.exec():
+                    return True
             self._apply_processed_result(operation, processed_data, message, show_info_dialog=False)
+            return True
+
+        kind = "preview" if preview else "process"
+        return self._start_job(kind, work, apply, "正在预览…" if preview else "正在处理…")
 
     def _apply_processed_result(self, operation, processed_data, message, show_info_dialog=True):
         """应用处理结果到主窗口和可视化器"""
@@ -1157,9 +1323,6 @@ class FileExplorerApp(QMainWindow):
         
         self.update_channel_selector(processed_data)
         
-        if show_info_dialog:
-            QMessageBox.information(self, "Success", message if message == "处理成功" else "Processing successful")
-            
         if operation == "Conductance":
             self.statusBar.showMessage(message)
         else:
@@ -1173,6 +1336,8 @@ class FileExplorerApp(QMainWindow):
     
     def save_processed_data(self):
         """保存处理后数据"""
+        if self._busy():
+            return
         if self.processed_data is None:
             QMessageBox.warning(self, "Error", "No processed data to save")
             return
@@ -1184,19 +1349,12 @@ class FileExplorerApp(QMainWindow):
         filename = self.processing_tab.get_output_filename()
 
         if not filename:
-            # 输入框为空：自动生成建议名并填入 UI，让用户确认后再点一次
+            # Fill the suggested name and continue this same save operation.
             file_count = len([f for f in os.listdir(default_dir)
                               if f.startswith("proc_") and f.endswith(".h5")])
             suggested = f"proc_{file_count:04d}"
             self.processing_tab.set_default_filename(suggested)
-            QMessageBox.information(
-                self,
-                "File Name Required",
-                f"A default file name \"{suggested}\" has been filled in.\n"
-                "You can change it in the \"Output File Name\" field in the\n"
-                "Process tab, then click Save Results again."
-            )
-            return
+            filename = suggested
 
         # 确保文件名没有扩展名冲突
         if filename.endswith(".h5"):
@@ -1229,8 +1387,6 @@ class FileExplorerApp(QMainWindow):
             self.processed_data, save_path)
 
         if success:
-            QMessageBox.information(self, "Success", "Data saved successfully")
-
             # 添加到处理后文件列表
             self.processed_files_widget.add_file(save_path)
 
@@ -1258,6 +1414,8 @@ class FileExplorerApp(QMainWindow):
             
     def open_psd_analyzer(self):
         """打开PSD分析器"""
+        if self._busy():
+            return
         sampling_rate = self.viz_controls_tab.sampling_rate_input.value()
         
         if self.visualizer.data is not None:
@@ -1398,6 +1556,8 @@ class FileExplorerApp(QMainWindow):
     
     def open_curve_fitter(self):
         """打开曲线拟合工具"""
+        if self._busy():
+            return
         # 创建拟合对话框（不强制要求已加载数据——用户可通过文件浏览器选择文件）
         dialog = SimpleFitterDialog(self, initial_folder=self.current_folder)
         
@@ -1410,6 +1570,8 @@ class FileExplorerApp(QMainWindow):
         
     def open_spikes_detector(self):
         """打开峰值检测器"""
+        if self._busy():
+            return
         # 检查是否有加载的数据
         if not hasattr(self.visualizer, 'data') or self.visualizer.data is None:
             QMessageBox.warning(self, "Error", "Please load data first")
@@ -1472,6 +1634,8 @@ class FileExplorerApp(QMainWindow):
     
     def open_histogram(self):
         """打开直方图分析工具"""
+        if self._busy():
+            return
         # 检查是否有加载的数据
         if not hasattr(self.visualizer, 'data') or self.visualizer.data is None:
             QMessageBox.warning(self, "Error", "Please load data first")

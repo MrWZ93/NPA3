@@ -575,6 +575,7 @@ def test_main_window_routes_lda_files_to_the_new_window(app, lda, tmp_path, monk
 
     opened = []
     fake = type("Fake", (), {})()
+    fake._busy = lambda: False
     fake.visualizer = type("V", (), {"data": {"x": np.zeros(3)}})()
     fake.current_file_path = lda["path"]
     fake._open_spikes_workbench = lambda path: opened.append(("new", path))

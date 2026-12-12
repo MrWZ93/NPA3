@@ -15,6 +15,21 @@ import numpy as np
 import pytest
 
 
+@pytest.fixture
+def wait_for_background():
+    """Wait for the main-thread completion slot, not just the worker thread."""
+    import time
+    from PyQt6.QtTest import QTest
+
+    def wait(window):
+        deadline = time.monotonic() + 10
+        while window._job is not None and time.monotonic() < deadline:
+            QTest.qWait(10)
+        assert window._job is None, 'Background task did not complete'
+
+    return wait
+
+
 def pytest_configure(config):
     """Protect collection/module fixtures too, before application imports run."""
     config._npa_sandbox = tempfile.TemporaryDirectory(prefix='npa-pytest-')

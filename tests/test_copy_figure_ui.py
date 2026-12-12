@@ -147,7 +147,7 @@ def test_copy_figure_dialog_preview_export_and_copy(tmp_path, monkeypatch):
     dlg.close()
 
 
-def test_main_window_copy_figure_integration(tmp_path, monkeypatch, isolated_user_data):
+def test_main_window_copy_figure_integration(tmp_path, monkeypatch, isolated_user_data, wait_for_background):
     import io
     from PIL import Image
     from PyQt6.QtGui import QShortcut
@@ -199,6 +199,7 @@ def test_main_window_copy_figure_integration(tmp_path, monkeypatch, isolated_use
         if window.file_list.item(i).text() == "trace.csv"
     )
     window.on_file_selected(csv_item)
+    wait_for_background(window)
     assert window.figure_style_btn.isEnabled() is True
     assert window.copy_figure_btn.isEnabled() is True
 
@@ -224,6 +225,7 @@ def test_main_window_copy_figure_integration(tmp_path, monkeypatch, isolated_use
         if window.file_list.item(i).text() == "cell.tif"
     )
     window.on_file_selected(tif_item)
+    wait_for_background(window)
     assert window.figure_style_btn.isEnabled() is False
     assert window.copy_figure_btn.isEnabled() is True
     assert "curve" in window.figure_style_btn.toolTip().lower()
@@ -241,6 +243,7 @@ def test_main_window_copy_figure_integration(tmp_path, monkeypatch, isolated_use
 
     # 4. Switching back to timeseries re-enables Figure Style and dialog persists settings
     window.on_file_selected(csv_item)
+    wait_for_background(window)
     assert window.figure_style_btn.isEnabled() is True
 
     def fake_exec(dlg_self):

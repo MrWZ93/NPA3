@@ -100,7 +100,7 @@ def test_hidden_stage_survives_processing_and_h5(tmp_path):
     np.testing.assert_allclose(shifted.elapsed, [.007, .044])
 
 
-def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolated_user_data):
+def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolated_user_data, wait_for_background):
     from matplotlib import pyplot as plt
     from PyQt6.QtWidgets import QApplication
     from core.figure_exporter import extract_visible_slices, render_publication_figure, FigureExportConfig
@@ -116,6 +116,7 @@ def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolate
     window = FileExplorerApp()
     tab, viz = window.viz_controls_tab, window.visualizer
     assert window._load_timeseries_file(path)
+    wait_for_background(window)
     assert tab.available_channels == [V, I, MOTOR, PIEZO]
     assert viz.visible_channels == [V, I]
     assert len(viz.axes) == 2
@@ -153,6 +154,7 @@ def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolate
                                             properties={"wf_increment": .001})
                               for name in ("Voltage", "Current")])
     assert window._load_timeseries_file(str(legacy))
+    wait_for_background(window)
     assert viz.visible_channels == ["Untitled/Voltage", "Untitled/Current"]
     assert not isinstance(viz.original_data, LdaRecording)
     fitter.set_data(viz.original_data)
@@ -160,9 +162,11 @@ def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolate
     assert pt.param_widgets["voltage_gain"].value() == 10
     no_xe = write_recording(tmp_path / "without_stage.tdms", axes=())
     assert window._load_timeseries_file(no_xe)
+    wait_for_background(window)
     assert viz.visible_channels == tab.selected_channels == [I]
     next_path = write_recording(tmp_path / "next.tdms")
     assert window._load_timeseries_file(next_path)
+    wait_for_background(window)
     assert viz.visible_channels == tab.selected_channels == [I, PIEZO]
 
     # Remember an edit even when the user moves straight to another file.
@@ -170,20 +174,26 @@ def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolate
         item = tab.channel_list.item(j)
         item.setSelected(item.text() in (V, I, MOTOR))
     assert window._load_timeseries_file(no_xe)
+    wait_for_background(window)
     assert tab.selected_channels == [V, I]
     assert window._load_timeseries_file(path)
+    wait_for_background(window)
     assert viz.visible_channels == tab.selected_channels == [V, I, MOTOR]
     output = str(tmp_path / "processed.h5")
     assert window.data_processor.save_processed_data(viz.original_data, output)[0]
     assert window._load_timeseries_file(output, is_processed=True)
+    wait_for_background(window)
     assert viz.visible_channels == tab.selected_channels == [V, I, MOTOR]
     tab.limit_channels_check.setChecked(False)
+    wait_for_background(window)
     assert viz.visible_channels == tab.selected_channels == [V, I, MOTOR]
     assert window._load_timeseries_file(no_xe)
+    wait_for_background(window)
     fitter.close()
     window.close()
     restored = FileExplorerApp()
     assert restored._load_timeseries_file(path)
+    wait_for_background(restored)
     assert restored.visualizer.visible_channels == [V, I, MOTOR]
     tab = restored.viz_controls_tab
     for j in range(tab.channel_list.count()):
@@ -191,8 +201,10 @@ def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolate
         item.setSelected(item.text() == MOTOR)
     tab.apply_channel_button.click()
     assert restored._load_timeseries_file(no_xe)
+    wait_for_background(restored)
     assert restored.visualizer.visible_channels == [V, I]
     assert restored._load_timeseries_file(path)
+    wait_for_background(restored)
     assert restored.visualizer.visible_channels == tab.selected_channels == [MOTOR]
     restored.close()
     app.processEvents()

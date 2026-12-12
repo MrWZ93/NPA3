@@ -65,12 +65,14 @@ class ConfigManager:
         try:
             if not os.path.exists(self.config_file):
                 # 创建默认配置
+                self._needs_corrupt_backup = False
                 return self.save_config(deepcopy(DEFAULT_CONFIG))
             
             with open(self.config_file, 'r') as f:
                 value = json.load(f)
                 if not isinstance(value, dict):
                     raise ValueError('Configuration must be a JSON object')
+                self._needs_corrupt_backup = False
                 return value
                 
         except Exception as e:
@@ -112,8 +114,7 @@ class ConfigManager:
     def add_recent_folder(self, folder_path):
         """添加最近使用的文件夹"""
         self.config = self.load_config()
-        if 'recent_folders' not in self.config:
-            self.config['recent_folders'] = []
+        self.config['recent_folders'] = self.get_recent_folders()
         
         # 如果已在列表中，则移除旧的条目
         if folder_path in self.config['recent_folders']:
@@ -129,7 +130,10 @@ class ConfigManager:
     
     def get_recent_folders(self):
         """获取最近使用的文件夹列表"""
-        return self.config.get('recent_folders', [])
+        folders = self.config.get('recent_folders', [])
+        if not isinstance(folders, list):
+            return []
+        return [folder for folder in folders if isinstance(folder, str) and folder]
 
 
 # ---------------------------------------------------------------------------

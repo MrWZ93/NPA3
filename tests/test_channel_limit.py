@@ -110,7 +110,7 @@ def test_abf_loads_only_first_two_channels_by_default(tmp_path, monkeypatch):
     assert list(data_all.keys()) == ["Channel 1", "Channel 2", "Channel 3", "Channel 4"]
 
 
-def test_main_window_limit_two_channels_toggle(tmp_path, monkeypatch, isolated_user_data):
+def test_main_window_limit_two_channels_toggle(tmp_path, monkeypatch, isolated_user_data, wait_for_background):
     from PyQt6.QtWidgets import QApplication
     from gui.main_window import FileExplorerApp
 
@@ -137,10 +137,12 @@ def test_main_window_limit_two_channels_toggle(tmp_path, monkeypatch, isolated_u
         if window.file_list.item(i).text() == "three_ch.csv"
     )
     window.on_file_selected(item)
+    wait_for_background(window)
     assert set(window.data_processor.current_data.keys()) == {"Time", "Voltage", "Current"}
 
     # Uncheck -> reloads all channels
     window.viz_controls_tab.limit_channels_check.setChecked(False)
+    wait_for_background(window)
     app.processEvents()
     assert set(window.data_processor.current_data.keys()) == {"Time", "Voltage", "Current", "Aux"}
     assert "Aux" in window.visualizer.visible_channels

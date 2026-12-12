@@ -6,11 +6,12 @@ Nanopipette IV-Curve Fitter (v3.4 单窗口版)
 布局：左 通道设置 + 原始数据 + I-V 图 | 右 结果 / 参数 / 曲线对比
 流程：从主界面带入数据后自动对全范围做线性拟合；
       在原始数据图上拖动选择区间后自动对该区间重新拟合。
-公式：I = G·V + b,  D = (2/(κR))·(1/(π tanθ) + 1/4)（Perry 2016 式 3，含单侧接入电阻）
+拟合 I = G·V + b，孔径估算默认使用 Perry 2016 式 3，也可使用小孔经验式。
 """
 
 from gui.export_tools import choose_export_directory, export_array_csv, copy_text_to_clipboard
 import os
+from typing import Callable, NamedTuple
 import numpy as np
 from scipy import optimize
 
@@ -51,10 +52,6 @@ MAX_SCATTER_POINTS = 4000
 # ---------------------------------------------------------------------------
 # Pore size formula
 # ---------------------------------------------------------------------------
-_PORE_FORMULA = "D = (2/(κR))·(1/(π tanθ) + 1/4)"
-_PORE_SOURCE = "Perry 2016 Eq. 3"
-
-
 def calculate_pore_diameter(R_GOhm: float,
                              kappa_Sm: float,
                              cone_half_angle_deg: float) -> float:
@@ -85,7 +82,49 @@ def calculate_pore_diameter(R_GOhm: float,
     return 2.0 / (kappa_Sm * R_GOhm) * (1.0 / (np.pi * np.tan(theta)) + 0.25)
 
 
-def _pore_report(diameter_nm, reason=""):
+def calculate_empirical_pore_diameter(R_GOhm: float,
+                                      kappa_Sm: float,
+                                      cone_half_angle_deg: float) -> float:
+    """Estimate D in nm from R in GΩ, κ in S/m and inner half-angle θ in degrees.
+
+    The coefficient 4 is empirical for small pores and has no theoretical
+    derivation. The ratio D_Perry / D_empirical = 1/2 + π tanθ / 8 depends
+    only on θ. At 5°, the Perry estimate is about 53.4% of this estimate.
+    Invalid inputs return NaN.
+    """
+    if (not np.isfinite(R_GOhm) or R_GOhm <= 0 or
+            not np.isfinite(kappa_Sm) or kappa_Sm <= 0 or
+            not 0 < cone_half_angle_deg < 90):
+        return np.nan
+    theta = np.radians(cone_half_angle_deg)
+    return 4.0 / (kappa_Sm * R_GOhm * np.pi * np.tan(theta))
+
+
+class _PoreModel(NamedTuple):
+    name: str
+    formula: str
+    note: str
+    calculate: Callable[[float, float, float], float]
+
+
+_PORE_MODELS = {
+    "perry": _PoreModel(
+        "Perry 2016 (truncated cone + access)",
+        "D = (2/(κR))·(1/(π tanθ) + 1/4)",
+        "Perry 2016 Eq. 3. Geometric estimate only. Highly sensitive to θ and may be inaccurate "
+        "if θ varies or at low ionic strength (long Debye length, surface charge effects).",
+        calculate_pore_diameter,
+    ),
+    "empirical": _PoreModel(
+        "Empirical (small pores)",
+        "D = 4/(κRπ tanθ)",
+        "Estimate using an empirical coefficient for small pores. The coefficient has no theoretical derivation.",
+        calculate_empirical_pore_diameter,
+    ),
+}
+
+
+def _pore_report(model, diameter_nm, reason=""):
     valid = np.isfinite(diameter_nm)
     diameter = f"{diameter_nm:.2f} nm" if valid else "n/a"
     radius = f"{diameter_nm / 2:.2f} nm" if valid else "n/a"
@@ -94,8 +133,7 @@ def _pore_report(diameter_nm, reason=""):
         f"  Diameter (estimate): {diameter}\n"
         f"  Radius (estimate): {radius}\n"
         f"{explanation}"
-        "  Geometric estimate only. Highly sensitive to θ and may be inaccurate if θ varies "
-        "or at low ionic strength (long Debye length, surface charge effects).\n"
+        f"  {model.note}\n"
     )
 
 
@@ -278,6 +316,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
 
         self._build_ui()
         self._load_settings()
+        self._update_pore_hint()
         self._loading = False
 
     # ------------------------------------------------------------------
@@ -413,7 +452,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
     # ── Right: results, parameters, comparison ───────────────────────
     def _build_side_panel(self):
         side = QWidget()
-        side.setMinimumWidth(270)
+        side.setMinimumWidth(300)  # Keep the model name and inner half-cone label visible.
         side.setMaximumWidth(360)
         lay = QVBoxLayout(side)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -480,6 +519,11 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         f = QFormLayout(form_card)
         f.setContentsMargins(12, 10, 12, 10)
         f.setSpacing(6)
+        self._pore_model = QComboBox()
+        self._pore_model.setAccessibleName("Pore diameter model")
+        for key, model in _PORE_MODELS.items():
+            self._pore_model.addItem(model.name, key)
+        f.addRow(self._pore_model)
         self._kappa = QDoubleSpinBox()
         self._kappa.setRange(0.001, 200)
         self._kappa.setValue(10.5)
@@ -491,10 +535,12 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         self._theta.setValue(5.0)
         self._theta.setDecimals(2)
         self._theta.setSuffix(" °")
-        f.addRow("Half cone angle θ", self._theta)
-        note = QLabel(f"{_PORE_FORMULA}\n{_PORE_SOURCE}")
-        note.setProperty("role", "hint")
-        f.addRow(note)
+        f.addRow("Inner half-cone angle θ", self._theta)
+        self._pore_formula = QLabel()
+        self._pore_formula.setProperty("role", "hint")
+        f.addRow(self._pore_formula)
+        self._pore_model.currentIndexChanged.connect(self._update_pore_hint)
+        self._pore_model.currentIndexChanged.connect(self._on_params_changed)
         self._kappa.valueChanged.connect(lambda _: self._on_params_changed())
         self._theta.valueChanged.connect(lambda _: self._on_params_changed())
         lay.addWidget(form_card)
@@ -758,18 +804,32 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         self._pin_btn.setEnabled(True)
         self._refresh_iv_plot()
 
+    def _update_pore_hint(self):
+        """模型说明在尚未载入数据时也要可见。"""
+        key = self._pore_model.currentData()
+        model = _PORE_MODELS[key]
+        self._pore_formula.setText(model.formula)
+        tooltip = f"{model.name}\n{model.formula}\n{model.note}"
+        for widget in (self._pore_model, self._pore_formula, self._value_labels["d"]):
+            widget.setToolTip(tooltip)
+        source = " (Perry 2016)" if key == "perry" else ""
+        self._theta.setToolTip(
+            f"Enter the inner half-cone angle θ because using the outer angle is a major source of error{source}."
+        )
+
     def _update_results(self):
-        """由最近一次拟合结果和当前的 κ、θ 更新数值显示和报告文本。"""
+        """按最近一次拟合结果、模型和当前的 κ、θ 重算孔径。"""
         d = self._last_fit_data
         if not d:
             return
+        model = _PORE_MODELS[self._pore_model.currentData()]
         G_nS, offset_nA = d["popt"]
         i_scale, i_unit = d["i_scale"], d["i_unit"]
 
         R_GOhm = 1.0 / G_nS              # nS⁻¹ = GΩ
         kappa = self._kappa.value()      # S/m
         theta = self._theta.value()      # degrees
-        D_nm = calculate_pore_diameter(R_GOhm, kappa, theta)
+        D_nm = model.calculate(R_GOhm, kappa, theta)
         resistance = f"{R_GOhm:.4g}" if np.isfinite(R_GOhm) else "n/a"
 
         self._value_labels["g"].setText(f"{G_nS:.4g}")
@@ -788,11 +848,11 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         det += f"  b         : {offset_nA/i_scale:.5g} ± {d['b_err']/i_scale:.2g} {i_unit}\n"
         det += f"  R²        : {d['r2']:.6f}\n"
         det += f"  RMSE      : {d['rmse']/i_scale:.4g} {i_unit}\n"
-        det += f"\nPore Size   {_PORE_FORMULA} · {_PORE_SOURCE}\n{'─'*42}\n"
+        det += f"\nPore Size   {model.name}\n  {model.formula}\n{'─'*42}\n"
         det += f"  R         : {resistance} GΩ\n"
         det += f"  κ         : {kappa:.3f} S/m\n"
         det += f"  θ         : {theta:.2f}°\n"
-        det += _pore_report(D_nm, "negative conductance" if G_nS < 0 else "")
+        det += _pore_report(model, D_nm, "negative conductance" if G_nS < 0 else "")
         self._last_result_text = det
 
     def _show_fit_problem(self, message):
@@ -821,6 +881,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
             "invert_i":     self._inv_i.isChecked(),
             "kappa":        self._kappa.value(),
             "theta":        self._theta.value(),
+            "pore_model":   self._pore_model.currentData(),
         }
 
     def _save_settings(self):
@@ -852,6 +913,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
             self._kappa.setValue(s["kappa"])
         if "theta" in s:
             self._theta.setValue(s["theta"])
+        self._pore_model.setCurrentIndex(max(0, self._pore_model.findData(s.get("pore_model"))))
         if "invert_v" in s:
             self._inv_v.setChecked(s["invert_v"])
         if "invert_i" in s:

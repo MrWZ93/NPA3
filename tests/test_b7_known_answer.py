@@ -218,7 +218,7 @@ def test_iv_display_copy_and_export(app, tmp_path, monkeypatch, vu, vf, iu, cf):
 
 @pytest.mark.parametrize("r,kappa,degrees", [(1, 1, 45), (2, 1, 45), (1, 4, 45), (1, 1, 30)])
 def test_pore_documented_units(r, kappa, degrees):
-    # User decision: remove the empirical coefficient. Perry (2016), Eq. (3)
+    # The default model, Perry (2016), Eq. (3),
     # includes one-sided access resistance. SI resistance in ohms,
     # conductivity S/m, exact special-angle tangents. Allow rounding of the
     # conversions, tangent and divisions (16 double-precision epsilons).
@@ -229,6 +229,10 @@ def test_pore_documented_units(r, kappa, degrees):
 
 
 def test_pore_known_answer():
+    from gui.components.fitter_dialog.simple_fitter import calculate_empirical_pore_diameter
+
+    assert calculate_empirical_pore_diameter(1, 10.5, 5) == pytest.approx(
+        1.3860185324, rel=1e-9, abs=0)
     assert calculate_pore_diameter(1, 10.5, 5) == pytest.approx(
         0.7406283138, rel=1e-9, abs=0)
 
@@ -243,7 +247,8 @@ def test_pore_round_trip(radius_nm, kappa, degrees):
 
 
 @pytest.mark.parametrize("g", [1, -2, 0, np.nan, np.inf, -np.inf])
-def test_pore_fit_report(app, monkeypatch, g):
+@pytest.mark.parametrize("model", ["Perry 2016 (truncated cone + access)", "Empirical (small pores)"])
+def test_pore_fit_report(app, monkeypatch, g, model):
     from gui.components.fitter_dialog import simple_fitter
 
     dialog = SimpleFitterDialog()
@@ -254,6 +259,7 @@ def test_pore_fit_report(app, monkeypatch, g):
         dialog._i_unit.setCurrentText("nA")
         dialog._kappa.setValue(10.5)
         dialog._theta.setValue(5)
+        dialog._pore_model.setCurrentText(model)
         if g == 0 or not np.isfinite(g):
             # Force exact zero or an invalid optimizer result, independent of rounding.
             monkeypatch.setattr(simple_fitter.optimize, "curve_fit",
@@ -273,6 +279,14 @@ def test_pore_fit_report(app, monkeypatch, g):
             assert not report
             return
         assert dialog._copy_btn.isEnabled()
+        assert model in report
+        if g == 1 and model == "Empirical (small pores)":
+            assert values["d"] == "1.39"
+            assert "Diameter (estimate): 1.39 nm" in report
+            assert "Radius (estimate): 0.69 nm" in report
+            assert "empirical coefficient for small pores" in report
+            assert "Perry" not in report
+            return
         if g == 1:
             assert values["d"] == "0.74"
             assert "Diameter (estimate): 0.74 nm" in report
@@ -287,3 +301,59 @@ def test_pore_fit_report(app, monkeypatch, g):
         assert any(line.strip().startswith("G ") and ": -2 " in line for line in report.splitlines())
     finally:
         dialog.close()
+
+
+def test_pore_angle_label(app):
+    dialog = SimpleFitterDialog()
+    try:
+        theta = dialog._theta
+        label = theta.parentWidget().layout().labelForField(theta)
+        assert label.text() == "Inner half-cone angle θ"
+        assert "outer angle" in theta.toolTip() and "Perry 2016" in theta.toolTip()
+    finally:
+        dialog.close()
+
+
+def test_pore_model_switch_and_persistence(app, monkeypatch):
+    from gui.components.fitter_dialog import simple_fitter
+
+    perry = "Perry 2016 (truncated cone + access)"
+    empirical = "Empirical (small pores)"
+    dialog = SimpleFitterDialog()
+    try:
+        assert dialog._pore_model.currentText() == perry
+        dialog._v_gain.setValue(1)
+        dialog._v_unit.setCurrentText("V")
+        dialog._i_unit.setCurrentText("nA")
+        v = np.linspace(-0.1, 0.1, 51)
+        dialog.set_data(DataContext({"Voltage": v, "Current": v + 0.1}, 1000))
+        assert dialog._value_labels["d"].text() == "0.74"
+        assert perry in dialog._last_result_text
+        assert "1/4" in dialog._pore_formula.text()
+        assert "Perry" in dialog._pore_formula.toolTip()
+        dialog._pin_iv_curve()
+
+        monkeypatch.setattr(simple_fitter.optimize, "curve_fit",
+                            lambda *a, **kw: pytest.fail("model changes must reuse the fit"))
+        dialog._pore_model.setCurrentText(empirical)
+        assert dialog._value_labels["d"].text() == "1.39"
+        assert empirical in dialog._last_result_text
+        assert "D = 4/(κRπ tanθ)" in dialog._last_result_text
+        assert "D = 4/(κRπ tanθ)" in dialog._pore_formula.text()
+        assert "empirical coefficient for small pores" in dialog._pore_formula.toolTip()
+        assert "Perry" not in dialog._theta.toolTip()
+        assert perry in dialog._list.item(0).toolTip()
+        assert "Diameter (estimate): 0.74 nm" in dialog._list.item(0).toolTip()
+        dialog._pin_iv_curve()
+        assert empirical in dialog._list.item(1).toolTip()
+    finally:
+        dialog.close()
+
+    reopened = SimpleFitterDialog()
+    try:
+        assert reopened._pore_model.currentText() == empirical
+        assert "D = 4/(κRπ tanθ)" in reopened._pore_formula.text()
+        reopened._pore_model.setCurrentText(perry)
+        assert "Perry" in reopened._pore_formula.toolTip()
+    finally:
+        reopened.close()

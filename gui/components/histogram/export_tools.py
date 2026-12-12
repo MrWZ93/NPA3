@@ -7,7 +7,7 @@ Export Tools - 导出工具
 
 import logging
 from gui.export_tools import (open_csv, csv_writer, choose_export_directory,
-                              copy_pixmap_to_clipboard, copy_text_to_clipboard)
+                              copy_pixmap_to_clipboard)
 import os
 import io
 import numpy as np
@@ -301,7 +301,7 @@ class IntegratedDataExporter:
             if not hasattr(self.dialog, 'fit_info_panel'):
                 return False
                 
-            fit_list = self.dialog.fit_info_panel.fit_list
+            rows = self.dialog.fit_info_panel.rows
             
             with open_csv(file_path) as csvfile:
                 # 写入文件头信息
@@ -311,7 +311,7 @@ class IntegratedDataExporter:
                     csvfile.write(f"# Source File: {self.dialog.data_manager.file_path}\n")
                 if hasattr(self.dialog.data_manager, 'selected_channel'):
                     csvfile.write(f"# Channel: {self.dialog.data_manager.selected_channel}\n")
-                csvfile.write(f"# Number of Fits: {fit_list.count()}\n")
+                csvfile.write(f"# Number of Fits: {len(rows)}\n")
                 # 基线 I₀（显示坐标；勾选 Invert 时为取反后的值）
                 baseline = getattr(self.dialog, 'baseline', None)
                 resolved = None
@@ -339,14 +339,11 @@ class IntegratedDataExporter:
                 writer.writerow(["fit_index", "amplitude", "mu", "mu_se", "sigma", "fwhm", "x_range_min", "x_range_max",
                                  "delta_mu", "delta_std", "delta_mu_se", "is_baseline"])
                 
-                if fit_list.count() == 0:
+                if not rows:
                     # 如果没有拟合数据，只写入头信息
                     csvfile.write("# No fit data available\n")
                 else:
-                    for i in range(fit_list.count()):
-                        item = fit_list.item(i)
-                        data = item.data(Qt.ItemDataRole.UserRole)
-                        
+                    for data in rows:
                         def opt(v):
                             return "" if v is None else v
                         writer.writerow([
@@ -535,18 +532,3 @@ class ImageClipboardManager:
             
         except Exception as e:
             return False, f"Error copying images: {str(e)}"
-
-
-class HistogramExporter:
-    """直方图数据导出器（保持向后兼容）"""
-    
-    def __init__(self, parent=None):
-        self.parent = parent
-        
-    def copy_fit_info_to_clipboard(self, fit_info_str):
-        """复制拟合信息到剪贴板（保持向后兼容）"""
-        try:
-            copy_text_to_clipboard(fit_info_str)
-            return True, "Fit information copied to clipboard"
-        except Exception as e:
-            return False, str(e)

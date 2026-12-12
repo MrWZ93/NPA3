@@ -5,7 +5,12 @@ Signal Connector - 信号连接器
 专门负责信号和槽的连接管理
 """
 
+import logging
 from PyQt6.QtWidgets import QMessageBox
+
+from .error_handler import safe_exc_info
+
+logger = logging.getLogger(__name__)
 
 
 class HistogramSignalConnector:
@@ -44,9 +49,8 @@ class HistogramSignalConnector:
             # Plot canvas信号
             self._connect_plot_signals()
             
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            logger.exception("Could not connect histogram signals", exc_info=safe_exc_info())
         finally:
             self._connecting = False
     

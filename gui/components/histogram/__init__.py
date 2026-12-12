@@ -6,7 +6,7 @@ Histogram Package - 直方图分析组件
 """
 
 from .histogram_dialog import HistogramDialog
-from .histogram_plot import HistogramPlot
+from .plot_coordinator import HistogramPlot
 from .controls import HistogramControlPanel, FileChannelControl
 from .data_manager import HistogramDataManager
 from .state_label import StateLabelDialog

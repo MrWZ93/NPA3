@@ -80,8 +80,7 @@ def _pump(app, sec=0.3):
 
 
 def _items(d):
-    lst = d.fit_info_panel.fit_list
-    return [lst.item(i).data(0x0100) for i in range(lst.count())]   # Qt.UserRole
+    return list(d.fit_info_panel.rows)
 
 
 @pytest.fixture

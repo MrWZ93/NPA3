@@ -59,7 +59,7 @@ def test_cursor_list_selection_visibility_and_delete(dialog):
     for visible in [False, True]:
         panel.toggle_visibility_btn.click()
         assert canvas.get_cursors_visible() == visible
-        for cursor in canvas.cursors:
+        for cursor in canvas.cursor_manager.cursors:
             assert cursor["line_ax2"].get_visible() == cursor["line_ax3"].get_visible() == visible
     dialog.delete_cursor(first)
     assert panel.cursor_list.count() == 1
@@ -176,21 +176,21 @@ def test_cursor_delete_add_keeps_ids_colors_and_selection_together(dialog):
     dialog.delete_cursor(0)
     canvas.add_cursor(1.75)
     dialog.update_cursor_info_panel()
-    assert [c["id"] for c in canvas.cursors] == [0, 1, 2]
-    assert [c["color"] for c in canvas.cursors] == ["red", "blue", "green"]
-    assert canvas.selected_cursor is canvas.cursors[0]
+    assert [c["id"] for c in canvas.cursor_manager.cursors] == [0, 1, 2]
+    assert [c["color"] for c in canvas.cursor_manager.cursors] == ["red", "blue", "green"]
+    assert canvas.cursor_manager.selected_cursor is canvas.cursor_manager.cursors[0]
     assert panel.selected_cursor_id == 0
     assert panel.position_spinbox.value() == 1.375
-    for i, cursor in enumerate(canvas.cursors):
+    for i, cursor in enumerate(canvas.cursor_manager.cursors):
         item = panel.cursor_list.item(i)
         assert item.data(Qt.ItemDataRole.UserRole) == i
         assert item.text() == f"Cursor {i + 1}: Y = {cursor['y_position']:.4f}"
         assert item.isSelected() == cursor["selected"] == (i == 0)
         assert cursor["line_ax2"].get_color() == cursor["line_ax3"].get_color() == cursor["color"]
     panel.position_spinbox.setValue(1.125)
-    assert [c["y_position"] for c in canvas.cursors] == [1.125, 1.5, 1.75]
+    assert [c["y_position"] for c in canvas.cursor_manager.cursors] == [1.125, 1.5, 1.75]
     dialog.delete_cursor(0)
-    assert canvas.selected_cursor is None
+    assert canvas.cursor_manager.selected_cursor is None
     assert panel.selected_cursor_id is None and not panel.cursor_list.selectedItems()
     assert not panel.position_spinbox.isEnabled() and not panel.delete_selected_btn.isEnabled()
 
@@ -203,12 +203,12 @@ def test_cursor_batch_delete_uses_original_ids_and_keeps_custom_color(dialog):
     dialog.delete_cursors([0, 1, 3])
     dialog.tab_widget.setCurrentIndex(0)
     canvas.add_cursor(5.)
-    assert [c["y_position"] for c in canvas.cursors] == [2., 4., 5.]
-    assert [c["id"] for c in canvas.cursors] == [0, 1, 2]
-    assert [c["color"] for c in canvas.cursors] == ["#123abc", "blue", "green"]
-    assert canvas.cursor_counter == 3
+    assert [c["y_position"] for c in canvas.cursor_manager.cursors] == [2., 4., 5.]
+    assert [c["id"] for c in canvas.cursor_manager.cursors] == [0, 1, 2]
+    assert [c["color"] for c in canvas.cursor_manager.cursors] == ["#123abc", "blue", "green"]
+    assert canvas.cursor_manager.cursor_counter == 3
     dialog.delete_cursors([2, 0, 1])
-    assert not canvas.cursors
+    assert not canvas.cursor_manager.cursors
     assert canvas.add_cursor(1.) == 0
 
 
@@ -233,3 +233,78 @@ def test_cursor_delete_last_refreshes_without_another_action(dialog, readd):
     assert panel.stats_label.text() == f"Total Cursors: {int(readd)}  ·  Selected: 0"
     if readd:
         assert panel.cursor_list.item(0).text() == "Cursor 1: Y = 2.0000"
+
+
+def test_cursor_artists_and_blit_on_both_axes(dialog, monkeypatch):
+    canvas = dialog.plot_canvas
+    manager = canvas.cursor_manager
+    canvas.add_cursor(1., "#2277aa")
+    axes = (canvas.ax2, canvas.ax3)
+
+    def check(y, selected, visible=True):
+        cursor, = manager.cursors
+        assert cursor["y_position"] == y and cursor["selected"] is selected
+        for axis, key in zip(axes, ("line_ax2", "line_ax3")):
+            line = cursor[key]
+            assert line.axes is axis
+            assert [a for a in axis.lines if a.get_zorder() == 20 and a.get_linestyle() == "--"] == [line]
+            assert line.get_color() == "#2277aa" and line.get_visible() == visible
+            assert (line.get_linewidth(), line.get_alpha()) == ((1.5, .9) if selected else (.8, .6))
+            np.testing.assert_array_equal(line.get_ydata(), [y, y])
+
+    check(1., False)
+    canvas.select_cursor(0)
+    check(1., True)
+    manager.set_cursors_visible(False)
+    manager.update_cursor_position(0, 1.25)
+    check(1.25, True, False)
+    manager.set_cursors_visible(True)
+    manager.refresh_cursors_after_plot_update()
+    check(1.25, True)
+
+    copied, restored, blitted = [], [], []
+    copy = canvas.copy_from_bbox
+
+    def record_copy(bbox):
+        copied.append((bbox, [manager.selected_cursor[k].get_visible() for k in ("line_ax2", "line_ax3")]))
+        return copy(bbox)
+
+    monkeypatch.setattr(canvas, "copy_from_bbox", record_copy)
+    manager._setup_blitting()
+    assert manager._is_blitting and list(manager._drag_backgrounds) == ["ax2", "ax3"]
+    assert copied[-2:] == [(axis.bbox, [False, False]) for axis in axes]
+    check(1.25, True)
+    monkeypatch.setattr(canvas, "restore_region", restored.append)
+    monkeypatch.setattr(canvas, "blit", blitted.append)
+    manager._update_cursor_with_blitting(1.5)
+    assert restored == list(manager._drag_backgrounds.values())
+    assert blitted == [axis.bbox for axis in axes]
+    check(1.5, True)
+    manager._cleanup_blitting()
+    assert not manager._drag_backgrounds and not manager._is_blitting
+    manager._update_cursor_with_blitting(1.75)
+    check(1.75, True)
+    manager.update_cursor_position(0, 2., fast_update=True)
+    canvas.select_cursor(None)
+    check(2., False)
+    canvas.clear_all_cursors()
+    assert all(not any(a.get_zorder() == 20 for a in axis.lines) for axis in axes)
+
+
+def test_cursor_failure_logs_code_location_without_private_values(dialog, monkeypatch, caplog, tmp_path):
+    manager = dialog.plot_canvas.cursor_manager
+    private_file = tmp_path / "measurement.csv"
+
+    def fail_draw():
+        try:
+            private_file.read_bytes()
+        except FileNotFoundError as exc:
+            raise ValueError(str(private_file)) from exc
+
+    monkeypatch.setattr(dialog.plot_canvas, "draw", fail_draw)
+    assert manager.add_cursor(1.) is None
+    assert not manager.guard.is_updating("add_cursor")
+    record = next(r for r in caplog.records if r.name.endswith(".cursor_manager") and r.exc_info)
+    assert record.getMessage() == "Could not add a cursor"
+    assert "ValueError" in caplog.text and "in fail_draw" in caplog.text
+    assert str(private_file) not in caplog.text

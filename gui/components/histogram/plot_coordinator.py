@@ -19,6 +19,8 @@ from .cursor_manager import CursorManager
 from .fitting_manager import FittingManager
 from .plot_utils import RecursionGuard, DataCleaner, AxisCalculator
 
+from .error_handler import safe_exc_info
+
 logger = logging.getLogger(__name__)
 
 
@@ -142,36 +144,25 @@ class HistogramPlot(BasePlot):
     
     def add_cursor(self, y_position=None, color=None):
         """添加cursor"""
-        cursor_id = self.cursor_manager.add_cursor(y_position, color)
-        if cursor_id is not None:
-            # 为了兼容性，同步到cursors属性
-            self.cursors = self.cursor_manager.cursors
-            self.cursor_counter = self.cursor_manager.cursor_counter
-        return cursor_id
-    
+        return self.cursor_manager.add_cursor(y_position, color)
+
     def remove_cursor(self, cursor_id):
         """移除cursor"""
-        success = self.cursor_manager.remove_cursor(cursor_id)
-        if success:
-            self.cursors = self.cursor_manager.cursors
-            self.cursor_counter = self.cursor_manager.cursor_counter
-        return success
-    
+        return self.cursor_manager.remove_cursor(cursor_id)
+
     def clear_all_cursors(self):
         """清除所有cursor"""
-        success = self.cursor_manager.clear_all_cursors()
-        if success:
-            self.cursors = self.cursor_manager.cursors
-            self.cursor_counter = self.cursor_manager.cursor_counter
-        return success
-    
+        return self.cursor_manager.clear_all_cursors()
+
     def select_cursor(self, cursor_id):
         """选择cursor"""
-        success = self.cursor_manager.select_cursor(cursor_id)
-        if success:
-            self.selected_cursor = self.cursor_manager.selected_cursor
+        manager = self.cursor_manager
+        success = manager.select_cursor(cursor_id)
+        if success and manager.selected_cursor is not None:
+            # 未命中 ID 时仍保留原选中项，与原画布的选中行为一致。
+            manager.selected_cursor['selected'] = True
         return success
-    
+
     def update_cursor_position(self, cursor_id, new_position):
         """更新cursor位置"""
         return self.cursor_manager.update_cursor_position(cursor_id, new_position)
@@ -335,9 +326,8 @@ class HistogramPlot(BasePlot):
             # 绘制
             self.guard.throttled_draw(self)
             
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            logger.exception("Could not draw the analysis histogram", exc_info=safe_exc_info())
     
     def update_highlighted_plots(self, clear_fits=False):
         """更新高亮区域和直方图 - 增强版，支持拟合同步"""
@@ -457,75 +447,3 @@ class HistogramPlot(BasePlot):
         # 更新子图2和子图3（不清除拟合，因为已经在上面清除了）
         self.update_highlighted_plots(clear_fits=False)
         self.guard.throttled_draw(self)
-    
-    def force_clear_cursors_on_tab_switch(self):
-        """在tab切换时强制清理cursor - 修夏bug专用"""
-        if hasattr(self.cursor_manager, 'force_clear_on_tab_switch'):
-            self.cursor_manager.force_clear_on_tab_switch()
-            # 不立即重绘，等待tab切换完成后再重绘
-        """立即同步拟合结果到主视图的subplot3"""
-        if hasattr(self.fitting_manager, 'immediate_sync_to_main_view'):
-            self.fitting_manager.immediate_sync_to_main_view()
-    
-    # =================== 兼容性方法 ===================
-    
-    @property
-    def cursors(self):
-        """获取cursors列表 - 兼容性属性"""
-        return self.cursor_manager.cursors if hasattr(self.cursor_manager, 'cursors') else []
-    
-    @cursors.setter
-    def cursors(self, value):
-        """设置cursors列表 - 兼容性属性"""
-        if hasattr(self.cursor_manager, 'cursors'):
-            self.cursor_manager.cursors = value
-            # 同步更新选中状态
-            if hasattr(self.cursor_manager, 'selected_cursor'):
-                selected_cursor = None
-                for cursor in value:
-                    if cursor.get('selected', False):
-                        selected_cursor = cursor
-                        break
-                self.cursor_manager.selected_cursor = selected_cursor
-    
-    @property
-    def cursor_counter(self):
-        """获取cursor计数器 - 兼容性属性"""
-        return self.cursor_manager.cursor_counter if hasattr(self.cursor_manager, 'cursor_counter') else 0
-    
-    @cursor_counter.setter
-    def cursor_counter(self, value):
-        """设置cursor计数器 - 兼容性属性"""
-        if hasattr(self.cursor_manager, 'cursor_counter'):
-            self.cursor_manager.cursor_counter = value
-    
-    @property
-    def selected_cursor(self):
-        """获取选中的cursor - 兼容性属性"""
-        return self.cursor_manager.selected_cursor if hasattr(self.cursor_manager, 'selected_cursor') else None
-    
-    @selected_cursor.setter
-    def selected_cursor(self, value):
-        """设置选中的cursor - 兼容性属性"""
-        if hasattr(self.cursor_manager, 'selected_cursor'):
-            self.cursor_manager.selected_cursor = value
-            # 同步更新cursor列表中的选中状态
-            if hasattr(self.cursor_manager, 'cursors'):
-                for cursor in self.cursor_manager.cursors:
-                    cursor['selected'] = (cursor == value)
-    
-    @property
-    def gaussian_fits(self):
-        """获取拟合结果 - 兼容性属性"""
-        return self.fitting_manager.gaussian_fits if hasattr(self.fitting_manager, 'gaussian_fits') else []
-    
-    @property
-    def fit_info_str(self):
-        """获取拟合信息字符串 - 兼容性属性"""
-        return self.fitting_manager.fit_info_str if hasattr(self.fitting_manager, 'fit_info_str') else "No fits yet"
-    
-    def force_clear_cursors_on_tab_switch(self):
-        """在tab切换时强制清理cursor - 修夏bug专用"""
-        if hasattr(self.cursor_manager, 'force_clear_on_tab_switch'):
-            self.cursor_manager.force_clear_on_tab_switch()
-            # 不立即重绘，等待tab切换完成后再重绘

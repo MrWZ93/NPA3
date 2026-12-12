@@ -7,12 +7,13 @@
 import os
 import sys
 import subprocess
+from copy import deepcopy
 import numpy as np
 
 from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
                             QTabWidget, QLabel, QLineEdit, QPushButton, QFileDialog, 
                             QListWidget, QListWidgetItem, QSplitter, QMessageBox,
-                            QApplication, QStatusBar,
+                            QApplication, QStatusBar, QInputDialog, QTextEdit, QPlainTextEdit, QAbstractSpinBox,
                             QMenu, QSizePolicy, QFrame, QFileIconProvider, QStyle,
                             QScrollArea, QStackedWidget)
 from PyQt6.QtGui import QFont, QIcon, QAction, QPainter, QPixmap, QColor, QPen
@@ -26,6 +27,7 @@ from gui.background_job import BackgroundJob
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
 from core.data_processor import FileDataProcessor
+from core.processing_chain import run_chain
 from core.lda_recording import LdaRecording
 from core.data_visualizer import DataVisualizer
 from core.figure_exporter import (
@@ -138,6 +140,7 @@ class FileExplorerApp(QMainWindow):
             # 清理资源
             if hasattr(self, 'data_processor'):
                 self.data_processor.current_data = None
+                self._source_data = None
             
             if hasattr(self, 'visualizer'):
                 self.visualizer.current_data = None
@@ -367,6 +370,8 @@ class FileExplorerApp(QMainWindow):
         self.center_layout.addWidget(self.plot_card, 1)  # 可视化区域占据全部剩余空间
         self._view_mode = "timeseries"
         self._current_is_processed = False
+        self._source_data = None
+        self.processing_steps = []
         
         # 右侧区域 - 使用垂直分割器分为上下两部分
         self.right_widget = QWidget()
@@ -475,6 +480,8 @@ class FileExplorerApp(QMainWindow):
         self.visualizer.visible_channels = channels.copy()
         self.viz_controls_tab.selected_channels = channels.copy()
         self.setup_menu_bar()
+        QApplication.instance().focusChanged.connect(self._sync_undo_action)
+        self._sync_undo_action()
         self._update_data_ui()
 
     def setup_menu_bar(self):
@@ -953,7 +960,11 @@ class FileExplorerApp(QMainWindow):
         self.file_list.setCurrentItem(item)
         file_path = item.data(Qt.ItemDataRole.UserRole)
         if file_path:
-            show_file_context_menu(self.file_list, pos, file_path, status_bar=self.statusBar)
+            trace = os.path.isfile(file_path) and os.path.splitext(file_path)[1].lower() in DATA_EXTENSIONS
+            preset = show_file_context_menu(self.file_list, pos, file_path, status_bar=self.statusBar,
+                                            presets=self._presets() if trace else ())
+            if preset:
+                self._start_file_load(file_path, preset=preset)
 
     def get_initial_folder(self):
         """获取初始文件夹路径"""
@@ -1023,7 +1034,15 @@ class FileExplorerApp(QMainWindow):
         self.processing_tab.save_button.clicked.connect(self.save_processed_data)
         
         # 设置处理标签页的可视化组件引用
-        self.processing_tab.set_visualizer(self.visualizer)
+        tab = self.processing_tab
+        tab.set_visualizer(self.visualizer)
+        tab.undo_button.clicked.connect(self.undo_processing_step)
+        tab.clear_button.clicked.connect(self.clear_processing_steps)
+        tab.step_row.remove_step.connect(self.remove_processing_step)
+        tab.save_preset_button.clicked.connect(self.save_processing_preset)
+        tab.preset_row.apply_preset.connect(self.apply_processing_preset)
+        tab.preset_row.delete_preset.connect(self.delete_processing_preset)
+        tab.preset_row.populate(presets=self._presets())
         
         # 右栏区分延迟单击加载与双击重命名；回车立即加载。
         self.processed_files_widget.file_selected.connect(self.on_processed_file_selected)
@@ -1094,12 +1113,13 @@ class FileExplorerApp(QMainWindow):
         self.statusBar.showMessage("Busy: a background task is running; new request ignored", 0)
         return True
 
-    def _start_job(self, kind, work, apply, message, path=None):
+    def _start_job(self, kind, work, apply, message, path=None, preset=None):
         if self._busy():
             return False
         job = BackgroundJob(work, self)
         self._job = job
-        self._job_context = (kind, apply, path)
+        self._job_context = (kind, apply, path, preset)
+        self._sync_undo_action()
         self._busy_controls = [
             (control, control.isEnabled()) for control in (
                 self.processing_tab, self.viz_controls_tab.sampling_rate_input,
@@ -1114,7 +1134,7 @@ class FileExplorerApp(QMainWindow):
 
     def _finish_job(self):
         job = self._job
-        kind, apply, path = self._job_context
+        kind, apply, path, preset = self._job_context
         job.wait()  # run has returned; synchronize native thread cleanup too.
         success = False
         try:
@@ -1133,7 +1153,10 @@ class FileExplorerApp(QMainWindow):
             self._job = None
             self._job_context = None
             job.deleteLater()
+            self._sync_undo_action()
             if kind == "load":
+                if success and preset and not self._close_pending:
+                    self.apply_processing_preset(preset)
                 self.load_finished.emit(path, success)
             else:
                 self.processing_finished.emit(kind, success)
@@ -1141,7 +1164,7 @@ class FileExplorerApp(QMainWindow):
                 self._close_pending = False
                 self.close()
 
-    def _start_file_load(self, file_path, is_processed=False, image=False):
+    def _start_file_load(self, file_path, is_processed=False, image=False, preset=None):
         # Cancel BEFORE rejecting: ignored requests also supersede pending clicks.
         self.processed_files_widget.cancel_pending_load()
         if self._busy():
@@ -1167,12 +1190,14 @@ class FileExplorerApp(QMainWindow):
             return True
 
         return self._start_job("load", work, apply,
-                               f"Loading {os.path.basename(file_path)}…", file_path)
+                               f"Loading {os.path.basename(file_path)}…", file_path, preset)
 
     def _apply_image(self, file_path, image_data, info):
         self.current_file_path = file_path
         self.processed_data = None
         self.data_processor.current_data = None
+        self._reset_processing(None)
+        self.processing_tab.set_channel_data(None)
         self.visualizer.data = None
         self.visualizer.original_data = None
         self.visualizer.current_time_axis = None
@@ -1191,6 +1216,7 @@ class FileExplorerApp(QMainWindow):
     def _apply_timeseries(self, file_path, data, info, is_processed):
         self.current_file_path = file_path
         self._current_is_processed = bool(is_processed)
+        self._reset_processing(data)
         self._set_view_mode("timeseries")
         self.processed_data = data if is_processed else None
 
@@ -1253,12 +1279,89 @@ class FileExplorerApp(QMainWindow):
         if file_path:
             self._load_timeseries_file(file_path, is_processed=True)
     
+    def _reset_processing(self, source):
+        self._source_data = source
+        self.processing_steps = []
+        self.processing_tab.set_steps([])
+        self.processing_tab.filename_input.clear()
+        self._sync_undo_action()
+
+    def _sync_undo_action(self):
+        # Editors own Undo even when their local undo buffer is empty.
+        focus = QApplication.focusWidget()
+        editing = isinstance(focus, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox))
+        self.undo_processing_action.setEnabled(bool(self.processing_steps) and not editing
+                                               and self._job is None)
+
+    def undo_processing_step(self):
+        return self.remove_processing_step(len(self.processing_steps) - 1)
+
+    def remove_processing_step(self, index):
+        if not 0 <= index < len(self.processing_steps):
+            return False
+        steps = self.processing_steps.copy()
+        steps.pop(index)
+        return self._replay(steps)
+
+    def clear_processing_steps(self):
+        return self._replay([]) if self.processing_steps else False
+
+    def _presets(self):
+        presets = self.config_manager.config.get("process_presets", {})
+        return presets if isinstance(presets, dict) else {}
+
+    def _store_presets(self, presets):
+        self.config_manager.update_config("process_presets", presets)
+        if not self.config_manager.last_save_succeeded:
+            QMessageBox.warning(self, "Error", "Could not save processing presets.")
+        self.processing_tab.preset_row.populate(presets=self._presets())
+
+    def save_processing_preset(self):
+        if self._busy() or not self.processing_steps:
+            return
+        name, ok = QInputDialog.getText(self, "Save as Preset", "Preset name")
+        name = name.strip()
+        if not ok or not name:
+            return
+        presets = self._presets().copy()
+        if name in presets and QMessageBox.question(
+                self, "Replace Preset", f'Replace preset "{name}"?') != QMessageBox.StandardButton.Yes:
+            return
+        # Sampling rate belongs to the recording. Rebind it on the target file.
+        steps = deepcopy(self.processing_steps)
+        for step in steps:
+            step["params"].pop("sampling_rate", None)
+        presets[name] = {"version": 1, "steps": steps}
+        self._store_presets(presets)
+
+    def delete_processing_preset(self, name):
+        if self._busy():
+            return
+        presets = self._presets().copy()
+        presets.pop(name, None)
+        self._store_presets(presets)
+
+    def apply_processing_preset(self, name):
+        if self._busy():
+            return False
+        preset = self._presets().get(name)
+        if not isinstance(preset, dict) or preset.get("version") != 1:
+            QMessageBox.warning(self, "Error", f'Unsupported preset "{name}".')
+            return False
+        steps = deepcopy(preset.get("steps"))
+        if not isinstance(steps, list) or not steps or not all(
+                isinstance(s, dict) and s.get("operation") in self.processing_tab.operation_mappings.values()
+                and isinstance(s.get("params"), dict) for s in steps):
+            QMessageBox.warning(self, "Error", f'Invalid preset "{name}".')
+            return False
+        for step in steps:
+            step["params"]["sampling_rate"] = self.viz_controls_tab.sampling_rate_input.value()
+        return self._replay(steps)
+
     def process_data(self):
-        """Capture UI inputs on the GUI thread, calculate in the worker."""
         return self._start_processing(preview=False)
 
     def preview_filter_comparison(self):
-        """预览并对比滤波前后的差异（弹出 FilterComparisonDialog）"""
         return self._start_processing(preview=True)
 
     def _start_processing(self, preview):
@@ -1266,99 +1369,94 @@ class FileExplorerApp(QMainWindow):
             return False
         if not self.current_file_path or self.data_processor.current_data is None:
             QMessageBox.warning(self, "Error", "Please select and load a file first")
-            return
-            
+            return False
         operation = self.processing_tab.current_operation
-        if not operation:
-            QMessageBox.warning(self, "Error", "Please select a processing operation")
-            return
-            
         params = self.processing_tab.get_parameters()
-        if params is None:
+        if not operation or params is None:
             QMessageBox.warning(self, "Error", "Invalid parameters")
-            return
-            
+            return False
         params["sampling_rate"] = self.viz_controls_tab.sampling_rate_input.value()
-        
-        current_time_axis = None
-        if hasattr(self.visualizer, 'get_current_time_axis'):
-            current_time_axis = self.visualizer.get_current_time_axis()
-            
-        raw_data = self.data_processor.current_data
-        # Own algorithm instances; input arrays are shared for read-only use.
-        processor = FileDataProcessor()
-        processor.current_data = raw_data
-        processor.sampling_rate = self.data_processor.sampling_rate
-        processor._update_processors_sampling_rate()
+        # Use the dispatcher's cheap validation before replaying an expensive prefix.
+        valid, error = self.data_processor.trim_processor.validate_parameters(operation, params)
+        if not valid:
+            QMessageBox.warning(self, "Error", error)
+            return False
+        step = {"operation": operation, "params": params}
+        return self._replay([*self.processing_steps, step], preview)
+
+    def _replay(self, steps, preview=False):
+        if self._busy():
+            return False
+        current = self.data_processor.current_data
+        if not self.current_file_path or current is None:
+            QMessageBox.warning(self, "Error", "Please select and load a file first")
+            return False
+
+        source = self._source_data if self.processing_steps else current
+        rate = self.viz_controls_tab.sampling_rate_input.value()
+        axis = self.visualizer.get_current_time_axis() if preview else None
 
         def work():
-            return processor.process_data(operation, params, current_time_axis)
+            return run_chain(source, steps, rate)
 
         def apply(result):
-            success, processed_data, message = result
-            if not success:
-                raise RuntimeError(message)
+            data, message = result
             if preview:
                 from gui.components.filter_comparison_dialog import FilterComparisonDialog
                 dialog = FilterComparisonDialog(
-                    original_data=raw_data, filtered_data=processed_data,
-                    sampling_rate=params["sampling_rate"], time_axis=current_time_axis,
-                    parent=self)
+                    original_data=current, filtered_data=data,
+                    sampling_rate=rate, time_axis=axis, parent=self)
                 self.statusBar.showMessage("Preview ready")
-                if not dialog.exec():
+                try:
+                    accepted = dialog.exec()
+                finally:
+                    dialog.deleteLater()
+                if not accepted:
                     return True
-            self._apply_processed_result(operation, processed_data, message, show_info_dialog=False)
+            self._source_data = source
+            self._apply_processed_result(steps, data, message)
             return True
 
         kind = "preview" if preview else "process"
         return self._start_job(kind, work, apply, "Preparing preview…" if preview else "Processing…")
 
-    def _apply_processed_result(self, operation, processed_data, message, show_info_dialog=True):
-        """应用处理结果到主窗口和可视化器"""
-        # 处理后新增的数据通道（例如 Conductance）默认显示出来
+    def _apply_processed_result(self, steps, processed_data, message):
+        """Publish a successful replay, including removal of derived channels."""
         previous = self.data_processor.current_data
         if isinstance(processed_data, dict) and isinstance(previous, dict):
-            new_channels = [k for k in processed_data
-                            if k not in previous and str(k).lower() != "time"]
-            if new_channels and self.visualizer.visible_channels:
-                for ch in new_channels:
-                    if ch not in self.visualizer.visible_channels:
-                        self.visualizer.visible_channels.append(ch)
-                selected = self.viz_controls_tab.selected_channels
-                self.viz_controls_tab.selected_channels = selected + [
-                    ch for ch in new_channels if ch not in selected]
-        
-        self.processed_data = processed_data
+            removed = previous.keys() - processed_data.keys()
+            added = [k for k in processed_data if k not in previous and k.lower() != "time"]
+            visible = [k for k in self.visualizer.visible_channels if k not in removed]
+            self.visualizer.visible_channels = visible + [k for k in added if k not in visible]
+            selected = [k for k in self.viz_controls_tab.selected_channels if k not in removed]
+            self.viz_controls_tab.selected_channels = selected + [k for k in added if k not in selected]
+
+        self.processing_steps = steps
+        self.processing_tab.set_steps(steps)
+        self.processed_data = processed_data if steps or self._current_is_processed else None
         self.data_processor.current_data = processed_data
-        
-        # Get operation display name (English)
-        operation_display = operation
-        for eng, ch in self.processing_tab.operation_mappings.items():
-            if ch == operation:
-                operation_display = eng
-                break
-        
-        # 可视化处理后数据
-        self.visualizer.plot_data(
-            processed_data, 
-            title=f"{os.path.basename(self.current_file_path)} (After {operation_display})",
-            sampling_rate=self.viz_controls_tab.sampling_rate_input.value()
-        )
-        
-        self.update_channel_selector(processed_data)
-        
-        if operation == "Conductance":
-            self.statusBar.showMessage(message)
+        title = os.path.basename(self.current_file_path)
+        if steps:
+            operation = steps[-1]["operation"]
+            display = next(name for name, key in self.processing_tab.operation_mappings.items()
+                           if key == operation)
+            suffix = display.lower().replace(" ", "_").replace("-", "_")
+            self.processing_tab.set_default_filename(f"{os.path.splitext(title)[0]}_{suffix}")
+            title += f" (After {display})"
+            if operation != "Conductance":
+                message = f"Processing complete: {display}"
         else:
-            self.statusBar.showMessage(f"Processing complete: {operation_display}")
-        
-        # 自动建议保存文件名（仅当输入框为空时填入，不覆盖用户自定义内容）
-        base_name = os.path.splitext(os.path.basename(self.current_file_path))[0]
-        op_short = operation_display.lower().replace(" ", "_").replace("-", "_")
-        suggested_name = f"{base_name}_{op_short}"
-        self.processing_tab.set_default_filename(suggested_name)
+            if self._current_is_processed:
+                title += " (Processed)"
+            self.processing_tab.filename_input.clear()
+
+        self.visualizer.plot_data(
+            processed_data, title=title, preserve_view=True,
+            sampling_rate=self.viz_controls_tab.sampling_rate_input.value())
+        self.update_channel_selector(processed_data, keep_selection=True)
+        self.statusBar.showMessage(message)
         self._update_data_ui(data_replaced=True)
-    
+
     def save_processed_data(self):
         """保存处理后数据"""
         if self._busy():
@@ -1477,7 +1575,8 @@ class FileExplorerApp(QMainWindow):
         self.data_processor.max_data_channels = 2 if limit_two else None
         self.config_manager.update_config('limit_two_channels', limit_two)
 
-        has_unsaved_processing = (self.processed_data is not None and not self._current_is_processed)
+        has_unsaved_processing = bool(self.processing_steps) or (
+            self.processed_data is not None and not self._current_is_processed)
         if (
             self._view_mode == "timeseries"
             and self.current_file_path
@@ -1511,13 +1610,14 @@ class FileExplorerApp(QMainWindow):
                     channels_to_plot=self.visualizer.visible_channels
                 )
     
-    def update_channel_selector(self, data):
+    def update_channel_selector(self, data, keep_selection=False):
         """更新处理标签页的通道选择器"""
-        # 清空当前选项
-        self.processing_tab.channel_combo.clear()
+        combo = self.processing_tab.channel_combo
+        previous = combo.currentText() if keep_selection else None
+        combo.clear()
         
         # 始终添加"All Channels"选项
-        self.processing_tab.channel_combo.addItem("All Channels")
+        combo.addItem("All Channels")
         
         channels = []
         
@@ -1532,8 +1632,9 @@ class FileExplorerApp(QMainWindow):
             channels = [f"Channel {i+1}" for i in range(data.shape[1])]
         
         # 添加所有通道到下拉菜单
-        for channel in channels:
-            self.processing_tab.channel_combo.addItem(channel)
+        combo.addItems(channels)
+        if previous in channels:
+            combo.setCurrentText(previous)
         
         # 通道变了：Conductance 的电流/电压下拉框需要按新数据重建
         self.processing_tab.set_channel_data(data)

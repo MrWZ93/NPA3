@@ -2,6 +2,9 @@
 import numpy as np
 import pytest
 from matplotlib.backend_bases import MouseEvent
+from PyQt6.QtCore import QPoint, QPointF, Qt
+from PyQt6.QtGui import QWheelEvent
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 
@@ -20,6 +23,33 @@ def drag(canvas, ax, button=1, key=None):
     event(canvas, ax, 'button_press_event', 4, 4, button, key)
     event(canvas, ax, 'motion_notify_event', 6, 6, button, key)
     event(canvas, ax, 'button_release_event', 6, 6, button, key)
+
+
+def test_native_trackpad_uses_pixel_distance_and_one_shared_frame(app):
+    from core.data_visualizer import DataVisualizer
+    canvas = DataVisualizer()
+    try:
+        t = np.arange(11, dtype=float)
+        canvas.plot_data({"Time": t, "Current": t, "Voltage": t})
+        ax, other = canvas.axes
+        ax.set_xlim(0, 10)
+        canvas.draw()
+        frames = []
+        canvas.mpl_connect("draw_event", lambda event: frames.append(ax.get_xlim()))
+        x, y = ax.transData.transform((2.5, 5))
+        ratio = canvas.device_pixel_ratio
+        pos = QPointF(x / ratio, (canvas.figure.bbox.height - y) / ratio)
+        for delta in (1, 2, 3, 4):
+            canvas.wheelEvent(QWheelEvent(pos, pos, QPoint(0, delta), QPoint(0, delta * 12),
+                                          Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                                          Qt.ScrollPhase.ScrollUpdate, False))
+        QTest.qWait(70)
+        assert frames == [other.get_xlim()]
+        left, right = frames[0]
+        assert right - left == pytest.approx(9.8)
+        assert (2.5 - left) / (right - left) == pytest.approx(.25, abs=.001)
+    finally:
+        canvas.close()
 
 
 @pytest.fixture(params=['histogram', 'psd_trace', 'psd', 'fit_data', 'fit_iv'])
@@ -60,15 +90,15 @@ def plot(request, app):
 def test_wheel_and_drag_directions(plot):
     canvas, ax, _ = plot
     event(canvas, ax, 'scroll_event', 5, 5, 'up', step=1)
-    assert ax.get_xlim() == pytest.approx((0.2, 9.8), abs=0.03)
+    assert ax.get_xlim() == pytest.approx((0.1, 9.9), abs=0.03)
     event(canvas, ax, 'scroll_event', 5, 5, 'down', step=-1)
     assert ax.get_xlim() == pytest.approx((0, 10), abs=0.03)
     ax.set_ylim(0, 10)
     event(canvas, ax, 'scroll_event', 5, 5, 'up', 'shift', step=1)
-    assert ax.get_ylim() == pytest.approx((0.2, 9.8), abs=0.03)
+    assert ax.get_ylim() == pytest.approx((0.1, 9.9), abs=0.03)
     drag(canvas, ax)
     assert ax.get_xlim()[0] < 0
-    assert ax.get_ylim()[0] < 0.2
+    assert ax.get_ylim()[0] < 0.1
     assert ax.get_xlim()[1] - ax.get_xlim()[0] == pytest.approx(10, abs=0.03)
 
 

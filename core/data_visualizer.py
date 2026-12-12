@@ -175,8 +175,39 @@ class DataVisualizer(FigureCanvas):
         """拦截 Qt 右键上下文菜单，使用户可以右键单步撤销视图"""
         event.accept()
     
-    def plot_data(self, data, title="Data", xlabel="Time (s)", ylabel="Value", sampling_rate=None, channels_to_plot=None):
+    def _time_extent(self):
+        """Use the recording clock, even if only sparse LDA positions are visible."""
+        times = self.current_time_axis
+        if times is not None and len(times) > 1:
+            start, end = times[0], times[-1]
+            if np.isfinite(start) and np.isfinite(end) and start < end:
+                return start, end
+        return None
+
+    def _restore_view(self, views, previous_extent):
+        extent = self._time_extent()
+        shared_x = next(iter(views.values()))[0]
+        for ax in self.axes:
+            # A newly displayed channel shares the time window, never another signal's Y.
+            xlim, ylim = views.get(self.axes_channels.get(ax), (shared_x, None))
+            # Let Matplotlib autoscale a single remaining sample.
+            if extent and (not self.sync_mode or ax is self.axes[0]):
+                left, right = max(xlim[0], extent[0]), min(xlim[1], extent[1])
+                if left >= right:
+                    xlim = extent
+                elif extent != previous_extent:
+                    # Clip after Trim. An unchanged recording keeps its plot margins.
+                    xlim = (left, right)
+                ax.set_xlim(xlim)
+            if not self.auto_y_enabled and ylim is not None:
+                ax.set_ylim(ylim)
+
+    def plot_data(self, data, title="Data", xlabel="Time (s)", ylabel="Value", sampling_rate=None,
+                  channels_to_plot=None, *, preserve_view=False):
         """绘制数据 - 使用美化样式"""
+        if preserve_view:
+            previous_extent = self._time_extent()
+            views = {self.axes_channels.get(ax): (ax.get_xlim(), ax.get_ylim()) for ax in self.axes}
         print(f"Plotting data: {type(data)}")
         if isinstance(data, dict):
             print(f"Data keys: {list(data.keys())}")
@@ -216,6 +247,7 @@ class DataVisualizer(FigureCanvas):
                 self.visible_channels = ["Data"]
         
         # 根据选择的通道过滤数据
+        channel_indices = None
         if isinstance(data, dict) and self.visible_channels:
             available = {**data, **positions} if positions else data
             filtered_data = {k: v for k, v in available.items() if k in self.visible_channels or k.lower() == "time"}
@@ -430,19 +462,13 @@ class DataVisualizer(FigureCanvas):
                         all_channels = [f"Channel {i+1}" for i in range(self.original_data.shape[1])]
                         self.channels_updated.emit(all_channels)
                     
-                    # Set default heights if not configured
-                    for i in range(num_channels):
-                        channel_key = f"Channel {i+1}"
-                        if channel_key not in self.subplot_heights:
-                            self.subplot_heights[channel_key] = 1
-                    
-                    # Calculate height ratios
-                    height_ratios = [self.subplot_heights.get(f"Channel {i+1}", 1) 
-                                    for i in range(num_channels)]
+                    # Keep the source column's identity when other channels are hidden.
+                    channels = [f"Channel {i+1}" for i in (channel_indices or range(num_channels))]
+                    height_ratios = [self.subplot_heights.setdefault(ch, 1) for ch in channels]
                     gs = self.fig.add_gridspec(num_channels, 1, height_ratios=height_ratios)
                     
                     prev_ax = None
-                    for i in range(num_channels):
+                    for i, channel in enumerate(channels):
                         # 创建子图，并根据同步模式决定是否共享X轴
                         if i == 0 or not self.sync_mode:
                             ax = self.fig.add_subplot(gs[i, 0])
@@ -451,16 +477,14 @@ class DataVisualizer(FigureCanvas):
                         
                         prev_ax = ax
                         self.axes.append(ax)
-                        self.axes_channels[ax] = f"Channel {i+1}"
+                        self.axes_channels[ax] = channel
                         
                         # Generate time axis
                         _, time_axis = plot_line(ax, self.data[:, i],
                                                  sampling_rate=self.sampling_rate,
                                                  enabled=self.decimation_enabled,
                                                  linewidth=MAIN_PLOT_LINEWIDTH,
-                                                 color=self.channel_color(self.visible_channels[i]
-                                                                          if i < len(self.visible_channels)
-                                                                          else f"Channel {i+1}"))
+                                                 color=self.channel_color(channel))
                         
                         # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                         if i == 0:  # 只在第一个通道时存储时间轴
@@ -469,7 +493,7 @@ class DataVisualizer(FigureCanvas):
                             self.current_time_axis = time_axis
                         
                         # 美化轴标签
-                        ax.set_ylabel(f"Channel {i+1}", fontsize=10, color=UI["muted"])
+                        ax.set_ylabel(channel, fontsize=10, color=UI["muted"])
                         ax.tick_params(labelsize=9, colors=UI["muted"], length=3)
                         self._style_axes(ax)
                         ax.spines['top'].set_visible(False)
@@ -494,14 +518,19 @@ class DataVisualizer(FigureCanvas):
             ax.set_xticks([])
             ax.set_yticks([])
         
+        if preserve_view and views:
+            self._restore_view(views, previous_extent)
         self.fig.tight_layout()
         if len(self.axes) > 1:
             self.fig.align_ylabels(self.axes)   # 各子图的 Y 轴标签左右对齐
-        self.draw()
-        
-        # 通知交互控制器图形与子图已更新
-        if hasattr(self, 'controller'):
-            self.controller.on_plot_updated()
+        # Navigation snapshots refer to the old Axes. Seed history with the restored view.
+        self.controller.history_stack.clear()
+        self.controller.manual_y_history.clear()
+        self.controller.on_plot_updated()
+        if preserve_view:
+            self.draw_idle()
+        else:
+            self.draw()
     
     def set_sync_mode(self, sync):
         """设置X轴同步模式"""
@@ -584,16 +613,10 @@ class DataVisualizer(FigureCanvas):
     def set_visible_channels(self, channels):
         """设置需要显示的通道"""
         if channels:
-            shared_xlim = None
-            if isinstance(self.original_data, LdaRecording) and self.sync_mode and self.axes:
-                shared_xlim = self.axes[0].get_xlim()
             self.visible_channels = channels.copy()
             # 重绘图表以应用新的通道选择
             if self.original_data is not None:
-                self.plot_data(self.original_data, title=self.current_title)
-                if shared_xlim is not None and self.axes:
-                    self.axes[0].set_xlim(shared_xlim)
-                    self.draw_idle()
+                self.plot_data(self.original_data, title=self.current_title, preserve_view=True)
     
     def get_sampling_rate(self):
         """获取当前采样率"""

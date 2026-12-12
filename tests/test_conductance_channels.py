@@ -53,7 +53,7 @@ def make(names, swap=False):
 
 def test_channels_follow_the_loaded_file(tab):
     load(tab, make(["Dev1/Current (nA)", "Dev1/Voltage (V)"]))
-    tab.operation_combo.setCurrentText("Conductance")
+    tab.operation_buttons["Conductance"].click()
     assert chosen(tab) == ("Dev1/Current (nA)", "Dev1/Voltage (V)")
 
     # 旧格式文件：下拉框必须换成新文件的通道，而不是保留上一个文件的通道名
@@ -70,7 +70,7 @@ def test_channels_follow_the_loaded_file(tab):
 def test_users_choice_is_kept_for_unnamed_channels(tab):
     # 旧格式、电压在前：用户手动选一次
     load(tab, make(["Dev1/ai0", "Dev1/ai1"], swap=True))
-    tab.operation_combo.setCurrentText("Conductance")
+    tab.operation_buttons["Conductance"].click()
     w = tab.param_widgets
     w["current_channel"].setCurrentIndex(w["current_channel"].findData("Dev1/ai1"))
     w["voltage_channel"].setCurrentIndex(w["voltage_channel"].findData("Dev1/ai0"))
@@ -87,7 +87,7 @@ def test_channel_list_shows_values_and_skips_time(tab):
     data = make(["Untitled/Untitled", "Untitled/Untitled 1"])
     data["Untitled/Time"] = np.arange(1000.0)
     load(tab, data)
-    tab.operation_combo.setCurrentText("Conductance")
+    tab.operation_buttons["Conductance"].click()
     combo = tab.param_widgets["current_channel"]
     names = [combo.itemData(i) for i in range(combo.count())]
     assert "Untitled/Time" not in names

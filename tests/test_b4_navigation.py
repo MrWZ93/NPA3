@@ -87,7 +87,7 @@ def test_replacement_marks_stale_without_refresh(window, monkeypatch, tmp_path, 
         assert ok
         window._apply_image(str(path), image_data, info)
     elif replacement == 'apply':
-        window._apply_processed_result('Filter', data(10), '', False)
+        window._apply_processed_result([dict(operation='低通滤波', params={})], data(10), '')
     else:
         load(window, '/synthetic/first.csv' if replacement == 'reload' else '/other.h5',
              processed=replacement == 'processed_file', offset=10)
@@ -184,7 +184,7 @@ def test_menu_structure_shortcuts_and_idempotence(window):
     assert entries['Save Results'].isEnabled()
     load(window)
     assert not entries['Save Results'].isEnabled()
-    window._apply_processed_result('Filter', data(1), '', False)
+    window._apply_processed_result([dict(operation='低通滤波', params={})], data(1), '')
     assert entries['Save Results'].isEnabled()
 
 

@@ -42,11 +42,11 @@ def test_gui_combo_filter_flow(isolated_user_data):
     window.viz_controls_tab.sampling_rate_input.setValue(fs)
     
     # 2. Select Combo Filter operation in UI
-    combo = window.processing_tab.operation_combo
-    idx = combo.findText("Combo Filter (60Hz + 10kHz)")
-    assert idx >= 0, "Combo Filter option must be in operation_combo"
-    combo.setCurrentIndex(idx)
-    
+    combo = window.processing_tab.operation_buttons["Combo"]
+    assert combo.toolTip() == "Combo Filter (60Hz + 10kHz)"
+    combo.click()
+    assert combo.isChecked()
+
     # 3. Check parameters
     params = window.processing_tab.get_parameters()
     assert params is not None
@@ -96,7 +96,7 @@ def test_gui_combo_filter_flow(isolated_user_data):
     dialog._plot()
     
     # 6. Test Applying result to window
-    window._apply_processed_result("Combo_Filter", processed_data, msg, show_info_dialog=False)
+    window._apply_processed_result([dict(operation="Combo_Filter", params=params)], processed_data, msg)
     assert window.processed_data is processed_data
     assert window.data_processor.current_data is processed_data
     

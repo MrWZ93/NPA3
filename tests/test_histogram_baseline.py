@@ -315,7 +315,8 @@ def test_mouse_interaction_like_main_window(app, dialog):
         _mouse(pc, 'scroll_event', ax1, 1.0, button='up', step=1)
     _pump(app)
     z = ax1.get_xlim()
-    assert z[1] - z[0] < 0.8 * (full[1] - full[0]) and z[0] < 1.0 < z[1]
+    assert z == pytest.approx(tuple(1.0 + (edge - 1.0) * .98 ** 10 for edge in full))
+    assert z[0] < 1.0 < z[1]
     # 左键拖拽：平移，Y 自动贴合可见数据
     _drag(app, pc, ax1, 1.0, 0.8, button=1)
     p = ax1.get_xlim()

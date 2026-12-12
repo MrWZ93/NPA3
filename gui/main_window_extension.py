@@ -25,6 +25,10 @@ def setup_menu_bar(self):
     file_menu.addSeparator()
     self.save_processed_action = action(file_menu, 'Save Results', self.save_processed_data,
                                         QKeySequence.StandardKey.Save)
+    self.undo_processing_action = action(file_menu, 'Undo Processing Step', self.undo_processing_step,
+                                         QKeySequence.StandardKey.Undo)
+    undo_key = self.undo_processing_action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
+    self.processing_tab.undo_button.setText(f'Undo  {undo_key}')
     action(file_menu, 'Set Default Path', self.set_default_path)
     file_menu.addSeparator()
     action(file_menu, 'Quit', self.close, QKeySequence.StandardKey.Quit, QAction.MenuRole.QuitRole)

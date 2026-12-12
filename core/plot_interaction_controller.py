@@ -7,7 +7,7 @@ Matplotlib 画布交互控制器 (连贯渐变缩放与全新鼠标按键映射�
 - 右键拖拽：直接框选区域放大 (Right-Click Drag Rubberband Box Zoom)
 - 单击右键：逐级撤销视图历史 (Right-Click Undo)
 - 双击左键：恢复 Full View
-- 滚轮：30 FPS 连贯渐变 X 轴缩放
+- 滚轮：以指针为中心缩放 X，同一帧内的输入合并绘制
 - Shift+滚轮：Y 轴缩放
 """
 
@@ -19,6 +19,10 @@ from matplotlib.lines import Line2D
 from PyQt6.QtCore import QObject, pyqtSignal, QTimer
 from core.lda_recording import LdaRecording
 from utils.plot_input import shift_pressed
+
+ZOOM_PER_STEP = 0.98
+TRACKPAD_PIXELS_PER_STEP = 10.0
+
 
 class PlotInteractionController(QObject):
     """Matplotlib 画布交互控制器类"""
@@ -44,7 +48,6 @@ class PlotInteractionController(QObject):
         self.draw_timer = QTimer()
         self.draw_timer.setSingleShot(True)
         self.draw_timer.timeout.connect(self._deferred_draw)
-        self.last_scroll_render_time = 0
         
         # 交互状态 - 左键平移
         self.is_panning = False
@@ -109,6 +112,7 @@ class PlotInteractionController(QObject):
         """画布重绘后捕获背景图像用于 Blitting 准星绘制"""
         if event.canvas != self.fig.canvas:
             return
+        self.draw_timer.stop()  # An external draw also covers any queued navigation.
         self.bg = self.fig.canvas.copy_from_bbox(self.fig.bbox)
         self._need_bg_update = False
 
@@ -177,8 +181,15 @@ class PlotInteractionController(QObject):
         self._deferred_draw()
         return True
 
+    def _schedule_frame(self):
+        """Accumulate input in the live limits without postponing the next frame."""
+        self._need_bg_update = True
+        if not self.draw_timer.isActive():
+            self.draw_timer.start(16)
+
     def _deferred_draw(self):
         """触发图形重绘"""
+        self.draw_timer.stop()
         self._need_bg_update = True
         self.fig.canvas.draw_idle()
 
@@ -231,13 +242,15 @@ class PlotInteractionController(QObject):
         step = getattr(event, 'step', 0)
         if step == 0:
             step = 1.0 if event.button == 'up' else -1.0
+        # QtAgg passes raw touchpad pixels as steps when available. Convert before
+        # capping so small swipes don't immediately saturate at two wheel notches.
+        pixel_delta = getattr(getattr(event, 'guiEvent', None), 'pixelDelta', None)
+        if callable(pixel_delta) and pixel_delta().y() == step:
+            step /= TRACKPAD_PIXELS_PER_STEP
 
-        # 基准单步缩放比例：4.0% (0.96)
+        # Preserve fractional trackpad steps and reciprocal zoom-out.
         step_mag = min(abs(step), 2.0)
-        if step > 0:
-            scale_factor = 0.96 ** step_mag
-        else:
-            scale_factor = (1.0 / 0.96) ** step_mag
+        scale_factor = (ZOOM_PER_STEP if step > 0 else 1.0 / ZOOM_PER_STEP) ** step_mag
 
         if time.time() - self.last_history_push_time > 0.4:
             self.push_view_history()
@@ -265,21 +278,13 @@ class PlotInteractionController(QObject):
                        for sub_ax in self.visualizer.axes):
                     return
                 for sub_ax in self.visualizer.axes:
-                    sub_ax.set_xlim(new_xmin, new_xmax)
+                    # sharex may have propagated this change to the other plots already.
+                    if sub_ax.get_xlim() != limits:
+                        sub_ax.set_xlim(new_xmin, new_xmax)
             else:
                 ax.set_xlim(new_xmin, new_xmax)
 
-        self._need_bg_update = True
-
-        # 核心改进：30 FPS (33ms) 渐变连贯重绘！
-        # 确保在连续滚动过程中画面平滑缩放，用户能清楚看见放大缩小的渐变过程
-        now = time.time()
-        if now - self.last_scroll_render_time >= 0.033:
-            self.fig.canvas.draw_idle()
-            self.last_scroll_render_time = now
-            self.draw_timer.stop()
-        else:
-            self.draw_timer.start(35)
+        self._schedule_frame()
 
     def _splitter_owns(self, event):
         """鼠标在子图分隔条上或正在拖动分隔条：交给 SubplotSplitter 处理"""
@@ -382,16 +387,10 @@ class PlotInteractionController(QObject):
                     if manual_y:
                         pan_ax.set_ylim(*y_limits)
                     for sub_ax, limits in x_updates:
-                        sub_ax.set_xlim(*limits)
+                        if sub_ax.get_xlim() != limits:
+                            sub_ax.set_xlim(*limits)
 
-                    self._need_bg_update = True
-                    now = time.time()
-                    if now - self.last_scroll_render_time >= 0.033:
-                        canvas.draw_idle()
-                        self.last_scroll_render_time = now
-                    else:
-                        if not self.draw_timer.isActive():
-                            self.draw_timer.start(35)
+                    self._schedule_frame()
             return
 
         # 2. 处理右键直接框选放大 (Right-Click Drag Rubberband Zoom)
@@ -420,7 +419,7 @@ class PlotInteractionController(QObject):
                 self.rect_ax.draw_artist(self.rect_patch)
                 canvas.blit(self.fig.bbox)
             else:
-                self.draw_timer.start(16)
+                self._schedule_frame()
             return
 
         # 3. 普通鼠标移动：Blitting 极速更新 Crosshair 准星
@@ -439,14 +438,15 @@ class PlotInteractionController(QObject):
                     if ax in self.visualizer.axes:
                         line.set_xdata([cur_x, cur_x])
                         line.set_visible(True)
-                self.draw_timer.start(16)
+                self._schedule_frame()
 
     def on_button_release(self, event):
         """按键释放处理：左键完成平移、右键完成框选放大或判断为单击右键撤销"""
         # 左键释放：完成平移
         if self.is_panning and event.button == 1:
             self.is_panning = False
-            self._deferred_draw()
+            if self.draw_timer.isActive():
+                self._deferred_draw()
             self.pan_start_event = None
             self.pan_start_pixel = None
             self.pan_has_moved = False

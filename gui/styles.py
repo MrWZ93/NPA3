@@ -326,6 +326,91 @@ QPushButton[variant="icon"]:hover {{
     color: {UI["text"]};
 }}
 
+/* Process sidebar */
+QWidget#processingTab QPushButton {{
+    padding: 4px {GAP}px;
+    font-size: 12px;
+}}
+QWidget#processingTab QPushButton[segment] {{
+    border-radius: 0px;
+    border-color: {UI["border"]};
+    padding: 3px 2px;
+}}
+QWidget#processingTab QPushButton[segment="0"] {{
+    border-top-left-radius: {CONTROL_RADIUS}px;
+}}
+QWidget#processingTab QPushButton[segment="2"] {{
+    border-top-right-radius: {CONTROL_RADIUS}px;
+}}
+QWidget#processingTab QPushButton[segment="1"], QWidget#processingTab QPushButton[segment="2"],
+QWidget#processingTab QPushButton[segment="4"], QWidget#processingTab QPushButton[segment="5"] {{
+    border-left: none;
+}}
+QWidget#processingTab QPushButton[segment="3"], QWidget#processingTab QPushButton[segment="4"],
+QWidget#processingTab QPushButton[segment="5"], QWidget#processingTab QPushButton[segment="6"] {{
+    border-top: none;
+}}
+QWidget#processingTab QPushButton[segment="6"] {{
+    border-bottom-left-radius: {CONTROL_RADIUS}px;
+    border-bottom-right-radius: {CONTROL_RADIUS}px;
+}}
+QWidget#processingTab QPushButton[segment]:checked {{
+    background-color: {UI["accent_soft"]};
+    color: {UI["accent_text"]};
+    font-weight: 600;
+}}
+QWidget#processingTab QPushButton[variant="chainAction"] {{
+    padding: 2px {GAP}px;
+    min-height: 17px;
+    border-color: {UI["border"]};
+}}
+QWidget#processingTab QComboBox, QWidget#processingTab QSpinBox,
+QWidget#processingTab QDoubleSpinBox, QWidget#processingTab QLineEdit {{
+    padding: 3px 5px;
+    font-size: 12px;
+}}
+QWidget#processingTab QLabel, QWidget#processingTab QCheckBox {{
+    font-size: 12px;
+}}
+QWidget#processingTab QLabel[class="header"], QWidget#processingTab QLabel[role="hint"] {{
+    font-size: 11px;
+}}
+QFrame#processChip {{
+    background: {UI["accent_soft"]};
+    border-radius: {CONTROL_RADIUS}px;
+}}
+QWidget#processingTab QFrame#processChip QPushButton, QWidget#processingTab QLabel#stepLabel {{
+    background: transparent;
+    border: none;
+    color: {UI["accent_text"]};
+    font-size: 11px;
+    padding: 3px 1px 3px {GAP}px;
+    min-height: 18px;
+}}
+QWidget#processingTab QFrame#processChip QPushButton#deletePreset,
+QWidget#processingTab QFrame#processChip QPushButton#removeStep {{
+    padding: 3px 4px;
+    font-size: 14px;
+}}
+QWidget#processingTab QFrame#processChip QPushButton:hover {{
+    color: {UI["surface"]};
+    background: {UI["accent"]};
+}}
+QScrollArea#chipRow QScrollBar:horizontal {{
+    background: transparent;
+    height: 6px;
+    margin: 0;
+}}
+QScrollArea#chipRow QScrollBar::handle:horizontal {{
+    background: {UI["border_strong"]};
+    border-radius: 3px;
+    min-width: 20px;
+}}
+QScrollArea#chipRow QScrollBar::add-line:horizontal,
+QScrollArea#chipRow QScrollBar::sub-line:horizontal {{
+    width: 0;
+}}
+
 /* ---------------- 顶部工具栏 ---------------- */
 QWidget#appToolbar {{
     background-color: {UI["surface"]};
@@ -352,7 +437,7 @@ QFrame#toolbarSeparator {{
 }}
 
 /* ---------------- 绘图区域 ---------------- */
-QFrame#plotCard, QGroupBox {{
+QFrame#plotCard, QFrame#processSection, QGroupBox {{
     background-color: {UI["surface"]};
     border: 1px solid {UI["border"]};
     border-radius: {CARD_RADIUS}px;
@@ -451,6 +536,12 @@ QLineEdit:read-only {{
     color: {UI["muted"]};
 }}
 
+/* Fusion's menu popup can clip a row when a dynamic combo inherits
+   smaller padding. List mode also respects maxVisibleItems. */
+QComboBox {{
+    combobox-popup: 0;
+}}
+
 QComboBox::drop-down {{
     subcontrol-origin: padding;
     subcontrol-position: center right;
@@ -470,6 +561,10 @@ QComboBox QAbstractItemView {{
     selection-background-color: {UI["accent_soft"]};
     selection-color: {UI["accent_text"]};
     outline: none;
+}}
+
+QComboBox QAbstractItemView::item {{
+    padding: {GAP_SMALL}px 6px;
 }}
 
 /* ---------------- 列表 ---------------- */

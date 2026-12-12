@@ -6,6 +6,7 @@ import pytest
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from PyQt6.QtWidgets import QApplication
+from PyQt6.QtTest import QTest
 
 from core.plot_interaction_controller import PlotInteractionController
 
@@ -33,6 +34,50 @@ def mouse(ax, **kwargs):
     return NS(**defaults)
 
 
+def test_wheel_burst_draws_one_frame_at_pointer(controller, monkeypatch):
+    ctrl, ax = controller
+    frames = []
+    monkeypatch.setattr(ctrl.fig.canvas, 'draw_idle', lambda: frames.append(ax.get_xlim()))
+    ax.set_xlim(0, 10)
+    for _ in range(8):
+        ctrl.on_scroll(mouse(ax, xdata=2.5, step=.5))
+    QTest.qWait(70)
+    assert len(frames) == 1
+    left, right = frames[0]
+    assert right - left == pytest.approx(10 * .98 ** 4)
+    assert (2.5 - left) / (right - left) == pytest.approx(.25)
+
+
+def test_pan_burst_does_not_redraw_after_release(controller, monkeypatch):
+    ctrl, ax = controller
+    frames = []
+    monkeypatch.setattr(ctrl.fig.canvas, 'draw_idle', lambda: frames.append(ax.get_xlim()))
+    ctrl.on_button_press(mouse(ax))
+    for dx in range(1, 9):
+        ctrl.on_motion_notify(mouse(ax, x=100. + dx))
+    ctrl.on_button_release(mouse(ax))
+    QTest.qWait(70)
+    assert frames == [ax.get_xlim()]
+    assert ax.get_xlim()[0] == pytest.approx(1 - 8 * 999 / ax.get_window_extent().width)
+
+
+@pytest.mark.parametrize('gesture', ['pan', 'wheel'])
+def test_shared_x_notifies_each_axis_once(controller, gesture):
+    ctrl, ax = controller
+    other = ctrl.fig.add_subplot(212, sharex=ax)
+    ctrl.visualizer.axes.append(other)
+    ctrl.visualizer.sync_mode = True
+    updates = []
+    ax.callbacks.connect('xlim_changed', lambda a: updates.append(a.get_xlim()))
+    if gesture == 'pan':
+        ctrl.on_button_press(mouse(ax))
+        ctrl.on_motion_notify(mouse(ax, x=120.))
+        ctrl.on_button_release(mouse(ax))
+    else:
+        ctrl.on_scroll(mouse(ax))
+    assert updates == [other.get_xlim()]
+
+
 @pytest.mark.parametrize('scale', ['linear', 'symlog'])
 @pytest.mark.parametrize('key', [None, 'shift'])
 @pytest.mark.parametrize('step', [-3., -0.5, 0.5, 3.])
@@ -42,7 +87,7 @@ def test_non_log_zoom_exact_legacy_formula(controller, scale, key, step):
     ax.set(xlim=(-12.25, 93.75), ylim=(-7.5, 43.25))
     limits = ax.get_ylim() if key else ax.get_xlim()
     center = 2.75 if key else 13.125
-    factor = .96 ** min(abs(step), 2) if step > 0 else (1. / .96) ** min(abs(step), 2)
+    factor = .98 ** min(abs(step), 2) if step > 0 else (1. / .98) ** min(abs(step), 2)
     expected = (center - (center - limits[0]) * factor,
                 center + (limits[1] - center) * factor)
     ctrl.on_scroll(mouse(ax, xdata=13.125, ydata=2.75, step=step, key=key))
@@ -72,7 +117,7 @@ def test_log_zoom_anchor_undo_and_reset(controller, key):
     ctrl, ax = controller
     ax.set(xscale='log', yscale='log', xlim=(1, 1000), ylim=(1, 1000))
     ctrl.on_scroll(mouse(ax, button='up', key=key))
-    expected = np.exp(np.log(10) + (np.log([1, 1000]) - np.log(10)) * .96)
+    expected = np.exp(np.log(10) + (np.log([1, 1000]) - np.log(10)) * .98)
     assert (ax.get_ylim() if key else ax.get_xlim()) == pytest.approx(expected)
     ctrl.on_button_press(mouse(ax, button=3))
     ctrl.on_button_release(mouse(ax, button=3))

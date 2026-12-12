@@ -24,6 +24,7 @@ DEFAULT_CONFIG = {
     'sampling_rate': 50000.0,
     'window_size': [1200, 800],
     'channel_visibility': {},
+    'process_presets': {},
     'splitter_sizes': [230, 860, 320],
     'right_splitter_sizes': [150, 600],
     'empty_right_splitter_sizes': [96, 654],

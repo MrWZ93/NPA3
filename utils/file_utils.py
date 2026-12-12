@@ -61,7 +61,7 @@ def open_file_location(file_path: str) -> bool:
         return False
 
 
-def show_file_context_menu(parent_widget, pos, file_path: str, status_bar=None):
+def show_file_context_menu(parent_widget, pos, file_path: str, status_bar=None, presets=()):
     """
     在指定位置弹出英文右键菜单：
     - Copy File
@@ -76,8 +76,18 @@ def show_file_context_menu(parent_widget, pos, file_path: str, status_bar=None):
     copy_path_act = menu.addAction("Copy Path")
     open_loc_act = menu.addAction("Open File Location")
 
+    preset_actions = {}
+    if presets:
+        menu.addSeparator()
+        submenu = menu.addMenu("Apply Preset")
+        for name in presets:
+            preset_actions[submenu.addAction(name.replace("&", "&&"))] = name
+
     global_pos = parent_widget.mapToGlobal(pos)
     selected_act = menu.exec(global_pos)
+    menu.deleteLater()
+    if selected_act in preset_actions:
+        return preset_actions[selected_act]
 
     file_name = os.path.basename(file_path)
 

@@ -27,8 +27,12 @@ def show_navigation_help(window):
     <p>Use File → Open Folder, then click a file in the left file list (or press
     Enter on the selected file). You can also drop a file or folder into the main
     window. The right Processed Files list opens saved results.</p>
-    <p>Use the Process tab to choose an operation, Preview to compare filtering,
-    and Apply to use a preview result. Save Results (File menu or Process tab) saves the current processed data. The View tab controls channels
+    <p>In Process, choose an operation and use Apply to add a step. Preview compares
+    the current result with the proposed change. Remove a step with ×, undo the last step,
+    or use Clear All to restore the source. Opening a file starts a new chain.
+    Save as Preset stores the steps. Click a preset to replace the chain, or right-click
+    a file and choose Apply Preset. Save Results writes the current result to HDF5.
+    Undo leaves saved files unchanged. The View tab controls channels
     and display settings; Info shows metadata; Notes stores file notes.</p>
     <h3>Mouse gestures</h3>
     <p>These rules apply when Matplotlib toolbar Pan/Zoom is off. Wheel up zooms

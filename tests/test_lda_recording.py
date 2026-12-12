@@ -142,7 +142,7 @@ def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolate
     assert fitter._voltage_data[0] == pytest.approx(.001)
     assert fitter._current_data[0] == pytest.approx(-.003)
     pt = window.processing_tab
-    pt.operation_combo.setCurrentText("Conductance")
+    pt.operation_buttons["Conductance"].click()
     widgets = pt.param_widgets
     widgets["voltage_source"].setCurrentIndex(widgets["voltage_source"].findData("channel"))
     params = pt.get_parameters()

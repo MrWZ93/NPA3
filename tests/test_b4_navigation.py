@@ -146,7 +146,7 @@ def test_empty_source_and_busy_guard(window, monkeypatch, kind):
     window._job = object()
     assert open_tool(window, monkeypatch, kind) is dialog
     raised.assert_not_called()
-    assert '忙碌' in window.statusBar.currentMessage()
+    assert 'Busy' in window.statusBar.currentMessage()
 
 
 def test_failed_load_does_not_mark_tools_stale(window, monkeypatch, wait_for_background):
@@ -171,7 +171,7 @@ def test_menu_structure_shortcuts_and_idempotence(window):
     assert [a.text() for a in window.menuBar().actions()] == ['File', 'Tools', 'View', 'Help']
     entries = actions(window)
     for label, key in [('Open Folder…', QKeySequence.StandardKey.Open),
-                       ('Save Processed', QKeySequence.StandardKey.Save),
+                       ('Save Results', QKeySequence.StandardKey.Save),
                        ('Quit', QKeySequence.StandardKey.Quit),
                        ('Help', QKeySequence.StandardKey.HelpContents)]:
         assert entries[label].shortcut() == QKeySequence(key)
@@ -179,22 +179,22 @@ def test_menu_structure_shortcuts_and_idempotence(window):
     for name in ['PSD Analyzer', 'Curve Fit', 'Histogram', 'Spikes Detector',
                  'Copy Figure', 'Figure Style', 'Toggle Left Sidebar', 'Toggle Right Sidebar', 'About']:
         assert name in entries
-    assert not entries['Save Processed'].isEnabled()
+    assert not entries['Save Results'].isEnabled()
     load(window, processed=True)
-    assert entries['Save Processed'].isEnabled()
+    assert entries['Save Results'].isEnabled()
     load(window)
-    assert not entries['Save Processed'].isEnabled()
+    assert not entries['Save Results'].isEnabled()
     window._apply_processed_result('Filter', data(1), '', False)
-    assert entries['Save Processed'].isEnabled()
+    assert entries['Save Results'].isEnabled()
 
 
-@pytest.mark.parametrize('label', ['Open Folder…', 'Save Processed', 'PSD Analyzer', 'Curve Fit', 'Histogram'])
+@pytest.mark.parametrize('label', ['Open Folder…', 'Save Results', 'PSD Analyzer', 'Curve Fit', 'Histogram'])
 def test_menu_busy_guard(window, monkeypatch, label):
     load(window, processed=True)
     monkeypatch.setattr(QFileDialog, 'getExistingDirectory', Mock(side_effect=AssertionError('busy dialog')))
     window._job = object()
     actions(window)[label].trigger()
-    assert '忙碌' in window.statusBar.currentMessage()
+    assert 'Busy' in window.statusBar.currentMessage()
     assert not window.findChildren(QDialog)
 
 
@@ -381,7 +381,7 @@ def test_main_startup_has_no_dead_extension():
 
 def test_all_menu_entries_dispatch_existing_callbacks(monkeypatch):
     from gui.main_window import FileExplorerApp
-    mapping = {'Open Folder…': 'browse_folder', 'Save Processed': 'save_processed_data',
+    mapping = {'Open Folder…': 'browse_folder', 'Save Results': 'save_processed_data',
                'Set Default Path': 'set_default_path', 'PSD Analyzer': 'open_psd_analyzer',
                'Curve Fit': 'open_curve_fitter', 'Histogram': 'open_histogram',
                'Spikes Detector': 'open_spikes_detector', 'Copy Figure': 'copy_current_view',

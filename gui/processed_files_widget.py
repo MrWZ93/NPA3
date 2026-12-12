@@ -31,6 +31,7 @@ class ProcessedFilesWidget(QWidget):
 
     def __init__(self, parent=None):
         super(ProcessedFilesWidget, self).__init__(parent)
+        self._main_window = parent
         self.layout = QVBoxLayout(self)
         self.layout.setContentsMargins(0, 0, 0, 0)
         self.layout.setSpacing(6)
@@ -196,9 +197,8 @@ class ProcessedFilesWidget(QWidget):
         
     def refresh_files(self):
         """刷新文件列表"""
-        from gui.main_window import FileExplorerApp
-        main_window = QApplication.activeWindow()
-        if isinstance(main_window, FileExplorerApp):
+        main_window = self._main_window
+        if hasattr(main_window, 'scan_processed_files'):
             main_window.scan_processed_files()
             main_window.statusBar.showMessage("File list refreshed")
     

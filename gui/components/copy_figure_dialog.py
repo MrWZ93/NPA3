@@ -52,7 +52,7 @@ from core.figure_exporter import (
 from gui.styles import button_css, dialog_style
 
 
-from gui.export_tools import (copy_png_bytes_to_clipboard, copy_array_to_clipboard, choose_export_file)
+from gui.export_tools import (copy_png_bytes_to_clipboard, choose_export_file)
 
 
 def _fmt_factor(val: float) -> str:
@@ -278,7 +278,7 @@ class CopyFigureDialog(QDialog):
         left_layout.setSpacing(10)
 
         # 1. 版式与外观
-        layout_group = QGroupBox("Layout & Style")
+        layout_group = QGroupBox("Layout && Style")
         layout_form = QFormLayout(layout_group)
         layout_form.setSpacing(7)
 
@@ -288,7 +288,7 @@ class CopyFigureDialog(QDialog):
         self.preset_combo.currentIndexChanged.connect(self._on_preset_changed)
 
         self.style_combo = QComboBox()
-        self.style_combo.addItem("Open Axes (Figure 4)", "axes")
+        self.style_combo.addItem("Open Axes", "axes")
         self.style_combo.addItem("Scale Bar", "scalebar")
         self.style_combo.currentIndexChanged.connect(self._schedule_preview)
 
@@ -351,7 +351,7 @@ class CopyFigureDialog(QDialog):
         left_layout.addWidget(layout_group)
 
         # 2. 时间轴与注释
-        axis_group = QGroupBox("Time Axis & Annotations")
+        axis_group = QGroupBox("Time Axis && Annotations")
         axis_layout = QVBoxLayout(axis_group)
         axis_layout.setSpacing(6)
 
@@ -386,7 +386,7 @@ class CopyFigureDialog(QDialog):
         axis_layout.addWidget(self.hide_upper_x_check)
 
         self.histogram_check = QCheckBox("All-points histogram on the right")
-        self.histogram_check.setToolTip("Smoothed all-points histogram of the visible window (Figure 4b/c style)")
+        self.histogram_check.setToolTip("Smoothed all-points histogram of the visible window")
         self.histogram_check.toggled.connect(self._schedule_preview)
         axis_layout.addWidget(self.histogram_check)
 
@@ -417,7 +417,7 @@ class CopyFigureDialog(QDialog):
         axis_layout.addWidget(self.panel_letters_check)
 
         self.shade_neg_check = QCheckBox("Shade negative-voltage intervals")
-        self.shade_neg_check.setToolTip("Grey background where the Voltage channel is negative (Figure 4e style)")
+        self.shade_neg_check.setToolTip("Grey background where the Voltage channel is negative")
         self.shade_neg_check.toggled.connect(self._schedule_preview)
         axis_layout.addWidget(self.shade_neg_check)
 
@@ -485,7 +485,7 @@ class CopyFigureDialog(QDialog):
         self.export_btn.clicked.connect(self.export_file)
         self.save_btn = QPushButton("Save Settings")
         self.save_btn.clicked.connect(self.save_settings)
-        self.copy_btn = QPushButton("Copy & Close")
+        self.copy_btn = QPushButton("Copy && Close")
         self.copy_btn.setStyleSheet(button_css("primary"))
         self.copy_btn.clicked.connect(self.copy_and_close)
 

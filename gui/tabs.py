@@ -172,7 +172,9 @@ class NotesTab(QWidget):
             result = self.notes_manager.save_note(self.current_file, note_text)
             
             if result:
-                QMessageBox.information(self, "Success", "Notes saved successfully")
+                status_bar = getattr(self.window(), "statusBar", None)
+                if status_bar is not None:
+                    status_bar.showMessage("Notes saved successfully", 3000)
                 
                 # 更新存储位置信息
                 ext = os.path.splitext(self.current_file)[1].lower()
@@ -446,8 +448,8 @@ class ProcessingTab(QWidget):
             "Trim", 
             "Low-pass Filter", 
             "High-pass Filter", 
-            "AC Notch Filter",  # NEW: Add AC Notch Filter option
-            "Combo Filter (60Hz + 10kHz)",  # NEW: 60Hz Harmonics Fit + Zero-phase 10kHz Low-pass
+            "AC Notch Filter",  # Add AC Notch Filter option
+            "Combo Filter (60Hz + 10kHz)",  # 60Hz Harmonics Fit + Zero-phase 10kHz Low-pass
             "Baseline Correction",
             "Conductance"   # 电流 -> 电导 (G = I / V)
         ])
@@ -563,8 +565,8 @@ class ProcessingTab(QWidget):
             "Trim": "裁切",
             "Low-pass Filter": "低通滤波",
             "High-pass Filter": "高通滤波", 
-            "AC Notch Filter": "AC_Notch_Filter",  # NEW: Add AC Notch Filter mapping
-            "Combo Filter (60Hz + 10kHz)": "Combo_Filter",  # NEW: Combo Filter mapping
+            "AC Notch Filter": "AC_Notch_Filter",  # Add AC Notch Filter mapping
+            "Combo Filter (60Hz + 10kHz)": "Combo_Filter",  # Combo Filter mapping
             "Baseline Correction": "基线校正",
             "Conductance": "Conductance"
         }
@@ -683,7 +685,7 @@ class ProcessingTab(QWidget):
             self.params_layout.addRow("Cutoff Frequency:", cutoff_spin)
             self.param_widgets["cutoff_hz"] = cutoff_spin
         
-        # NEW: Add AC Notch Filter parameter setup
+        # Add AC Notch Filter parameter setup
         elif self.current_operation == "AC_Notch_Filter":  # AC Notch Filter
             # Add description label
             ac_desc_label = QLabel("Remove AC power line interference and harmonics")
@@ -693,7 +695,7 @@ class ProcessingTab(QWidget):
             
             # Power frequency selector
             power_freq_combo = QComboBox()
-            power_freq_combo.addItems(["60 Hz (US Standard)", "50 Hz (China Standard)"])
+            power_freq_combo.addItems(["60 Hz (US Standard)", "50 Hz"])
             power_freq_combo.setCurrentIndex(0)  # Default to 60Hz as requested
             power_freq_combo.setMinimumWidth(200)
             
@@ -727,7 +729,7 @@ class ProcessingTab(QWidget):
             self.params_layout.addRow("Max Harmonic:", max_harmonic_spin)
             self.param_widgets["max_harmonic"] = max_harmonic_spin
             
-        # NEW: Add Combo Filter (60Hz Harmonics + 10kHz Low-pass) parameter setup
+        # Add Combo Filter (60Hz Harmonics + 10kHz Low-pass) parameter setup
         elif self.current_operation == "Conductance":
             self._build_conductance_params()
         
@@ -744,7 +746,7 @@ class ProcessingTab(QWidget):
             self.param_widgets["apply_hum_removal"] = apply_hum_check
             
             power_freq_combo = QComboBox()
-            power_freq_combo.addItems(["60 Hz (US Standard)", "50 Hz (Standard)"])
+            power_freq_combo.addItems(["60 Hz (US Standard)", "50 Hz"])
             power_freq_combo.setCurrentIndex(0)
             power_freq_combo.setMinimumWidth(200)
             self.params_layout.addRow("Power Frequency:", power_freq_combo)
@@ -800,7 +802,7 @@ class ProcessingTab(QWidget):
             
             # 基线校正方法选择
             correction_method_combo = QComboBox()
-            correction_method_combo.addItems(["Select first N seconds (like reference code)", "Select time range (advanced)"])
+            correction_method_combo.addItems(["First N seconds", "Select time range (advanced)"])
             correction_method_combo.setCurrentIndex(0)  # 默认选择参考代码方式
             correction_method_combo.setMinimumWidth(200)
             correction_method_combo.currentIndexChanged.connect(self._on_baseline_method_changed)
@@ -1230,17 +1232,6 @@ class ProcessingTab(QWidget):
                 params[key] = widget.isChecked()
             else:
                 params[key] = widget.value()
-        
-        # **调试**: 打印参数信息
-        print(f"**DEBUG UI**: Operation: {self.current_operation}")
-        print(f"**DEBUG UI**: Parameters from UI: {params}")
-        print(f"**DEBUG UI**: param_widgets keys: {list(self.param_widgets.keys())}")
-        
-        # **增加详细调试**: 检查每个参数控件的值
-        for key, widget in self.param_widgets.items():
-            if hasattr(widget, 'value'):
-                widget_value = widget.value()
-                print(f"**DEBUG UI**: Widget {key} value: {widget_value} (type: {type(widget).__name__})")
         
         if self.current_operation == "Conductance":
             return self._conductance_parameters(params)

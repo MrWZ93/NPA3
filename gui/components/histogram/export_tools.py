@@ -89,7 +89,6 @@ class IntegratedDataExporter:
             # 创建导出文件夹
             try:
                 os.makedirs(folder_path, exist_ok=True)
-                print(f"Created export folder: {folder_path}")
             except Exception as e:
                 return False, f"Failed to create export folder: {str(e)}"
             
@@ -232,7 +231,6 @@ class IntegratedDataExporter:
             return True
             
         except Exception as e:
-            print(f"Error exporting metadata: {e}")
             return False
     
     def _export_histogram_stats(self, file_path):
@@ -303,7 +301,6 @@ class IntegratedDataExporter:
             return True
             
         except Exception as e:
-            print(f"Error exporting histogram stats: {e}")
             return False
     
     def _export_fit_data(self, file_path):
@@ -378,7 +375,6 @@ class IntegratedDataExporter:
             return True
             
         except Exception as e:
-            print(f"Error exporting fit data: {e}")
             return False
     
     def _export_raw_data(self, file_path):
@@ -432,7 +428,6 @@ class IntegratedDataExporter:
             return True
             
         except Exception as e:
-            print(f"Error exporting raw data: {e}")
             return False
     
     def _export_main_view_image(self, file_path):
@@ -451,7 +446,6 @@ class IntegratedDataExporter:
             return False
             
         except Exception as e:
-            print(f"Error exporting main view image: {e}")
             return False
     
     def _export_histogram_view_image(self, file_path):
@@ -470,7 +464,6 @@ class IntegratedDataExporter:
             return False
             
         except Exception as e:
-            print(f"Error exporting histogram view image: {e}")
             return False
 
 

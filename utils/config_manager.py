@@ -22,7 +22,6 @@ def config_directory(directory=None):
 DEFAULT_CONFIG = {
     'recent_folders': [],
     'sampling_rate': 50000.0,
-    'theme': 'default',
     'window_size': [1200, 800],
     'visible_channels': [],
     'splitter_sizes': [230, 860, 320],

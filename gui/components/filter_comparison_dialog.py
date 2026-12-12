@@ -24,7 +24,7 @@ from matplotlib.backends.backend_qtagg import (
     NavigationToolbar2QT as NavigationToolbar
 )
 
-from gui.styles import COLORS, PLOT_STYLE, StyleHelper
+from gui.styles import COLORS, StyleHelper
 
 
 class FilterComparisonDialog(QDialog):
@@ -35,7 +35,7 @@ class FilterComparisonDialog(QDialog):
     
     def __init__(self, original_data, filtered_data, sampling_rate=1000.0, time_axis=None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Filter Comparison & Preview - NPA3")
+        self.setWindowTitle("Filter Comparison & Preview - NPA")
         self.resize(1100, 780)
         self.setMinimumSize(850, 600)
         
@@ -175,8 +175,7 @@ class FilterComparisonDialog(QDialog):
         
         # 3. Matplotlib Canvas & Toolbar
         self.fig = Figure(figsize=(10, 6), dpi=100)
-        for k, v in PLOT_STYLE.items():
-            self.fig.set_facecolor(COLORS["card"])
+        self.fig.set_facecolor(COLORS["card"])
             
         self.canvas = FigureCanvas(self.fig)
         self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)

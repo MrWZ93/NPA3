@@ -53,7 +53,6 @@ class HistogramController:
         self.view.histogram_control.log_y_changed.connect(self.on_log_y_changed)
         self.view.histogram_control.kde_changed.connect(self.on_kde_changed)
         self.view.histogram_control.invert_data_changed.connect(self.on_invert_data_changed)
-        self.view.histogram_control.clear_fits_requested.connect(self.on_clear_fits_requested)
         
         # Cursor相关信号 - 新增：连接cursor位置更新信号
         if hasattr(self.view, 'plot_canvas') and hasattr(self.view.plot_canvas, 'cursor_position_updated'):
@@ -197,7 +196,7 @@ class HistogramController:
                 self.view.update_statistics_display(stats_info)
             
         except Exception as e:
-            print(f"Error calculating statistics: {e}")
+            pass
     
     def _update_highlighted_statistics(self):
         """更新高亮区域的统计信息"""
@@ -391,7 +390,6 @@ class HistogramController:
     
     def on_clear_fits_requested(self):
         """处理清除高斯拟合请求 - 增强版"""
-        print("[Controller] Starting comprehensive fit clearing...")
         
         # 清除subplot3_canvas中的拟合
         if hasattr(self.view, 'subplot3_canvas') and hasattr(self.view.subplot3_canvas, 'clear_fits'):
@@ -404,21 +402,18 @@ class HistogramController:
         # 强制清除Fit Results面板
         try:
             if hasattr(self.view, 'fit_info_panel') and self.view.fit_info_panel is not None:
-                print("[Controller] Force clearing fit_info_panel")
                 # 直接清空列表
                 self.view.fit_info_panel.fit_list.clear()
                 # 调用正式的清除方法
                 self.view.fit_info_panel.clear_all_fits()
-                print("[Controller] Successfully force cleared fit info panel")
         except Exception as e:
-            print(f"[Controller] Error force clearing fit_info_panel: {e}")
+            pass
             
         # 调用视图的综合清除方法
         if hasattr(self.view, '_clear_shared_fits_on_data_change'):
             self.view._clear_shared_fits_on_data_change()
             
         self.view.status_bar.showMessage("Cleared all Gaussian fits")
-        print("[Controller] Comprehensive fit clearing completed")
             
     def on_fit_selected(self, fit_index):
         """处理拟合项被选中"""

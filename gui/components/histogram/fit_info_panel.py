@@ -495,7 +495,7 @@ class FitInfoPanel(QWidget):
                 if isinstance(saved.get(k), bool):
                     settings[k] = saved[k]
         except Exception as e:
-            print(f"Could not load copy settings: {e}")
+            pass
         return settings
 
     def _save_copy_settings(self):
@@ -503,7 +503,7 @@ class FitInfoPanel(QWidget):
             from .settings_manager import SettingsManager
             SettingsManager().save_settings(SETTINGS_KEY, self.copy_settings)
         except Exception as e:
-            print(f"Could not save copy settings: {e}")
+            pass
 
     def _build_copy_menu(self):
         menu = QMenu(self)

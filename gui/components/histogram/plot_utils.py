@@ -55,7 +55,7 @@ class RecursionGuard:
             self._last_draw_time = current_time
             canvas.draw()
         except Exception as e:
-            print(f"Error in throttled_draw: {e}")
+            pass
         finally:
             self._drawing = False
             self.set_updating("draw", False)
@@ -76,10 +76,8 @@ class DataCleaner:
             invalid_mask = np.isnan(data) | np.isinf(data)
             
             if np.any(invalid_mask):
-                print(f"Warning: Found {np.sum(invalid_mask)} invalid values (NaN/Inf) in data")
                 
                 if np.all(invalid_mask):
-                    print("Error: All data values are invalid (NaN/Inf)")
                     return None
                 
                 if np.sum(~invalid_mask) >= 2:
@@ -91,19 +89,15 @@ class DataCleaner:
                         valid_indices, 
                         data[valid_indices]
                     )
-                    print(f"Interpolated {len(invalid_indices)} invalid values")
                 else:
                     data = data[~invalid_mask]
-                    print(f"Removed {np.sum(invalid_mask)} invalid values")
             
             if len(data) == 0:
-                print("Error: No valid data remaining after cleaning")
                 return None
                 
             return data
             
         except Exception as e:
-            print(f"Error cleaning data: {e}")
             return None
 
 
@@ -125,7 +119,6 @@ class AxisCalculator:
             data_max = np.max(data)
             
             if not (np.isfinite(data_min) and np.isfinite(data_max)):
-                print(f"Warning: Invalid data range: min={data_min}, max={data_max}")
                 return -1, 1
             
             if data_min == data_max:
@@ -141,13 +134,11 @@ class AxisCalculator:
             y_max = data_max + margin
             
             if not (np.isfinite(y_min) and np.isfinite(y_max)):
-                print(f"Warning: Calculated invalid y limits: y_min={y_min}, y_max={y_max}")
                 return -1, 1
             
             return y_min, y_max
             
         except Exception as e:
-            print(f"Error calculating safe y limits: {e}")
             return -1, 1
 
 

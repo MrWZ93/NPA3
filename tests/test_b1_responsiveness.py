@@ -63,7 +63,7 @@ def test_load_runs_off_gui_and_ignores_reentry_after_cancelling_pending(window, 
     try:
         assert window._load_timeseries_file('/synthetic/first.csv')
         wait_until(entered.is_set)
-        assert '正在加载' in window.statusBar.currentMessage()
+        assert 'Loading' in window.statusBar.currentMessage()
         assert 'first.csv' in window.statusBar.currentMessage()
         QTimer.singleShot(0, lambda: heartbeat.append(True))
         wait_until(lambda: bool(heartbeat))
@@ -72,7 +72,7 @@ def test_load_runs_off_gui_and_ignores_reentry_after_cancelling_pending(window, 
         widget.files_list.itemClicked.emit(widget.files_list.item(0))
         assert not window._load_timeseries_file('/synthetic/ignored.csv')
         assert not widget._click_timer.isActive()
-        assert '忙碌' in window.statusBar.currentMessage()
+        assert 'Busy' in window.statusBar.currentMessage()
         assert window.current_file_path is None
     finally:
         release.set()
@@ -175,7 +175,7 @@ def test_processing_runs_off_gui_rejects_overlap_and_applies_on_main(window, mon
         window.process_data()
         window.preview_filter_comparison()
         assert not window._load_timeseries_file('/ignored.csv')
-        assert '忙碌' in window.statusBar.currentMessage()
+        assert 'Busy' in window.statusBar.currentMessage()
         assert window.processed_data is None
     finally:
         release.set()
@@ -344,7 +344,7 @@ def test_busy_entry_points_cancel_pending_without_loading(window, monkeypatch, t
                              Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
         assert not right._click_timer.isActive()
         assert right._pending_item is None
-        assert '忙碌' in window.statusBar.currentMessage()
+        assert 'Busy' in window.statusBar.currentMessage()
     finally:
         release.set()
     wait_until(lambda: window._job is None)
@@ -453,7 +453,7 @@ def test_busy_rejects_directory_and_analysis_entries(window, monkeypatch, tmp_pa
         assert not window._test_warnings
         assert window.current_folder == original_folder
         assert [window.file_list.item(i).text() for i in range(window.file_list.count())] == original_listing
-        assert '忙碌' in window.statusBar.currentMessage()
+        assert 'Busy' in window.statusBar.currentMessage()
     finally:
         release.set()
         wait_until(lambda: window._job is None)

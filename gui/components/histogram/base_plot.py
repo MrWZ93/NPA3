@@ -109,13 +109,11 @@ class BasePlot(FigureCanvas):
                   show_kde=False, invert_data=False, file_name=""):
         """绘制数据并设置初始高亮区域"""
         if data is None or len(data) == 0:
-            print("Warning: Empty or invalid data provided to plot_data")
             return
         
         # 清理数据
         data = self.data_cleaner.clean_data(data)
         if data is None or len(data) == 0:
-            print("Warning: Data became empty after cleaning")
             return
         
         # 保存数据和参数
@@ -143,7 +141,6 @@ class BasePlot(FigureCanvas):
         plot_data = -data if self.invert_data else data
         plot_data = self.data_cleaner.clean_data(plot_data)
         if plot_data is None or len(plot_data) == 0:
-            print("Warning: Plot data became invalid after processing")
             return
         
         # 绘制全数据图（与主界面相同的 min-max 降采样：缩放 / 平移时只画当前视图需要的点）
@@ -308,7 +305,6 @@ class BasePlot(FigureCanvas):
             highlighted_time = time_axis[self.highlight_min:self.highlight_max]
             
             if highlighted_data is None or len(highlighted_data) == 0 or len(highlighted_time) == 0:
-                print("Warning: Empty highlighted region detected, skipping plot update")
                 self.ax2.set_xlim(0, 1)
                 self.ax2.set_ylim(-1, 1)
                 self.ax3.set_xlim(0, 1)
@@ -331,7 +327,6 @@ class BasePlot(FigureCanvas):
             # 修复：使用更宽松的对数刻度有效性检查
             # 只要有任何一个bin有数据就可以使用对数刻度
             if self.log_y and not np.any(counts > 0):
-                print("Warning: Disabling count axis log scale - no data in histogram")
                 self.log_y = False
             
             # 修复：对于横向直方图，log_x 和 log_y 都控制 X 轴（count轴）
@@ -360,7 +355,6 @@ class BasePlot(FigureCanvas):
             self._emit_highlight_changed()
                     
         except Exception as e:
-            print(f"Error in update_highlighted_plots: {e}")
             import traceback
             traceback.print_exc()
         finally:
@@ -393,7 +387,7 @@ class BasePlot(FigureCanvas):
             self.kde_line, = self.ax3.plot(ys, xs, 'r-', linewidth=2)
             
         except Exception as e:
-            print(f"Error plotting KDE: {e}")
+            pass
     
     def _init_span_updater(self):
         """初始化延时更新定时器"""
@@ -430,7 +424,7 @@ class BasePlot(FigureCanvas):
             
             self._update_span(min_idx, max_idx)
         except Exception as e:
-            print(f"Error in on_select_span: {e}")
+            pass
     
     # ------------------------------------------------------------------
     # 基线 I₀：在全数据图上拖选一段只有基线的时间窗
@@ -708,7 +702,7 @@ class BasePlot(FigureCanvas):
         try:
             self._apply_ax1_auto_y()
         except Exception as e:
-            print(f"Full Data auto Y failed: {e}")
+            pass
 
     def _apply_ax1_auto_y(self):
         """Full Data 的 Y 自动贴合当前可见范围内的数据（与主界面相同）；Shift+滚轮后为手动"""
@@ -766,7 +760,7 @@ class BasePlot(FigureCanvas):
                     event.accept()
                     return
         except Exception as e:
-            print(f"wheel pan failed: {e}")
+            pass
         super().wheelEvent(event)
 
     def zoom_to_region(self):
@@ -823,13 +817,11 @@ class BasePlot(FigureCanvas):
             
             # 清除拟合数据（因为选择了新的高亮区域）
             if hasattr(self, 'shared_fit_data') and self.shared_fit_data and self.shared_fit_data.has_fits():
-                print("[Fix] Clearing shared fit data due to region selection")
                 self.shared_fit_data.clear_fits()
                 
                 # 通知父组件清除相关显示
                 if hasattr(self, 'parent_dialog') and self.parent_dialog:
                     if hasattr(self.parent_dialog, '_clear_shared_fits_on_data_change'):
-                        print("[Fix] Calling parent dialog clear method from region selection")
                         self.parent_dialog._clear_shared_fits_on_data_change()
             
             # 更新子图2和子图3（传递clear_fits=True以确保清除拟合显示）
@@ -844,7 +836,7 @@ class BasePlot(FigureCanvas):
             self.guard.throttled_draw(self)
             
         except Exception as e:
-            print(f"Error in _update_span: {e}")
+            pass
     
     def _validate_highlight_indices(self):
         """验证和修正高亮区域索引"""
@@ -862,7 +854,6 @@ class BasePlot(FigureCanvas):
             default_size = min(max(1, data_len // 10), 100)
             self.highlight_min = 0
             self.highlight_max = min(default_size, data_len)
-            print(f"Warning: Invalid highlight indices corrected to {self.highlight_min}-{self.highlight_max}")
     
     def update_bins(self, bins):
         """更新直方图箱数"""
@@ -892,7 +883,6 @@ class BasePlot(FigureCanvas):
             if self.log_y and enabled:
                 can_use_log = self._check_log_scale_validity()
                 if not can_use_log:
-                    print("Warning: Cannot apply log scale - data contains zero or negative values")
                     self.log_y = False
                     return
             
@@ -954,13 +944,11 @@ class BasePlot(FigureCanvas):
         
         # 清除拟合数据（因为高亮区域大小变化了）
         if hasattr(self, 'shared_fit_data') and self.shared_fit_data and self.shared_fit_data.has_fits():
-            print("[Fix] Clearing shared fit data due to highlight size change")
             self.shared_fit_data.clear_fits()
             
             # 通知父组件清除相关显示
             if hasattr(self, 'parent_dialog') and self.parent_dialog:
                 if hasattr(self.parent_dialog, '_clear_shared_fits_on_data_change'):
-                    print("[Fix] Calling parent dialog clear method from highlight size change")
                     self.parent_dialog._clear_shared_fits_on_data_change()
         
         if self.highlight_region:
@@ -1009,5 +997,4 @@ class BasePlot(FigureCanvas):
                 return np.any(self.hist_counts > 0)
             
         except Exception as e:
-            print(f"Error checking log scale validity: {e}")
             return False

@@ -95,19 +95,9 @@ class UITexts:
     
     # 按钮文本
     CLEAR_ALL_FITS = "Clear All Fits"
-    LOAD_FILE = "Load File"
-    EXPORT_DATA = "Export Data"
-    COPY_IMAGES = "Copy Images"
-    ADD_CURSOR = "Add Cursor"
-    CLEAR_CURSORS = "Clear All"
     
     # 标签页标题
     MAIN_VIEW_TAB = "Main View"
     HISTOGRAM_TAB = "Histogram Analysis"
     
     # 工具提示
-    CLEAR_FITS_TOOLTIP = "Clear all Gaussian fits from the histogram"
-    LOG_X_TOOLTIP = "Apply logarithmic scale to X-axis"
-    LOG_Y_TOOLTIP = "Apply logarithmic scale to Y-axis"
-    KDE_TOOLTIP = "Show Kernel Density Estimation curve"
-    INVERT_DATA_TOOLTIP = "Invert data values (multiply by -1)"

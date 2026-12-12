@@ -8,8 +8,8 @@ from PyQt6.QtWidgets import QApplication, QLabel
 
 
 @pytest.mark.parametrize('result,suffix,accent', [
-    ('stable\n', ' · 稳定版 B4', False),
-    ('arch-ux\n', ' · 测试版 B4', True),
+    ('stable\n', ' · Stable B4', False),
+    ('arch-ux\n', ' · Test B4', True),
     ('HEAD\n', ' · B4', False),
     ('', ' · B4', False),
     (1, ' · B4', False),
@@ -57,7 +57,7 @@ def test_real_workspace_channel_shows_test_stage_without_branch_name():
     app = QApplication.instance() or QApplication([])
     window = FileExplorerApp()
     try:
-        assert any(label.text() == f'NPA v{APP_VERSION} · 测试版 B4'
+        assert any(label.text() == f'NPA v{APP_VERSION} · Test B4'
                    for label in window.statusBar.findChildren(QLabel))
     finally:
         window.close()

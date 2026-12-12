@@ -225,7 +225,7 @@ class TrimProcessor(DataProcessorBase):
             end_indices = np.where(time_axis <= end_time)[0]
             
             if len(start_indices) == 0 or len(end_indices) == 0:
-                raise ValueError(f"时间范围超出数据范围")
+                raise ValueError(f"Time range is outside the data range")
             
             start_sample = start_indices[0]
             end_sample = end_indices[-1] + 1
@@ -236,7 +236,7 @@ class TrimProcessor(DataProcessorBase):
             end_indices = np.where(data <= end_time)[0]
             
             if len(start_indices) == 0 or len(end_indices) == 0:
-                raise ValueError(f"时间范围超出数据范围")
+                raise ValueError(f"Time range is outside the data range")
             
             start_sample = start_indices[0]
             end_sample = end_indices[-1] + 1
@@ -464,7 +464,7 @@ class FilterProcessor(DataProcessorBase):
             b, a = signal.butter(order, cutoff_norm, filter_type)
             return b, a
         except Exception as e:
-            raise ValueError(f"滤波器设计失败: {str(e)}")
+            raise ValueError(f"Filter design failed: {str(e)}")
 
     def design_sos_filter(self, filter_type, cutoff_hz, sampling_rate, order=4):
         """设计零相位SOS滤波器 (Second-Order Sections，数值稳定性更高)"""
@@ -475,7 +475,7 @@ class FilterProcessor(DataProcessorBase):
             sos = signal.butter(order, cutoff_hz, btype=filter_type, output='sos', fs=sampling_rate)
             return sos
         except Exception as e:
-            raise ValueError(f"SOS滤波器设计失败: {str(e)}")
+            raise ValueError(f"SOS filter design failed: {str(e)}")
     
     def apply_filter(self, data, b, a):
         """应用滤波器 (filtfilt)"""
@@ -738,7 +738,7 @@ class NotchFilterProcessor(DataProcessorBase):
             b, a = signal.iirnotch(freq, quality_factor, sampling_rate)
             return b, a
         except Exception as e:
-            raise ValueError(f"陷波滤波器设计失败: {str(e)}")
+            raise ValueError(f"Notch filter design failed: {str(e)}")
     
     def get_frequencies_to_remove(self, base_freq, remove_harmonics, max_harmonic, sampling_rate):
         """获取需要移除的频率列表"""
@@ -924,9 +924,9 @@ class BaselineCorrectionProcessor(DataProcessorBase):
         
         if not np.any(fit_mask):
             if baseline_method == "first_n_seconds":
-                raise ValueError(f"前N秒参数 {first_n_seconds:.3f}s 超出数据范围 [{np.min(relative_time):.3f}s, {np.max(relative_time):.3f}s]")
+                raise ValueError(f"First N seconds: {first_n_seconds:.3f}s exceeds data range [{np.min(relative_time):.3f}s, {np.max(relative_time):.3f}s]")
             else:
-                raise ValueError(f"拟合时间区间 [{fit_start_time:.3f}s, {fit_end_time:.3f}s] 超出数据范围 [{np.min(relative_time):.3f}s, {np.max(relative_time):.3f}s]")
+                raise ValueError(f"Fit time range [{fit_start_time:.3f}s, {fit_end_time:.3f}s] exceeds data range [{np.min(relative_time):.3f}s, {np.max(relative_time):.3f}s]")
         
         fit_time = relative_time[fit_mask]
         fit_data = data[fit_mask]
@@ -979,7 +979,7 @@ class BaselineCorrectionProcessor(DataProcessorBase):
             fit_mask = (relative_time >= fit_start_time) & (relative_time <= fit_end_time)
         
         if not np.any(fit_mask):
-            raise ValueError(f"拟合时间区间超出数据范围")
+            raise ValueError(f"Fit time range is outside the data range")
         
         if data.ndim == 1:
             fit_time = relative_time[fit_mask]
@@ -1768,21 +1768,21 @@ class FileDataProcessor:
                             if len(time_data) > 0:
                                 actual_start = np.min(time_data)
                                 actual_end = np.max(time_data)
-                                return f"正剪切成功: 保留时间范围 {actual_start:.3f}s - {actual_end:.3f}s (数据点: {len(time_data)})"
+                                return f"Trim complete: kept time range {actual_start:.3f}s - {actual_end:.3f}s (samples: {len(time_data)})"
                         else:
                             start_time = params.get("start_time", 0)
                             end_time = params.get("end_time", 10)
-                            return f"正剪切成功: 保留时间范围 {start_time:.3f}s - {end_time:.3f}s (数据点: {avg_length})"
+                            return f"Trim complete: kept time range {start_time:.3f}s - {end_time:.3f}s (samples: {avg_length})"
                     else:  # negative
                         strategy = params.get("negative_strategy", "smart_fill")
-                        strategy_name = "智能填补" if strategy == "smart_fill" else "删除平移"
+                        strategy_name = "Smart fill" if strategy == "smart_fill" else "Delete and shift"
                         start_time = params.get("start_time", 0)
                         end_time = params.get("end_time", 10)
-                        return f"负剪切成功 ({strategy_name}): 处理时间范围 {start_time:.3f}s - {end_time:.3f}s (数据点: {avg_length})"
+                        return f"Negative trim complete ({strategy_name}): processed time range {start_time:.3f}s - {end_time:.3f}s (samples: {avg_length})"
             
             elif isinstance(processed_data, np.ndarray):
-                trim_mode_name = "正剪切" if trim_mode == "positive" else "负剪切"
-                return f"{trim_mode_name}成功: 数据点 {len(processed_data)}"
+                trim_mode_name = "Trim" if trim_mode == "positive" else "Negative trim"
+                return f"{trim_mode_name} complete: samples {len(processed_data)}"
         
         return "Processing successful"
     

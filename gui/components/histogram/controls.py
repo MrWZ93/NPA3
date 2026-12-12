@@ -23,7 +23,6 @@ class HistogramControlPanel(QWidget):
     log_y_changed = pyqtSignal(bool)
     kde_changed = pyqtSignal(bool)
     invert_data_changed = pyqtSignal(bool)
-    clear_fits_requested = pyqtSignal()  # 清除高斯拟合信号
     region_times_edited = pyqtSignal(float, float)   # Start / End 输入框（秒）
     zoom_to_region_requested = pyqtSignal()
     full_view_requested = pyqtSignal()
@@ -209,8 +208,6 @@ class HistogramControlPanel(QWidget):
         self.zoom_region_btn.clicked.connect(self.zoom_to_region_requested.emit)
         self.full_view_btn.clicked.connect(self.full_view_requested.emit)
         
-        # 清除高斯拟合按钮 (已移动到右侧面板)
-        # self.clear_fits_btn.clicked.connect(self.on_clear_fits_clicked)
     
     def on_size_slider_moved(self, value):
         """处理滑块移动事件并使用延时优化"""
@@ -304,16 +301,12 @@ class HistogramControlPanel(QWidget):
         """设置高亮区域位置百分比"""
         self.highlight_position_slider.setValue(value)
         
-    def on_clear_fits_clicked(self):
-        """处理清除高斯拟合按钮点击"""
-        self.clear_fits_requested.emit()
 
 
 class FileChannelControl(QWidget):
     """文件和通道控制面板"""
     
     # 定义信号
-    file_loaded = pyqtSignal(str, dict)  # 文件路径, 文件信息
     channel_changed = pyqtSignal(str)    # 通道名称
     sampling_rate_changed = pyqtSignal(float)  # 采样率
     
@@ -370,8 +363,6 @@ class FileChannelControl(QWidget):
     
     def connect_signals(self):
         """连接信号与槽"""
-        # 文件加载按钮
-        self.load_file_btn.clicked.connect(self.on_load_file_clicked)
         
         # 通道选择变化
         self.channel_combo.currentTextChanged.connect(self.on_channel_changed)
@@ -379,13 +370,6 @@ class FileChannelControl(QWidget):
         # 采样率变化
         self.sampling_rate_spin.valueChanged.connect(self.on_sampling_rate_changed)
     
-    def on_load_file_clicked(self):
-        """处理文件加载按钮点击"""
-        # 这个方法实际上是作为一个接口暴露出去的
-        # 具体的文件加载逻辑将在主对话框中实现
-        # 当按钮被点击时，主对话框会通过连接此信号来处理
-        # 在此只发出一个假的信号用于测试
-        self.file_loaded.emit("", {})
     
     def on_channel_changed(self, channel_name):
         """处理通道变更"""

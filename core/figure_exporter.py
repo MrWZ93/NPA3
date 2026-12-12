@@ -92,8 +92,8 @@ FIG4_BASE_DASH = "#90A4AE"  # 基线参考虚线
 FIG4_ACCENTS = ["#2E3440", "#3F72AF", "#D6604D", "#2A9D8F", "#D98C2B", "#93638F"]
 
 COLOR_SCHEMES = {
-    "figure4": "Figure 4 Charcoal (I/G charcoal, V slate)",
-    "figure4_accent": "Figure 4 Accent (cobalt / coral / teal …)",
+    "figure4": "Charcoal (I/G charcoal, V slate)",
+    "figure4_accent": "Accent (cobalt / coral / teal …)",
     "npa_blue": "NPA (I blue, V orange)",
     "black": "Ink Black (#111827)",
     "palette": "NPA Multi-color (I blue, V orange, others)",

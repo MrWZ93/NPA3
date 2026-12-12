@@ -45,7 +45,6 @@ class HistogramSignalConnector:
             self._connect_plot_signals()
             
         except Exception as e:
-            print(f"Error connecting signals: {e}")
             import traceback
             traceback.print_exc()
         finally:
@@ -95,11 +94,6 @@ class HistogramSignalConnector:
             self.dialog.on_invert_data_changed
         )
         
-        # 清除拟合信号
-        if hasattr(self.dialog.histogram_control, 'clear_fits_requested'):
-            self.dialog.histogram_control.clear_fits_requested.connect(
-                self.dialog.on_clear_fits_requested
-            )
     
     def _connect_tab_signals(self):
         """连接标签页信号"""
@@ -169,13 +163,6 @@ class HistogramSignalConnector:
         )
         
         # Popup Cursor管理器信号（如果使用的话）
-        if hasattr(self.dialog, 'popup_cursor_manager'):
-            self.dialog.popup_cursor_manager.cursor_position_changed.connect(
-                self.dialog.on_cursor_position_changed
-            )
-            self.dialog.popup_cursor_manager.cursor_selection_changed.connect(
-                self.dialog.on_cursor_selection_changed
-            )
     
     def _connect_plot_signals(self):
         """连接绘图相关信号"""
@@ -214,7 +201,7 @@ class HistogramSignalConnector:
             # 这里可以添加信号断开逻辑，如果需要的话
             pass
         except Exception as e:
-            print(f"Error disconnecting signals: {e}")
+            pass
 
 
 class DialogEventHandler:

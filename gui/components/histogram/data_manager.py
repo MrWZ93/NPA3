@@ -140,7 +140,6 @@ class HistogramDataManager:
         except Exception as e:
             import traceback
             traceback.print_exc()
-            print(f"Error getting channel data: {str(e)}")
         
         return channel_data
     

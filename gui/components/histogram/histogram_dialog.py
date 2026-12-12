@@ -17,7 +17,6 @@ from .ui_builder import HistogramUIBuilder
 from .signal_connector import HistogramSignalConnector, DialogEventHandler
 from .histogram_controller import HistogramController
 from .export_tools import IntegratedDataExporter, ImageClipboardManager, HistogramExporter
-# from .popup_cursor_manager import PopupCursorManager  # 不再需要，功能已集成到cursor_info_panel
 from .dialog_config import DialogConfig, UITexts
 from .state_label import StateLabelDialog
 from .baseline import HistogramBaseline, estimate_level
@@ -69,7 +68,6 @@ class HistogramDialog(QDialog):
         self.event_handler = DialogEventHandler(self)
         
         # 状态标志
-        self.fit_curves_visible = True
         self._updating_subplot3 = False
         self._changing_tab = False
         self._handling_cursor_selection = False
@@ -80,9 +78,6 @@ class HistogramDialog(QDialog):
         self.ui_builder = HistogramUIBuilder(self)
         self.main_splitter = self.ui_builder.build_main_layout()
         
-        # 初始化弹窗cursor管理器 - 不再需要，功能已集成到cursor_info_panel
-        # self.popup_cursor_manager = PopupCursorManager(self)
-        # self.popup_cursor_manager.hide()
         
         # 设置画布的共享拟合数据
         self.plot_canvas.set_shared_fit_data(self.shared_fit_data)
@@ -99,10 +94,7 @@ class HistogramDialog(QDialog):
         
         # 连接标签页切换信号到控制器
         self.tab_widget.currentChanged.connect(self.controller.on_tab_changed)
-        self.tab_widget.currentChanged.connect(self.on_tab_changed)
         
-        # 初始化cursor manager与plot canvas的关联 - 不再需要
-        # self.popup_cursor_manager.set_plot_widget(self.plot_canvas)
         
         # 基线 I₀
         panel = self.fit_info_panel
@@ -229,17 +221,11 @@ class HistogramDialog(QDialog):
                     # 更新按钮文本
                     if hasattr(self, 'cursor_info_panel'):
                         self.cursor_info_panel.update_visibility_button_text(visibility)
-                    # if hasattr(self.popup_cursor_manager, 'toggle_visibility_btn'):
-                    #     self.popup_cursor_manager.toggle_visibility_btn.setText("Hide" if visibility else "Show")
                 
                 self.status_bar.showMessage(DialogConfig.STATUS_MESSAGES['histogram_view'])
                 
                 # 在切换到histogram tab后，立即更新cursor info panel
                 if hasattr(self, 'cursor_info_panel'):
-                    # 调试输出：检查cursor数据是否正确传递
-                    current_canvas = self.get_current_canvas()
-                    if hasattr(current_canvas, 'cursors'):
-                        print(f"[DEBUG] Switching to histogram tab, found {len(current_canvas.cursors)} cursors")
                     
                     # 在histogram tab中禁用Position Control（因为cursor不可见）
                     self.cursor_info_panel.update_position_label_for_tab(is_histogram_tab=True)
@@ -252,7 +238,6 @@ class HistogramDialog(QDialog):
                 # 在切换回主视图时，更新subplot3中的拟合显示
                 if (hasattr(self, 'plot_canvas') and 
                     hasattr(self.plot_canvas, '_update_ax3_fit_display')):
-                    print("Updating Main View subplot3 fit display on tab switch")
                     self.plot_canvas._update_ax3_fit_display()
                     self.plot_canvas.draw()
                 
@@ -269,13 +254,12 @@ class HistogramDialog(QDialog):
             # self.update_cursor_info_panel()
                 
         except Exception as e:
-            print(f"Error in tab change: {e}")
+            pass
         finally:
             self._changing_tab = False
     
     def on_clear_fits_requested(self):
         """清除拟合请求处理 - 增强版"""
-        print("[Dialog] Starting comprehensive fit clearing from clear button...")
         
         # 调用控制器的清除方法
         self.controller.on_clear_fits_requested()
@@ -287,19 +271,16 @@ class HistogramDialog(QDialog):
         # 强制清除Fit Results面板
         try:
             if hasattr(self, 'fit_info_panel') and self.fit_info_panel is not None:
-                print("[Dialog] Force clearing fit_info_panel from clear button")
                 # 直接清空列表
                 self.fit_info_panel.fit_list.clear()
                 # 调用正式的清除方法
                 self.fit_info_panel.clear_all_fits()
-                print("[Dialog] Successfully force cleared fit info panel from clear button")
         except Exception as e:
-            print(f"[Dialog] Error force clearing fit_info_panel from clear button: {e}")
+            pass
             
         # 调用综合清除方法
         self._clear_shared_fits_on_data_change()
         
-        print("[Dialog] Comprehensive fit clearing from clear button completed")
     
     def on_region_selected(self, x_min, x_max):
         """区域选择处理"""
@@ -316,7 +297,7 @@ class HistogramDialog(QDialog):
             self.status_bar.showMessage(f"Region selected: {x_min:.3f} to {x_max:.3f}")
             
         except Exception as e:
-            print(f"Error handling region selection: {e}")
+            pass
     
     # ================ 拟合相关方法 ================
     
@@ -392,7 +373,7 @@ class HistogramDialog(QDialog):
                 # 使用强制更新模式实现实时更新
                 self.cursor_info_panel.refresh_cursor_list(cursor_info, force_update)
         except Exception as e:
-            print(f"Error updating cursor info panel: {e}")
+            pass
     
     def delete_cursor(self, cursor_id):
         """删除指定cursor"""
@@ -455,8 +436,6 @@ class HistogramDialog(QDialog):
         try:
             self._handling_cursor_selection = True
             
-            # if self.popup_cursor_manager.isVisible():
-            #     self.popup_cursor_manager.update_from_plot()
             
             self.update_cursor_info_panel()
             
@@ -464,7 +443,7 @@ class HistogramDialog(QDialog):
             self.status_bar.showMessage(status)
                 
         except Exception as e:
-            print(f"Error handling plot cursor selection: {e}")
+            pass
         finally:
             self._handling_cursor_selection = False
     
@@ -520,7 +499,6 @@ class HistogramDialog(QDialog):
         try:
             self._updating_subplot3 = True
             
-            print(f"Updating subplot3 histogram, restore_fits={restore_fits}")
             
             # 更新直方图
             self.controller._update_subplot3_histogram()
@@ -530,7 +508,6 @@ class HistogramDialog(QDialog):
             
             # 根据参数决定是否恢复拟合数据
             if restore_fits and hasattr(self, 'shared_fit_data') and self.shared_fit_data and self.shared_fit_data.has_fits():
-                print(f"Restoring {len(self.shared_fit_data.gaussian_fits)} fits to subplot3")
                 # 延迟恢复拟合，确保直方图已经绘制完成
                 from PyQt6.QtCore import QTimer
                 QTimer.singleShot(50, self._restore_fits_to_subplot3)
@@ -545,43 +522,37 @@ class HistogramDialog(QDialog):
                     # 更新按钮文本
                     if hasattr(self, 'cursor_info_panel'):
                         self.cursor_info_panel.update_visibility_button_text(visibility)
-                    if hasattr(getattr(self, 'popup_cursor_manager', None), 'toggle_visibility_btn'):
-                        self.popup_cursor_manager.toggle_visibility_btn.setText("Hide" if visibility else "Show")
                 
         except Exception as e:
-            print(f"Error updating subplot3 histogram: {e}")
+            pass
         finally:
             self._updating_subplot3 = False
     
     def _clear_shared_fits_on_data_change(self):
         """数据变化时清除共享拟合数据 - 增强版"""
-        print("[Fix] Starting comprehensive fit data clearing...")
         
         # 第1步：清除共享拟合数据
         if hasattr(self, 'shared_fit_data') and self.shared_fit_data:
             if self.shared_fit_data.has_fits():
-                print(f"[Fix] Clearing shared fit data: {len(self.shared_fit_data.gaussian_fits)} fits")
                 self.shared_fit_data.clear_fits()
             else:
-                print("[Fix] No fits in shared data to clear")
+                pass
         else:
-            print("[Fix] No shared_fit_data found")
+            pass
             
         # 第2步：清除subplot3_canvas中的拟合显示
         if hasattr(self, 'subplot3_canvas'):
             try:
                 if hasattr(self.subplot3_canvas, 'clear_fits'):
                     self.subplot3_canvas.clear_fits()
-                    print("[Fix] Cleared fits from subplot3_canvas")
                     
                 # 清除subplot3_canvas自身的拟合数据
                 if hasattr(self.subplot3_canvas, 'fitting_manager') and self.subplot3_canvas.fitting_manager:
                     if hasattr(self.subplot3_canvas.fitting_manager, 'gaussian_fits'):
                         self.subplot3_canvas.fitting_manager.gaussian_fits.clear()
-                        print("[Fix] Cleared subplot3_canvas fitting_manager gaussian_fits")
                         
             except Exception as e:
-                print(f"[Fix] Error clearing subplot3_canvas: {e}")
+                pass
                 
         # 第3步：清除主视图subplot3中的拟合线条
         if hasattr(self, 'plot_canvas'):
@@ -594,21 +565,18 @@ class HistogramDialog(QDialog):
                         except:
                             pass
                     self.plot_canvas._ax3_fit_lines.clear()
-                    print("[Fix] Cleared fits from main view subplot3")
                     
                 # 清除plot_canvas自身的拟合数据
                 if hasattr(self.plot_canvas, 'fitting_manager') and self.plot_canvas.fitting_manager:
                     if hasattr(self.plot_canvas.fitting_manager, 'gaussian_fits'):
                         self.plot_canvas.fitting_manager.gaussian_fits.clear()
-                        print("[Fix] Cleared plot_canvas fitting_manager gaussian_fits")
                         
             except Exception as e:
-                print(f"[Fix] Error clearing plot_canvas: {e}")
+                pass
                 
         # 第4步：强制清除拟合信息面板
         try:
             if hasattr(self, 'fit_info_panel') and self.fit_info_panel is not None:
-                print("[Fix] Force clearing fit_info_panel")
                 # 直接清空列表
                 self.fit_info_panel.fit_list.clear()
                 # 调用正式的清除方法
@@ -616,11 +584,9 @@ class HistogramDialog(QDialog):
                 # 显示提示信息
                 self.fit_info_panel.info_label.show()
                 self.fit_info_panel.stats_label.setText("Select a fit to view its details")
-                print("[Fix] Successfully force cleared fit info panel")
             else:
-                print("[Fix] fit_info_panel not found or is None")
+                pass
         except Exception as e:
-            print(f"[Fix] Error force clearing fit_info_panel: {e}")
             import traceback
             traceback.print_exc()
                 
@@ -631,9 +597,8 @@ class HistogramDialog(QDialog):
             if hasattr(self, 'plot_canvas'):
                 self.plot_canvas.draw()
         except Exception as e:
-            print(f"[Fix] Error redrawing canvases: {e}")
+            pass
                 
-        print("[Fix] Comprehensive fit data clearing completed")
     
     def _restore_fits_to_subplot3(self):
         """恢复拟合曲线到subplot3"""
@@ -642,25 +607,21 @@ class HistogramDialog(QDialog):
                 return
                 
             if not self.shared_fit_data or not self.shared_fit_data.has_fits():
-                print("No shared fit data to restore to subplot3")
                 return
                 
-            print(f"Restoring {len(self.shared_fit_data.gaussian_fits)} fits to subplot3")
             
             # 调用subplot3_canvas的恢复方法
             if hasattr(self.subplot3_canvas, 'restore_fits_from_shared_data'):
                 success = self.subplot3_canvas.restore_fits_from_shared_data()
                 if success:
-                    print("Successfully restored fits to subplot3")
                     # 更新绘图
                     self.subplot3_canvas.draw()
                 else:
-                    print("Failed to restore fits to subplot3")
+                    pass
             else:
-                print("subplot3_canvas does not support restore_fits_from_shared_data")
+                pass
                 
         except Exception as e:
-            print(f"Error restoring fits to subplot3: {e}")
             import traceback
             traceback.print_exc()
     
@@ -709,7 +670,6 @@ class HistogramDialog(QDialog):
                     # 同步兼容性属性
                     self._sync_compatibility_attributes(self.subplot3_canvas)
                     
-                    print(f"Synced {len(self.subplot3_canvas.cursor_manager.cursors)} cursors to histogram view (data only, no display)")
                     
             elif canvas == self.plot_canvas:
                 # 切换到主视图时，将subplot3的cursor数据同步到主视图
@@ -758,10 +718,8 @@ class HistogramDialog(QDialog):
                         if hasattr(self.plot_canvas, 'refresh_cursors_after_plot_update'):
                             self.plot_canvas.refresh_cursors_after_plot_update()
                     
-                    print(f"Synced {len(self.plot_canvas.cursor_manager.cursors)} cursors to main view (with display)")
                     
         except Exception as e:
-            print(f"Error syncing cursor data: {e}")
             import traceback
             traceback.print_exc()
     
@@ -777,41 +735,7 @@ class HistogramDialog(QDialog):
                 if hasattr(canvas, 'selected_cursor'):
                     canvas.selected_cursor = canvas.cursor_manager.selected_cursor
         except Exception as e:
-            print(f"Error syncing compatibility attributes: {e}")
-    
-    def toggle_cursor_manager(self):
-        """切换cursor manager显示 - 不再需要，cursor管理功能已集成到cursor_info_panel"""
-        # if self.popup_cursor_manager.isVisible():
-        #     self.popup_cursor_manager.hide()
-        # else:
-        #     canvas = self.get_current_canvas()
-        #     self.popup_cursor_manager.set_plot_widget(canvas)
-        #     self.popup_cursor_manager.show_popup()
-        #     
-        #     # 强制激活
-        #     self.popup_cursor_manager.raise_()
-        #     self.popup_cursor_manager.activateWindow()
-        #     self.popup_cursor_manager.setFocus()
-        pass
-    
-    def toggle_fit_display(self):
-        """切换拟合曲线显示"""
-        try:
-            self.fit_curves_visible = not self.fit_curves_visible
-            
-            if hasattr(self.plot_canvas, '_ax3_fit_lines') and self.plot_canvas._ax3_fit_lines:
-                for line in self.plot_canvas._ax3_fit_lines:
-                    if line and hasattr(line, 'set_visible'):
-                        line.set_visible(self.fit_curves_visible)
-                
-                self.plot_canvas.draw()
-                status = "visible" if self.fit_curves_visible else "hidden"
-                self.status_bar.showMessage(f"Fit curves in main view are now {status}")
-            else:
-                self.status_bar.showMessage("No fit curves to toggle in main view")
-                
-        except Exception as e:
-            self.status_bar.showMessage(f"Error toggling fit display: {str(e)}")
+            pass
     
     def on_toggle_cursors_visibility(self):
         """处理cursor可见性切换请求"""
@@ -834,12 +758,6 @@ class HistogramDialog(QDialog):
                 if hasattr(self, 'cursor_info_panel'):
                     self.cursor_info_panel.update_visibility_button_text(new_visibility)
                 
-                # 更新popup cursor manager按钮文本 - 不再需要
-                # if hasattr(self.popup_cursor_manager, 'toggle_visibility_btn'):
-                #     if new_visibility:
-                #         self.popup_cursor_manager.toggle_visibility_btn.setText("Hide")
-                #     else:
-                #         self.popup_cursor_manager.toggle_visibility_btn.setText("Show")
                 
                 status = "visible" if new_visibility else "hidden"
                 self.status_bar.showMessage(f"Cursors are now {status}")
@@ -848,7 +766,6 @@ class HistogramDialog(QDialog):
                 
         except Exception as e:
             self.status_bar.showMessage(f"Error toggling cursor visibility: {str(e)}")
-            print(f"Error in on_toggle_cursors_visibility: {e}")
             import traceback
             traceback.print_exc()
 
@@ -906,7 +823,6 @@ class HistogramDialog(QDialog):
                     canvas.draw_baseline_markers()
                     canvas.draw_idle()
         except Exception as e:
-            print(f"Error refreshing baseline: {e}")
             import traceback
             traceback.print_exc()
     

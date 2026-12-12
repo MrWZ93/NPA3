@@ -113,11 +113,9 @@ class CursorManager(QObject):
             if not self.guard.is_updating("draw"):
                 self.plot_canvas.draw()
             
-            print(f"Added cursor with ID {cursor_id} at position {y_position}")
             return cursor_id
             
         except Exception as e:
-            print(f"Error adding cursor: {e}")
             import traceback
             traceback.print_exc()
             return None
@@ -159,7 +157,7 @@ class CursorManager(QObject):
                     bbox = self.plot_canvas.ax2.bbox
                     self._drag_backgrounds['ax2'] = self.plot_canvas.copy_from_bbox(bbox)
                 except Exception as e:
-                    print(f"Failed to save ax2 background: {e}")
+                    pass
             
             # 保存干净的ax3背景
             if hasattr(self.plot_canvas, 'ax3') and self.plot_canvas.ax3:
@@ -167,7 +165,7 @@ class CursorManager(QObject):
                     bbox = self.plot_canvas.ax3.bbox
                     self._drag_backgrounds['ax3'] = self.plot_canvas.copy_from_bbox(bbox)
                 except Exception as e:
-                    print(f"Failed to save ax3 background: {e}")
+                    pass
             
             # 恢复cursor的可见性（但不重绘，因为我们已经保存了干净背景）
             if 'line_ax2' in self.selected_cursor and self.selected_cursor['line_ax2']:
@@ -176,10 +174,8 @@ class CursorManager(QObject):
                 self.selected_cursor['line_ax3'].set_visible(original_visibility.get('ax3', True))
             
             self._is_blitting = len(self._drag_backgrounds) > 0
-            print(f"🚀 Blitting setup: {'successful' if self._is_blitting else 'failed'} with {len(self._drag_backgrounds)} clean backgrounds")
             
         except Exception as e:
-            print(f"Error setting up blitting: {e}")
             self._is_blitting = False
     
     def _update_cursor_with_blitting(self, new_y):
@@ -213,7 +209,7 @@ class CursorManager(QObject):
                     updated_any = True
                     
                 except Exception as e:
-                    print(f"Error blitting ax2: {e}")
+                    pass
             
             # 更新 ax3 中的cursor
             if ('ax3' in self._drag_backgrounds and 
@@ -238,14 +234,13 @@ class CursorManager(QObject):
                     updated_any = True
                     
                 except Exception as e:
-                    print(f"Error blitting ax3: {e}")
+                    pass
             
             if not updated_any:
                 # 如果blitting失败，降级到普通更新
                 self._update_cursor_fallback(new_y)
                 
         except Exception as e:
-            print(f"Error in blitting update: {e}")
             # 如果blitting失败，降级到普通更新
             self._update_cursor_fallback(new_y)
     
@@ -267,7 +262,7 @@ class CursorManager(QObject):
                 self._drag_update_timer.start(50)  # 50ms ≈ 20fps，参考subplot1
                 
         except Exception as e:
-            print(f"Error in fallback update: {e}")
+            pass
     
     def _cleanup_blitting(self):
         """清理blitting状态"""
@@ -275,9 +270,8 @@ class CursorManager(QObject):
             self._is_blitting = False
             self._drag_backgrounds.clear()
             self._last_drag_position = None
-            print("🧹 Blitting cleanup completed")
         except Exception as e:
-            print(f"Error cleaning up blitting: {e}")
+            pass
     
     def _delayed_drag_update(self):
         """延迟的拖拽更新，用于节流重绘"""
@@ -289,7 +283,6 @@ class CursorManager(QObject):
                 # 清除待处理位置
                 self._pending_drag_position = None
             except Exception as e:
-                print(f"Error in delayed drag update: {e}")
                 self._pending_drag_position = None
     
     # 🎯 ========== 优化的鼠标事件处理 ==========
@@ -308,7 +301,6 @@ class CursorManager(QObject):
             self.plot_canvas.is_histogram_mode and 
             hasattr(self.plot_canvas, 'ax') and 
             event.inaxes == self.plot_canvas.ax):
-            print("Cursor interaction disabled in histogram mode")
             return
         
         try:
@@ -329,7 +321,7 @@ class CursorManager(QObject):
                 self.select_cursor(None)
                 
         except Exception as e:
-            print(f"Error in cursor mouse press: {e}")
+            pass
         finally:
             self.guard.set_updating("mouse_press", False)
     
@@ -364,7 +356,7 @@ class CursorManager(QObject):
                     self._update_cursor_fallback(new_y)
                 
         except Exception as e:
-            print(f"Error in cursor mouse move: {e}")
+            pass
     
     def on_cursor_mouse_release(self, event):
         """处理鼠标释放事件 - 拖拽结束后进行完整更新和信号发射"""
@@ -396,7 +388,6 @@ class CursorManager(QObject):
                 # 使用轻量级重绘
                 self.plot_canvas.draw_idle()
                 
-                print(f"Cursor {cursor_id} drag completed at position {final_position:.4f}")
             
             self.dragging = False
             self.drag_start_y = None
@@ -427,11 +418,9 @@ class CursorManager(QObject):
             if not self.guard.is_updating("draw"):
                 self.plot_canvas.draw()
             
-            print(f"Set cursors visibility to: {visible}")
             return True
             
         except Exception as e:
-            print(f"Error setting cursor visibility: {e}")
             import traceback
             traceback.print_exc()
             return False
@@ -472,14 +461,11 @@ class CursorManager(QObject):
                     # 重绘
                     self.plot_canvas.draw()
                     
-                    print(f"Removed cursor with ID {cursor_id}")
                     return True
             
-            print(f"Cursor with ID {cursor_id} not found")
             return False
             
         except Exception as e:
-            print(f"Error removing cursor: {e}")
             import traceback
             traceback.print_exc()
             return False
@@ -511,11 +497,9 @@ class CursorManager(QObject):
             # 重绘
             self.plot_canvas.draw()
             
-            print("Cleared all cursors")
             return True
             
         except Exception as e:
-            print(f"Error clearing cursors: {e}")
             import traceback
             traceback.print_exc()
             return False
@@ -575,7 +559,6 @@ class CursorManager(QObject):
             return True
             
         except Exception as e:
-            print(f"Error selecting cursor: {e}")
             import traceback
             traceback.print_exc()
             return False
@@ -597,14 +580,12 @@ class CursorManager(QObject):
                             try:
                                 cursor['line_ax2'].set_ydata([new_position, new_position])
                             except Exception as e:
-                                print(f"Fast update failed for ax2: {e}")
                                 fast_update_success = False
                                 
                         if 'line_ax3' in cursor and cursor['line_ax3']:
                             try:
                                 cursor['line_ax3'].set_ydata([new_position, new_position])
                             except Exception as e:
-                                print(f"Fast update failed for ax3: {e}")
                                 fast_update_success = False
                         
                         # 如果快速更新失败，降级到完整更新
@@ -648,7 +629,6 @@ class CursorManager(QObject):
             return False
             
         except Exception as e:
-            print(f"Error updating cursor position: {e}")
             import traceback
             traceback.print_exc()
             return False
@@ -669,7 +649,6 @@ class CursorManager(QObject):
             return cursor_info
             
         except Exception as e:
-            print(f"Error getting cursor info: {e}")
             import traceback
             traceback.print_exc()
             return []
@@ -684,7 +663,6 @@ class CursorManager(QObject):
             self.guard.set_updating("refresh_cursors_after_plot_update", True)
             
             # 加强版：每次刷新时都进行强制清理，防止残留虚线
-            print("[REFRESH_FIX] Starting enhanced cursor refresh with force cleanup...")
             self._clear_all_cursor_lines_from_axes()
             
             # 第1步：重新创建所有cursor线条
@@ -711,10 +689,8 @@ class CursorManager(QObject):
                         visible=self.cursors_visible
                     )
             
-            print(f"[REFRESH_FIX] Enhanced refresh completed for {len(self.cursors)} cursors (completely rebuilt with force cleanup)")
                     
         except Exception as e:
-            print(f"Error refreshing cursors after plot update: {e}")
             import traceback
             traceback.print_exc()
         finally:
@@ -733,7 +709,7 @@ class CursorManager(QObject):
                         cursor['line_ax2'] in self.plot_canvas.ax2.lines):
                         self.plot_canvas.ax2.lines.remove(cursor['line_ax2'])
                 except Exception as e:
-                    print(f"Error removing single cursor line from ax2: {e}")
+                    pass
                 cursor['line_ax2'] = None
             
             # 清理ax3中的线
@@ -746,7 +722,7 @@ class CursorManager(QObject):
                         cursor['line_ax3'] in self.plot_canvas.ax3.lines):
                         self.plot_canvas.ax3.lines.remove(cursor['line_ax3'])
                 except Exception as e:
-                    print(f"Error removing single cursor line from ax3: {e}")
+                    pass
                 cursor['line_ax3'] = None
             
             # 清理histogram中的线
@@ -759,22 +735,19 @@ class CursorManager(QObject):
                         cursor['histogram_line'] in self.plot_canvas.ax.lines):
                         self.plot_canvas.ax.lines.remove(cursor['histogram_line'])
                 except Exception as e:
-                    print(f"Error removing single cursor line from histogram ax: {e}")
+                    pass
                 cursor['histogram_line'] = None
                 
         except Exception as e:
-            print(f"Error clearing single cursor lines: {e}")
             import traceback
             traceback.print_exc()
     
     def _clear_all_cursor_lines_from_axes(self):
         """彻底清理axes中所有cursor线条 - 强制清理方法"""
         try:
-            print("Starting complete cursor line cleanup...")
             
             # 清理ax2中的所有虚线
             if hasattr(self.plot_canvas, 'ax2') and hasattr(self.plot_canvas.ax2, 'lines'):
-                lines_before = len(self.plot_canvas.ax2.lines)
                 # 使用更强制的方式：直接遍历并移除所有虚线
                 lines_to_remove = []
                 for line in self.plot_canvas.ax2.lines[:]:
@@ -791,14 +764,11 @@ class CursorManager(QObject):
                         if line in self.plot_canvas.ax2.lines:
                             self.plot_canvas.ax2.lines.remove(line)
                     except Exception as e:
-                        print(f"Error removing line from ax2: {e}")
+                        pass
                 
-                lines_after = len(self.plot_canvas.ax2.lines)
-                print(f"ax2: Removed {lines_before - lines_after} cursor lines")
             
             # 清理ax3中的所有虚线 - 加强版
             if hasattr(self.plot_canvas, 'ax3') and hasattr(self.plot_canvas.ax3, 'lines'):
-                lines_before = len(self.plot_canvas.ax3.lines)
                 # 先移除所有的虚线
                 lines_to_remove = []
                 for line in self.plot_canvas.ax3.lines[:]:
@@ -815,10 +785,8 @@ class CursorManager(QObject):
                         if line in self.plot_canvas.ax3.lines:
                             self.plot_canvas.ax3.lines.remove(line)
                     except Exception as e:
-                        print(f"Error removing line from ax3: {e}")
+                        pass
                 
-                lines_after = len(self.plot_canvas.ax3.lines)
-                print(f"ax3: Removed {lines_before - lines_after} cursor lines")
             
             # 加强版：清理在histogram模式下的self.ax中的cursor线条
             if (hasattr(self.plot_canvas, 'ax') and 
@@ -826,7 +794,6 @@ class CursorManager(QObject):
                 hasattr(self.plot_canvas, 'is_histogram_mode') and
                 self.plot_canvas.is_histogram_mode):
                 
-                lines_before = len(self.plot_canvas.ax.lines)
                 lines_to_remove = []
                 for line in self.plot_canvas.ax.lines[:]:
                     if (hasattr(line, 'get_linestyle') and 
@@ -842,10 +809,8 @@ class CursorManager(QObject):
                         if line in self.plot_canvas.ax.lines:
                             self.plot_canvas.ax.lines.remove(line)
                     except Exception as e:
-                        print(f"Error removing line from histogram ax: {e}")
+                        pass
                 
-                lines_after = len(self.plot_canvas.ax.lines)
-                print(f"histogram ax: Removed {lines_before - lines_after} cursor lines")
             
             # 清理cursor对象中的所有线条引用
             for cursor in self.cursors:
@@ -853,10 +818,8 @@ class CursorManager(QObject):
                 cursor['line_ax3'] = None
                 cursor['histogram_line'] = None
             
-            print("Complete cursor line cleanup finished")
             
         except Exception as e:
-            print(f"Error in complete cursor line cleanup: {e}")
             import traceback
             traceback.print_exc()
     
@@ -874,17 +837,14 @@ class CursorManager(QObject):
                 
                 # 在直方图模式下不创建可视化cursor，只保留数据
                 # 这样cursor list中的信息会保留，但不会在histogram中显示
-                print(f"Cursor {cursor['id']} data preserved in histogram mode but not displayed")
                         
         except Exception as e:
-            print(f"Error refreshing cursors for histogram mode: {e}")
             import traceback
             traceback.print_exc()
     
     def force_clear_on_tab_switch(self):
         """在tab切换时强制清理所有cursor线条 - 修复bug专用"""
         try:
-            print("[TAB_SWITCH_FIX] Force clearing all cursor lines on tab switch...")
             
             # 调用强制清理方法
             self._clear_all_cursor_lines_from_axes()
@@ -895,10 +855,8 @@ class CursorManager(QObject):
                 cursor['line_ax3'] = None
                 cursor['histogram_line'] = None
             
-            print(f"[TAB_SWITCH_FIX] Force cleared all cursor lines for {len(self.cursors)} cursors")
             
         except Exception as e:
-            print(f"[TAB_SWITCH_FIX] Error in force clear on tab switch: {e}")
             import traceback
             traceback.print_exc()
     
@@ -927,7 +885,6 @@ class CursorManager(QObject):
         # 重置cursor计数器为下一个可用ID
         self.cursor_counter = len(self.cursors)
         
-        print(f"Reordered cursors: {[c['id'] for c in cursors_sorted]}")
     
     CURSOR_HIT_RADIUS = 8.0  # Qt logical pixels: stable on Retina and normal displays.
 

@@ -107,19 +107,17 @@ class HistogramPlot(BasePlot):
             
             cursor_id = self.add_cursor(y_position)
             if cursor_id is not None:
-                print(f"Added cursor at position {y_position:.4f}")
                 # 可以发送信号通知父组件
                 if hasattr(self.parent_dialog, 'update_cursor_info_panel'):
                     self.parent_dialog.update_cursor_info_panel()
         except Exception as e:
-            print(f"Error adding cursor: {e}")
+            pass
     
 
     def set_shared_fit_data(self, shared_fit_data):
         """设置共享的拟合数据引用"""
         self.shared_fit_data = shared_fit_data
         self.fitting_manager.set_shared_fit_data(shared_fit_data)
-        print(f"Set shared fit data: {shared_fit_data}")
     
     # =================== Cursor 功能代理方法 ===================
     
@@ -217,7 +215,6 @@ class HistogramPlot(BasePlot):
             # 清理数据
             cleaned_data = self.data_cleaner.clean_data(data)
             if cleaned_data is None or len(cleaned_data) == 0:
-                print("Warning: No valid data for subplot3 histogram")
                 return
             
             # 设置直方图模式
@@ -257,17 +254,15 @@ class HistogramPlot(BasePlot):
                 try:
                     self.ax.set_xscale('log')
                 except:
-                    print("Cannot set X-axis to log scale")
+                    pass
             
             if log_y:
                 if self._check_log_scale_validity():
                     try:
                         self.ax.set_yscale('log')
                     except:
-                        print("Cannot set Y-axis to log scale")
                         self.ax.set_yscale('linear')
                 else:
-                    print("Y-axis log scale disabled: histogram contains zero counts")
                     self.ax.set_yscale('linear')
             
             # 添加KDE曲线
@@ -286,7 +281,7 @@ class HistogramPlot(BasePlot):
                                                linewidth=2, alpha=0.8, label='KDE')[0]
                     self.ax.legend()
                 except Exception as e:
-                    print(f"Error adding KDE: {e}")
+                    pass
             
             # 添加网格线
             self.ax.grid(True, linestyle='--', alpha=0.7)
@@ -308,7 +303,6 @@ class HistogramPlot(BasePlot):
             self.guard.throttled_draw(self)
             
         except Exception as e:
-            print(f"Error plotting subplot3 histogram: {e}")
             import traceback
             traceback.print_exc()
     
@@ -319,7 +313,6 @@ class HistogramPlot(BasePlot):
 
         # 只在明确要求清除时才清空拟合数据（如高亮区域变化）
         if clear_fits and self.shared_fit_data and self.shared_fit_data.has_fits():
-            print("[Fix] Clearing shared fit data from update_highlighted_plots")
             self.shared_fit_data.clear_fits()
 
         # 调用父类方法更新基础绘图
@@ -364,7 +357,6 @@ class HistogramPlot(BasePlot):
                 self.shared_fit_data is not None and 
                 self.shared_fit_data.has_fits()):
                 
-                print(f"Displaying fits in Main View subplot3")
                 
                 # 获取拟合数据
                 fits, regions = self.shared_fit_data.get_fits()
@@ -398,7 +390,6 @@ class HistogramPlot(BasePlot):
                         line, = self.ax3.plot(y_fit, x_fit, '-', linewidth=1.0, color=color, zorder=15)
                         self._ax3_fit_lines.append(line)
                         
-                        print(f"Applied fit {i+1} to subplot3: color={color}, range={x_range}")
                 
                 # 确保轴范围能显示所有拟合曲线
                 if self._ax3_fit_lines:
@@ -411,19 +402,8 @@ class HistogramPlot(BasePlot):
                         new_ymax = max(current_ylim[1], fit_max)
                         if new_ymin != current_ylim[0] or new_ymax != current_ylim[1]:
                             self.ax3.set_ylim(new_ymin, new_ymax)
-                            print(f"Extended ax3 y-axis range to [{new_ymin:.4f}, {new_ymax:.4f}] to show all fits")
-                
-                print(f"Applied {len(fits)} fits to subplot3 in main view, displayed {len(self._ax3_fit_lines)} lines")
-            else:
-                if highlighted_data is None:
-                    print("No highlighted data available for subplot3 fit display")
-                elif not hasattr(self, 'ax3'):
-                    print("No ax3 available for fit display")
-                elif self.shared_fit_data is None or not self.shared_fit_data.has_fits():
-                    print("No shared fit data available for subplot3 display")
                 
         except Exception as e:
-            print(f"Error applying fits to subplot3 in main view: {e}")
             import traceback
             traceback.print_exc()
     
@@ -443,14 +423,12 @@ class HistogramPlot(BasePlot):
         
         # 先清空拟合数据（数据区域变化）
         if self.shared_fit_data and self.shared_fit_data.has_fits():
-            print("[move_highlight] Clearing shared fit data due to highlight position change")
             self.shared_fit_data.clear_fits()
             
             # 通知父组件清除相关显示
             if hasattr(self, 'parent_dialog') and self.parent_dialog:
                 if hasattr(self.parent_dialog, '_clear_shared_fits_on_data_change'):
                     # 使用父组件的清除方法确保完整清除
-                    print("[move_highlight] Calling parent dialog clear method")
                     self.parent_dialog._clear_shared_fits_on_data_change()
         
         self._validate_highlight_indices()
@@ -492,7 +470,6 @@ class HistogramPlot(BasePlot):
         if hasattr(self.cursor_manager, 'force_clear_on_tab_switch'):
             self.cursor_manager.force_clear_on_tab_switch()
             # 不立即重绘，等待tab切换完成后再重绘
-            print("[TAB_SWITCH_FIX] Called cursor force clear from plot coordinator")
         """立即同步拟合结果到主视图的subplot3"""
         if hasattr(self.fitting_manager, 'immediate_sync_to_main_view'):
             self.fitting_manager.immediate_sync_to_main_view()
@@ -559,4 +536,3 @@ class HistogramPlot(BasePlot):
         if hasattr(self.cursor_manager, 'force_clear_on_tab_switch'):
             self.cursor_manager.force_clear_on_tab_switch()
             # 不立即重绘，等待tab切换完成后再重绘
-            print("[TAB_SWITCH_FIX] Called cursor force clear from plot coordinator")

@@ -190,13 +190,11 @@ class CursorInfoPanel(QWidget):
                 canvas = self.parent_dialog.get_current_canvas()
                 if canvas and hasattr(canvas, 'get_cursor_info'):
                     cursor_info = canvas.get_cursor_info()
-                    print(f"[DEBUG] Delayed refresh found {len(cursor_info)} cursors")
                     if cursor_info:  # 只有在有数据时才刷新
                         self.refresh_cursor_list(cursor_info, force_update=True)
                     else:
-                        print("[DEBUG] Delayed refresh still found no cursor data")
+                        pass
         except Exception as e:
-            print(f"Error in delayed refresh: {e}")
             self._delayed_refresh_attempted = False
     
     def refresh_cursor_list(self, cursor_info_list, force_update=True):
@@ -206,7 +204,6 @@ class CursorInfoPanel(QWidget):
             
         # 在强制更新模式下，如果数据为空，先检查是否是真实的空数据
         if force_update and not cursor_info_list:
-            print("[DEBUG] refresh_cursor_list called with empty data in force_update mode")
             # 在强制更新模式下，如果是空数据，可能是数据还没有同步完成
             # 稍微延迟后再试一次，但要避免无限循环
             if not hasattr(self, '_delayed_refresh_attempted'):
@@ -267,7 +264,7 @@ class CursorInfoPanel(QWidget):
             self.update_statistics()
             
         except Exception as e:
-            print(f"Error refreshing cursor list: {e}")
+            pass
         finally:
             self._updating_data = False
     
@@ -329,7 +326,6 @@ class CursorInfoPanel(QWidget):
             self.update_statistics()
             
         except Exception as e:
-            print(f"Error in on_selection_changed: {e}")
             import traceback
             traceback.print_exc()
     

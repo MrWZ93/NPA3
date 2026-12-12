@@ -28,7 +28,7 @@ class FitDataManager:
             try:
                 cb()
             except Exception as e:
-                print(f"[FitDataManager] listener error: {e}")
+                pass
     
     def save_fits(self, fits, regions, data_range=None, data_hash=None):
         """保存拟合结果"""
@@ -36,7 +36,6 @@ class FitDataManager:
         self.fit_regions = [(r[0], r[1]) for r in regions if len(r) >= 2] if regions else []
         self.data_range = data_range
         self.data_hash = data_hash
-        print(f"Saved {len(self.gaussian_fits)} fits")
         self._notify()
     
     def get_fits(self):
@@ -46,17 +45,14 @@ class FitDataManager:
     def has_fits(self):
         """检查是否有拟合结果"""
         has_fits = len(self.gaussian_fits) > 0
-        print(f"[FitDataManager] has_fits() = {has_fits}, fit count = {len(self.gaussian_fits)}")
         return has_fits
     
     def clear_fits(self):
         """清除所有拟合结果"""
-        print(f"[FitDataManager] Clearing {len(self.gaussian_fits)} fits")
         self.gaussian_fits.clear()
         self.fit_regions.clear()
         self.data_range = None
         self.data_hash = None
-        print("[FitDataManager] All fits cleared")
         self._notify()
     
     def is_compatible_with_data(self, data_range, data_hash):
@@ -124,7 +120,6 @@ class FittingManager(QObject):
     def set_shared_fit_data(self, shared_fit_data):
         """设置共享的拟合数据引用"""
         self.shared_fit_data = shared_fit_data
-        print(f"Set shared fit data: {shared_fit_data}")
     
     def on_rect_select(self, eclick, erelease):
         """处理矩形选择器的框选区域"""
@@ -136,7 +131,6 @@ class FittingManager(QObject):
             self.rect_select_timer.start()
             
         except Exception as e:
-            print(f"Error in rectangle selector: {e}")
             import traceback
             traceback.print_exc()
     
@@ -169,7 +163,6 @@ class FittingManager(QObject):
         try:
             # 获取直方图数据
             if not hasattr(self.plot_canvas, 'histogram_data'):
-                print("No histogram data available for fitting")
                 return
                 
             # 获取数据在选择区域内的部分
@@ -177,12 +170,10 @@ class FittingManager(QObject):
             selected_data = self.plot_canvas.histogram_data[mask]
             
             if len(selected_data) < 10:
-                print("Not enough data points for Gaussian fitting")
                 return
             
             # 获取直方图bin信息
             if not hasattr(self.plot_canvas, 'hist_bin_centers'):
-                print("No histogram bin centers available")
                 return
                 
             bin_mask = (self.plot_canvas.hist_bin_centers >= x_min) & (self.plot_canvas.hist_bin_centers <= x_max)
@@ -190,7 +181,6 @@ class FittingManager(QObject):
             y_data = self.plot_canvas.hist_counts[bin_mask]
             
             if len(x_data) < 3:
-                print("Not enough histogram bins for Gaussian fitting")
                 return
             
             # 高斯函数
@@ -272,10 +262,9 @@ class FittingManager(QObject):
                 self.immediate_sync_to_main_view()
                 
             except RuntimeError as e:
-                print(f"Error fitting Gaussian: {e}")
+                pass
                 
         except Exception as e:
-            print(f"Error in Gaussian fitting: {e}")
             import traceback
             traceback.print_exc()
     
@@ -293,7 +282,6 @@ class FittingManager(QObject):
                         if fit['line'] in self.plot_canvas.ax.lines:
                             fit['line'].remove()
                     except Exception as e:
-                        print(f"Error removing line: {e}")
                         try:
                             fit['line'].set_visible(False)
                         except:
@@ -306,11 +294,9 @@ class FittingManager(QObject):
                         else:
                             fit['text'].set_visible(False)
                     except Exception as e:
-                        print(f"Error removing text: {e}")
                         try:
                             fit['text'].set_visible(False)
                         except Exception as e2:
-                            print(f"Error hiding text: {e2}")
                             pass
             
             self.gaussian_fits.clear()
@@ -340,7 +326,6 @@ class FittingManager(QObject):
             self.plot_canvas.draw()
             
         except Exception as e:
-            print(f"Error clearing fits: {e}")
             import traceback
             traceback.print_exc()
     
@@ -348,7 +333,6 @@ class FittingManager(QObject):
         """删除特定的拟合"""
         try:
             if not self.gaussian_fits:
-                print("No fits to delete")
                 return False
             
             # 直接使用索引匹配（fit_index从1开始，数组索引从0开始）
@@ -356,11 +340,9 @@ class FittingManager(QObject):
             
             # 检查索引是否有效
             if target_index < 0 or target_index >= len(self.gaussian_fits):
-                print(f"Invalid fit index {fit_index}, valid range: 1-{len(self.gaussian_fits)}")
                 return False
             
             fit = self.gaussian_fits[target_index]
-            print(f"Deleting fit {fit_index} (array index {target_index})")
             
             # 安全从图中移除元素
             if 'line' in fit and fit['line']:
@@ -368,7 +350,6 @@ class FittingManager(QObject):
                     if fit['line'] in self.plot_canvas.ax.lines:
                         fit['line'].remove()
                 except Exception as e:
-                    print(f"Error removing line: {e}")
                     try:
                         fit['line'].set_visible(False)
                     except:
@@ -381,11 +362,9 @@ class FittingManager(QObject):
                     else:
                         fit['text'].set_visible(False)
                 except Exception as e:
-                    print(f"Error removing text: {e}")
                     try:
                         fit['text'].set_visible(False)
                     except Exception as e2:
-                        print(f"Error hiding text: {e2}")
                         pass
             
             # 移除相关的区域高亮
@@ -395,7 +374,7 @@ class FittingManager(QObject):
                     if region and hasattr(self.plot_canvas.ax, 'patches') and region in self.plot_canvas.ax.patches:
                         region.remove()
                 except Exception as e:
-                    print(f"Error removing region: {e}")
+                    pass
                 self.fit_regions.pop(target_index)
             
             # 从列表中移除
@@ -412,7 +391,6 @@ class FittingManager(QObject):
             if len(self.gaussian_fits) == 0:
                 if self.shared_fit_data is not None:
                     self.shared_fit_data.clear_fits()
-                    print("Cleared shared fit data after deleting last fit")
             else:
                 self.save_current_fits()
             
@@ -422,11 +400,9 @@ class FittingManager(QObject):
             # 重新绘制
             self.plot_canvas.draw()
             
-            print(f"Successfully deleted fit {fit_index}, {len(self.gaussian_fits)} fits remaining")
             return True
             
         except Exception as e:
-            print(f"Error deleting specific fit: {e}")
             import traceback
             traceback.print_exc()
             return False
@@ -442,7 +418,6 @@ class FittingManager(QObject):
                 try:
                     fit['text'].set_text(new_text)
                 except Exception as e:
-                    print(f"Error updating text for fit {fit_num}: {e}")
                     try:
                         fit['text'].set_visible(False)
                     except:
@@ -450,7 +425,6 @@ class FittingManager(QObject):
     
     def _renumber_fits_and_update_panel(self):
         """重新编号拟合并更新信息面板"""
-        print(f"Renumbering {len(self.gaussian_fits)} remaining fits and updating panel")
         
         # 首先清空拟合信息面板
         if (hasattr(self.plot_canvas, 'parent_dialog') and 
@@ -458,7 +432,6 @@ class FittingManager(QObject):
             hasattr(self.plot_canvas.parent_dialog, 'fit_info_panel')):
             
             self.plot_canvas.parent_dialog.fit_info_panel.clear_all_fits()
-            print("Cleared fit info panel")
         
         # 重新编号并重新添加所有拟合到信息面板
         for i, fit in enumerate(self.gaussian_fits):
@@ -473,7 +446,6 @@ class FittingManager(QObject):
                 try:
                     fit['text'].set_text(new_text)
                 except Exception as e:
-                    print(f"Error updating text for fit {fit_num}: {e}")
                     try:
                         fit['text'].set_visible(False)
                     except:
@@ -487,11 +459,9 @@ class FittingManager(QObject):
                 self.plot_canvas.parent_dialog.fit_info_panel.add_fit(
                     fit_num, amp, mu, sigma, x_range, color
                 )
-                print(f"Re-added fit {fit_num} to panel")
         
         # 更新拟合信息字符串
         self.update_fit_info_string()
-        print("Renumbering and panel update completed")
     
     # ------------------------------------------------------------------
     # 基线（I₀）相关
@@ -583,10 +553,8 @@ class FittingManager(QObject):
             # 保存到共享数据
             if self.shared_fit_data is not None:
                 self.shared_fit_data.save_fits(current_fits, current_regions, data_range, data_hash)
-                print(f"Saved {len(current_fits)} fits to shared data")
                 
         except Exception as e:
-            print(f"Error saving fits: {e}")
             import traceback
             traceback.print_exc()
     
@@ -603,45 +571,31 @@ class FittingManager(QObject):
                     main_canvas._ax3_fit_lines = []
                 
                 if hasattr(main_canvas, 'update_highlighted_plots'):
-                    print(f"Triggering sync to main view - current fits: {len(self.gaussian_fits)}")
                     main_canvas.update_highlighted_plots()
                     main_canvas.draw()
-                    print(f"Immediate sync to main view subplot3 completed")
         except Exception as e:
-            print(f"Error in immediate sync to main view: {e}")
             import traceback
             traceback.print_exc()
     
     def restore_fits_from_shared_data(self):
         """从共享数据恢复拟合结果"""
         if self.shared_fit_data is None or not self.shared_fit_data.has_fits():
-            print("[Restore] No shared fit data to restore")
             return False
             
         try:
-            # 检查数据兼容性（放宽检查条件）
-            data_hash = self._calculate_data_hash()
-            if data_hash is None:
-                print("[Restore] Cannot calculate data hash for compatibility check")
-                # 放宽检查，允许恢复
-            
             # 获取共享的拟合数据
             fits, regions = self.shared_fit_data.get_fits()
             
             if not fits:
-                print("[Restore] No fits found in shared data")
                 return False
             
-            print(f"[Restore] Restoring {len(fits)} fits from shared data")
             
             # 应用到当前图表
             self.apply_fits_to_plot(fits, regions)
             
-            print(f"[Restore] Successfully restored {len(fits)} fits from shared data")
             return True
             
         except Exception as e:
-            print(f"[Restore] Error restoring fits from shared data: {e}")
             import traceback
             traceback.print_exc()
             return False
@@ -649,7 +603,6 @@ class FittingManager(QObject):
     def apply_fits_to_plot(self, fits, regions):
         """将拟合结果应用到当前图表"""
         try:
-            print(f"[Restore] Applying {len(fits)} fits to plot")
             
             # 清除现有的拟合
             self._clear_existing_fits()
@@ -661,14 +614,12 @@ class FittingManager(QObject):
             # 应用每个拟合
             for i, fit_data in enumerate(fits):
                 if not fit_data or 'popt' not in fit_data:
-                    print(f"[Restore] Skipping invalid fit data at index {i}")
                     continue
                     
                 popt = fit_data['popt']
                 x_range = fit_data['x_range']
                 color = fit_data['color']
                 
-                print(f"[Restore] Drawing fit {i+1}: mu={popt[1]:.3f}, sigma={popt[2]:.3f}, color={color}")
                 # 绘制拟合曲线
                 self._draw_fit_curve(popt, x_range, color, i + 1, fit_data.get('mu_se'))
                 
@@ -677,7 +628,6 @@ class FittingManager(QObject):
                 self.plot_canvas.parent_dialog and 
                 hasattr(self.plot_canvas.parent_dialog, 'fit_info_panel')):
                 
-                print(f"[Restore] Updating fit info panel with {len(fits)} fits")
                 self.plot_canvas.parent_dialog.fit_info_panel.clear_all_fits()
                 for i, fit_data in enumerate(fits):
                     if fit_data and 'popt' in fit_data:
@@ -685,16 +635,13 @@ class FittingManager(QObject):
                         self.plot_canvas.parent_dialog.fit_info_panel.add_fit(
                             i + 1, amp, mu, sigma, fit_data['x_range'], fit_data['color']
                         )
-                        print(f"[Restore] Added fit {i+1} to info panel")
             else:
-                print("[Restore] fit_info_panel not available for update")
+                pass
             
             # 更新拟合信息字符串
             self.update_fit_info_string()
-            print(f"[Restore] Updated fit info string")
                 
         except Exception as e:
-            print(f"[Restore] Error applying fits to plot: {e}")
             import traceback
             traceback.print_exc()
     
@@ -739,7 +686,6 @@ class FittingManager(QObject):
             self.fit_regions.append((x_range[0], x_range[1], region))
                 
         except Exception as e:
-            print(f"Error drawing fit curve: {e}")
             import traceback
             traceback.print_exc()
     
@@ -752,7 +698,6 @@ class FittingManager(QObject):
                         if fit['line'] in self.plot_canvas.ax.lines:
                             fit['line'].remove()
                     except Exception as e:
-                        print(f"Error removing line: {e}")
                         try:
                             fit['line'].set_visible(False)
                         except:
@@ -765,11 +710,9 @@ class FittingManager(QObject):
                         else:
                             fit['text'].set_visible(False)
                     except Exception as e:
-                        print(f"Error removing text: {e}")
                         try:
                             fit['text'].set_visible(False)
                         except Exception as e2:
-                            print(f"Error hiding text: {e2}")
                             pass
             
             for region_data in self.fit_regions:
@@ -778,14 +721,12 @@ class FittingManager(QObject):
                         if region_data[2] in self.plot_canvas.ax.patches:
                             region_data[2].remove()
                     except Exception as e:
-                        print(f"Error removing region: {e}")
                         try:
                             region_data[2].set_visible(False)
                         except:
                             pass
                         
         except Exception as e:
-            print(f"Error clearing existing fits: {e}")
             import traceback
             traceback.print_exc()
     
@@ -816,7 +757,6 @@ class FittingManager(QObject):
             
             # 检查索引是否有效
             if target_index < 0 or target_index >= len(self.gaussian_fits):
-                print(f"Invalid fit index {fit_index}, valid range: 1-{len(self.gaussian_fits)}")
                 self.plot_canvas.draw()
                 return
             
@@ -826,17 +766,15 @@ class FittingManager(QObject):
             if 'line' in target_fit and target_fit['line']:
                 try:
                     target_fit['line'].set_linewidth(3.0)  # 加粗显示
-                    print(f"Highlighted fit {fit_index} (index {target_index}) with bold line")
                 except Exception as e:
-                    print(f"Error highlighting fit line: {e}")
+                    pass
             else:
-                print(f"No line found for fit {fit_index}")
+                pass
             
             # 重绘图表
             self.plot_canvas.draw()
             
         except Exception as e:
-            print(f"Error highlighting fit {fit_index}: {e}")
             import traceback
             traceback.print_exc()
     
@@ -851,4 +789,4 @@ class FittingManager(QObject):
             self.plot_canvas.draw()
             
         except Exception as e:
-            print(f"Error toggling fit labels: {e}")
+            pass

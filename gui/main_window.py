@@ -94,7 +94,7 @@ class FileExplorerApp(QMainWindow):
         self.processed_files_widget.cancel_pending_load()
         if self._job is not None:
             self._close_pending = True
-            self.statusBar.showMessage("正在等待后台任务结束后关闭…")
+            self.statusBar.showMessage("Waiting for background task to finish before closing…")
             event.ignore()
             return
         # PSD may still be cancelling a calculation. Wait for its finished signal
@@ -178,7 +178,7 @@ class FileExplorerApp(QMainWindow):
         self.setWindowIcon(QIcon.fromTheme("accessories-text-editor", QIcon.fromTheme("text-x-generic")))
         
         # 设置窗口标题和大小
-        self.setWindowTitle("NP_Analyzer")
+        self.setWindowTitle("NPA")
         self.resize(*self._restored_window_size())
         
         # 应用全局样式（对话框沿用）；主界面自己的样式加在中央区域上
@@ -381,7 +381,7 @@ class FileExplorerApp(QMainWindow):
         self.right_splitter.setChildrenCollapsible(False)  # 防止完全折叠
         
         # 处理后文件区域 (放在上半部分)
-        self.processed_files_widget = ProcessedFilesWidget()
+        self.processed_files_widget = ProcessedFilesWidget(self)
         
         # 数据操作标签页 (放在下半部分)
         # tabs已经在前面创建了，直接使用
@@ -440,9 +440,9 @@ class FileExplorerApp(QMainWindow):
         branch = _detect_release_branch()
         version_text = f"NPA v{APP_VERSION}"
         if branch == 'stable':
-            version_text += f" · 稳定版 {APP_STAGE}"
+            version_text += f" · Stable {APP_STAGE}"
         elif branch:
-            version_text += f" · 测试版 {APP_STAGE}"
+            version_text += f" · Test {APP_STAGE}"
         else:
             version_text += f" · {APP_STAGE}"
         version_label = QLabel(version_text)
@@ -478,7 +478,7 @@ class FileExplorerApp(QMainWindow):
         """Keep file-dependent titles, tool entries and empty state in sync."""
         path = self.current_file_path
         name = os.path.basename(path) if path else None
-        self.setWindowTitle(f"NP_Analyzer - {name}" if name else "NP_Analyzer")
+        self.setWindowTitle(f"NPA - {name}" if name else "NPA")
         if not path and self.visualizer.data is None:
             self.center_stack.setCurrentWidget(self.empty_state)
         label = ('Spikes Detector' if not path else
@@ -538,12 +538,12 @@ class FileExplorerApp(QMainWindow):
 
     @staticmethod
     def _drop_path(mime):
-        # A drop is one request: choose the first supported local file.
+        # A drop is one request: choose the first local folder or supported file.
         for url in mime.urls():
             if url.isLocalFile():
                 path = url.toLocalFile()
-                if (os.path.isfile(path) and
-                        (is_image_file(path) or os.path.splitext(path)[1].lower() in DATA_EXTENSIONS)):
+                if (os.path.isdir(path) or (os.path.isfile(path) and
+                        (is_image_file(path) or os.path.splitext(path)[1].lower() in DATA_EXTENSIONS))):
                     return path
         return None
 
@@ -556,7 +556,9 @@ class FileExplorerApp(QMainWindow):
         path = self._drop_path(event.mimeData())
         if path:
             event.acceptProposedAction()
-            if is_image_file(path):
+            if os.path.isdir(path):
+                self._open_recent_folder(path)
+            elif is_image_file(path):
                 self._start_file_load(path, image=True)
             else:
                 self._load_timeseries_file(path)
@@ -1075,7 +1077,7 @@ class FileExplorerApp(QMainWindow):
     def _busy(self):
         if self._job is None:
             return False
-        self.statusBar.showMessage("忙碌：正在执行后台任务，已忽略新请求")
+        self.statusBar.showMessage("Busy: a background task is running; new request ignored")
         return True
 
     def _start_job(self, kind, work, apply, message, path=None):
@@ -1108,7 +1110,7 @@ class FileExplorerApp(QMainWindow):
                 self.unsetCursor()
                 success = apply(job.result)
         except Exception as exc:
-            self.statusBar.showMessage(f"任务失败: {exc}")
+            self.statusBar.showMessage(f"Task failed: {exc}")
             QMessageBox.warning(self, "Error", str(exc))
         finally:
             self.unsetCursor()
@@ -1151,7 +1153,7 @@ class FileExplorerApp(QMainWindow):
             return True
 
         return self._start_job("load", work, apply,
-                               f"正在加载 {os.path.basename(file_path)}…", file_path)
+                               f"Loading {os.path.basename(file_path)}…", file_path)
 
     def _apply_image(self, file_path, image_data, info):
         self.current_file_path = file_path
@@ -1374,7 +1376,7 @@ class FileExplorerApp(QMainWindow):
             return True
 
         kind = "preview" if preview else "process"
-        return self._start_job(kind, work, apply, "正在预览…" if preview else "正在处理…")
+        return self._start_job(kind, work, apply, "Preparing preview…" if preview else "Processing…")
 
     def _apply_processed_result(self, operation, processed_data, message, show_info_dialog=True):
         """应用处理结果到主窗口和可视化器"""

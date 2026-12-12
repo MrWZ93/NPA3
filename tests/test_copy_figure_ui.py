@@ -17,9 +17,9 @@ from core.figure_exporter import ChannelViewSlice, FigureExportConfig  # noqa: E
 from core.image_loader import ImageData  # noqa: E402
 from gui.components.copy_figure_dialog import (  # noqa: E402
     CopyFigureDialog,
-    copy_array_to_clipboard,
     copy_png_bytes_to_clipboard,
 )
+from gui.export_tools import copy_array_to_clipboard
 from gui.components.image_viewer import ImageViewerWidget  # noqa: E402
 
 _APP = None

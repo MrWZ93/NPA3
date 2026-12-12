@@ -17,19 +17,18 @@ def show_navigation_help(window):
                 shortcuts.append(f'<tr><td>{escape(key)}</td><td>{escape(top.text())} → '
                                  f'{escape(action.text())}</td></tr>')
     dialog = QDialog(window)
-    dialog.setWindowTitle('NP_Analyzer Help')
+    dialog.setWindowTitle('NPA Help')
     dialog.resize(1000, 760)
     layout = QVBoxLayout(dialog)
     browser = QTextBrowser(dialog)
     browser.setHtml('''
-    <h2>NP_Analyzer Help</h2>
+    <h2>NPA Help</h2>
     <h3>Getting started</h3>
     <p>Use File → Open Folder, then click a file in the left file list (or press
     Enter on the selected file). You can also drop a file or folder into the main
     window. The right Processed Files list opens saved results.</p>
     <p>Use the Process tab to choose an operation, Preview to compare filtering,
-    and Apply to use a preview result. Save Processed (File menu; Save Results on
-    the toolbar) saves the current processed data. The View tab controls channels
+    and Apply to use a preview result. Save Results (File menu or toolbar) saves the current processed data. The View tab controls channels
     and display settings; Info shows metadata; Notes stores file notes.</p>
     <h3>Mouse gestures</h3>
     <p>These rules apply when Matplotlib toolbar Pan/Zoom is off. Wheel up zooms

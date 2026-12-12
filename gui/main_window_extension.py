@@ -23,7 +23,7 @@ def setup_menu_bar(self):
     self.recent_folders_menu = file_menu.addMenu('Recent Folders')
     self._refresh_recent_folders()
     file_menu.addSeparator()
-    self.save_processed_action = action(file_menu, 'Save Processed', self.save_processed_data,
+    self.save_processed_action = action(file_menu, 'Save Results', self.save_processed_data,
                                         QKeySequence.StandardKey.Save)
     action(file_menu, 'Set Default Path', self.set_default_path)
     file_menu.addSeparator()

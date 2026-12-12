@@ -14,7 +14,17 @@ from scipy.optimize import curve_fit
 from PyQt6.QtCore import QTimer, QObject, pyqtSignal
 from .plot_utils import ColorManager, DataHasher
 
+from .error_handler import safe_exc_info
+
 logger = logging.getLogger(__name__)
+
+
+def _hide_after_failed_removal(artists, key, failure_message):
+    """Keep clearing the remaining artists even if hiding also fails."""
+    try:
+        artists[key].set_visible(False)
+    except Exception as exc:
+        logger.warning(failure_message, type(exc).__name__)
 
 
 class _FitLabel(Text):
@@ -155,9 +165,8 @@ class FittingManager(QObject):
             self.pending_rect_coords = (x_min, x_max)
             self.rect_select_timer.start()
             
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            logger.exception("Could not schedule the fit selection", exc_info=safe_exc_info())
     
     def _delayed_rect_select(self):
         """延迟处理框选区域"""
@@ -270,9 +279,8 @@ class FittingManager(QObject):
             except RuntimeError as exc:
                 logger.warning("Gaussian fitting or display failed (%s)", type(exc).__name__)
                 
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            logger.exception("Could not fit the selected histogram region", exc_info=safe_exc_info())
     
     def clear_fits(self):
         """清除所有高斯拟合"""
@@ -291,10 +299,7 @@ class FittingManager(QObject):
                             fit['line'].remove()
                     except Exception as exc:
                         logger.warning("Could not remove a fit artist, hiding it (%s)", type(exc).__name__)
-                        try:
-                            fit['line'].set_visible(False)
-                        except Exception as exc:
-                            logger.warning("Could not hide the cleared fit line (%s)", type(exc).__name__)
+                        _hide_after_failed_removal(fit, 'line', "Could not hide the cleared fit line (%s)")
                 
                 if 'text' in fit and fit['text']:
                     try:
@@ -304,10 +309,7 @@ class FittingManager(QObject):
                             fit['text'].set_visible(False)
                     except Exception as exc:
                         logger.warning("Could not remove a fit artist, hiding it (%s)", type(exc).__name__)
-                        try:
-                            fit['text'].set_visible(False)
-                        except Exception as exc:
-                            logger.warning("Could not hide the cleared fit label (%s)", type(exc).__name__)
+                        _hide_after_failed_removal(fit, 'text', "Could not hide the cleared fit label (%s)")
             
             self.gaussian_fits.clear()
             
@@ -335,9 +337,8 @@ class FittingManager(QObject):
             # 重绘
             self.plot_canvas.draw()
             
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            logger.exception("Could not clear Gaussian fits", exc_info=safe_exc_info())
     
     def update_specific_fit(self, fit_index, params):
         """Rebuild both views with the manual values, discarding the old fit error."""
@@ -374,10 +375,7 @@ class FittingManager(QObject):
                         fit['line'].remove()
                 except Exception as exc:
                     logger.warning("Could not remove a fit artist, hiding it (%s)", type(exc).__name__)
-                    try:
-                        fit['line'].set_visible(False)
-                    except Exception as exc:
-                        logger.warning("Could not hide the deleted fit line (%s)", type(exc).__name__)
+                    _hide_after_failed_removal(fit, 'line', "Could not hide the deleted fit line (%s)")
             
             if 'text' in fit and fit['text']:
                 try:
@@ -387,10 +385,7 @@ class FittingManager(QObject):
                         fit['text'].set_visible(False)
                 except Exception as exc:
                     logger.warning("Could not remove a fit artist, hiding it (%s)", type(exc).__name__)
-                    try:
-                        fit['text'].set_visible(False)
-                    except Exception as exc:
-                        logger.warning("Could not hide the deleted fit label (%s)", type(exc).__name__)
+                    _hide_after_failed_removal(fit, 'text', "Could not hide the deleted fit label (%s)")
             
             # 移除相关的区域高亮
             if target_index < len(self.fit_regions):
@@ -428,9 +423,8 @@ class FittingManager(QObject):
             
             return True
             
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            logger.exception("Could not delete a Gaussian fit", exc_info=safe_exc_info())
             return False
     
     def _renumber_fits(self):
@@ -582,9 +576,8 @@ class FittingManager(QObject):
             if self.shared_fit_data is not None:
                 self.shared_fit_data.save_fits(current_fits, current_regions, data_range, data_hash)
                 
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            logger.exception("Could not save shared fits", exc_info=safe_exc_info())
     
     def immediate_sync_to_main_view(self):
         dialog = getattr(self.plot_canvas, 'parent_dialog', None)
@@ -611,9 +604,8 @@ class FittingManager(QObject):
             
             return True
             
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            logger.exception("Could not restore shared fits", exc_info=safe_exc_info())
             return False
     
     def apply_fits_to_plot(self, fits, regions):
@@ -657,9 +649,8 @@ class FittingManager(QObject):
             # 更新拟合信息字符串
             self.update_fit_info_string()
                 
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            logger.exception("Could not apply fits to the plot", exc_info=safe_exc_info())
     
     def _draw_fit_curve(self, popt, x_range, color, fit_num, mu_se=None):
         """绘制单个拟合曲线"""
@@ -696,9 +687,8 @@ class FittingManager(QObject):
             # 添加区域高亮
             self.highlight_selected_region(*x_range)
                 
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            logger.exception("Could not draw a Gaussian fit", exc_info=safe_exc_info())
     
     def _clear_existing_fits(self):
         """清除现有的拟合绘图对象"""
@@ -710,10 +700,7 @@ class FittingManager(QObject):
                             fit['line'].remove()
                     except Exception as exc:
                         logger.warning("Could not remove a fit artist, hiding it (%s)", type(exc).__name__)
-                        try:
-                            fit['line'].set_visible(False)
-                        except Exception as exc:
-                            logger.warning("Could not hide the previous fit line (%s)", type(exc).__name__)
+                        _hide_after_failed_removal(fit, 'line', "Could not hide the previous fit line (%s)")
                 
                 if 'text' in fit and fit['text']:
                     try:
@@ -723,10 +710,7 @@ class FittingManager(QObject):
                             fit['text'].set_visible(False)
                     except Exception as exc:
                         logger.warning("Could not remove a fit artist, hiding it (%s)", type(exc).__name__)
-                        try:
-                            fit['text'].set_visible(False)
-                        except Exception as exc:
-                            logger.warning("Could not hide the previous fit label (%s)", type(exc).__name__)
+                        _hide_after_failed_removal(fit, 'text', "Could not hide the previous fit label (%s)")
             
             for region_data in self.fit_regions:
                 if len(region_data) >= 3 and region_data[2]:
@@ -735,14 +719,10 @@ class FittingManager(QObject):
                             region_data[2].remove()
                     except Exception as exc:
                         logger.warning("Could not remove a fit artist, hiding it (%s)", type(exc).__name__)
-                        try:
-                            region_data[2].set_visible(False)
-                        except Exception as exc:
-                            logger.warning("Could not hide the previous fit region (%s)", type(exc).__name__)
+                        _hide_after_failed_removal(region_data, 2, "Could not hide the previous fit region (%s)")
                         
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            logger.exception("Could not clear previous fit artists", exc_info=safe_exc_info())
     
     def _calculate_data_hash(self):
         """计算数据哈希值用于检测数据变化"""
@@ -788,9 +768,8 @@ class FittingManager(QObject):
             # 重绘图表
             self.plot_canvas.draw()
             
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            logger.exception("Could not highlight a Gaussian fit", exc_info=safe_exc_info())
     
     def toggle_fit_labels(self, visible):
         """切换拟合标签可见性"""

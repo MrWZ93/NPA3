@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import (QVBoxLayout, QHBoxLayout, QGroupBox, QWidget,
 from PyQt6.QtCore import Qt, QSize
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
-from .histogram_plot import HistogramPlot
+from .plot_coordinator import HistogramPlot
 from .controls import HistogramControlPanel, FileChannelControl
 from .export_tools import ExportToolsPanel
 from .fit_info_panel import FitInfoPanel

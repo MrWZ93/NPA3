@@ -10,7 +10,6 @@ Fit Info Panel - 拟合结果面板
 - Delete Selected / Hide Labels
 - Details：所选拟合的全部数值（含 μ 与 Δ 的标准误差）
 
-为兼容其它模块，保留 fit_list（count / item(i).data(UserRole) / clear）、info_label、stats_label。
 """
 
 import logging
@@ -67,36 +66,6 @@ SETTINGS_KEY = "histogram_copy"
 
 def _num(v, fmt="{:.4f}"):
     return "—" if v is None else fmt.format(v)
-
-
-class _Row:
-    """兼容旧 QListWidgetItem 接口：item.data(UserRole) 返回该拟合的数据字典"""
-
-    def __init__(self, data):
-        self._data = data
-
-    def data(self, role=USER_ROLE):
-        return self._data if role == USER_ROLE else None
-
-    def setData(self, role, value):
-        if role == USER_ROLE:
-            self._data = value
-
-
-class _FitListAdapter:
-    """兼容旧代码中的 fit_info_panel.fit_list（count / item / clear）"""
-
-    def __init__(self, panel):
-        self._panel = panel
-
-    def count(self):
-        return len(self._panel.rows)
-
-    def item(self, i):
-        return _Row(self._panel.rows[i]) if 0 <= i < len(self._panel.rows) else None
-
-    def clear(self):
-        self._panel.clear_all_fits()
 
 
 class FitEditDialog(QDialog):
@@ -211,7 +180,6 @@ class FitInfoPanel(QWidget):
         self.rows = []                    # 每个拟合的数据字典（按序号）
         self._has_baseline = False
         self._baseline_info = None        # Resolved 或 None
-        self.fit_list = _FitListAdapter(self)
         self.copy_settings = self._load_copy_settings()
 
         layout = QVBoxLayout(self)

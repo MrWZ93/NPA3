@@ -13,6 +13,8 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QListWidget,
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor
 
+from .error_handler import safe_exc_info
+
 logger = logging.getLogger(__name__)
 
 
@@ -243,9 +245,8 @@ class CursorInfoPanel(QWidget):
             
             self.update_statistics()
             
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            logger.exception("Could not update the cursor panel selection", exc_info=safe_exc_info())
     
     def on_cursor_item_clicked(self, item):
         """处理cursor列表项被点击"""

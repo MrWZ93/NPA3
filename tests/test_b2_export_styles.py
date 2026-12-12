@@ -34,7 +34,7 @@ def outputs(tmp_path, monkeypatch):
     dialog = NS(data_manager=dm, tab_widget=NS(currentIndex=lambda: 0),
                 plot_canvas=NS(data=values, highlight_min=0, highlight_max=4, invert_data=True),
                 histogram_control=NS(get_bins=lambda: 2),
-                fit_info_panel=NS(fit_list=NS(count=lambda: 1, item=lambda i: NS(data=lambda role: fit))))
+                fit_info_panel=NS(rows=[fit]))
     exporter = hist.IntegratedDataExporter(dialog)
     result = {}
     for name in ['histogram_stats', 'fit_data', 'raw_data']:

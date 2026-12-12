@@ -5,8 +5,20 @@ Error Handler - 错误处理模块
 提供集中化的错误处理功能
 """
 
-import traceback
+import logging
+import sys
 from PyQt6.QtWidgets import QMessageBox
+
+logger = logging.getLogger(__name__)
+
+
+def safe_exc_info():
+    """Keep code locations and exception type without logging values or chained errors."""
+    exc_type, _, tb = sys.exc_info()
+    if exc_type is None:
+        return None
+    return Exception, Exception(exc_type.__name__), tb
+
 
 class ErrorHandler:
     """集中化错误处理类"""
@@ -20,7 +32,7 @@ class ErrorHandler:
             parent: 父窗口对象
             error: 错误对象或错误消息字符串
             title: 对话框标题
-            show_traceback: 是否打印堆栈跟踪
+            show_traceback: 是否记录堆栈跟踪
             show_message: 是否显示消息框
             log_error: 是否记录错误到日志
             status_bar: 状态栏对象（可选）
@@ -34,17 +46,11 @@ class ErrorHandler:
         else:
             error_msg = str(error)
         
-        # 打印堆栈跟踪
         if show_traceback:
-            traceback.print_exc()
-        
-        # 记录错误到日志
-        if log_error:
-            import logging
-            logging.error(f"{title}: {error_msg}")
-            if show_traceback:
-                logging.error(traceback.format_exc())
-        
+            logger.exception("Histogram operation failed", exc_info=safe_exc_info())
+        elif log_error:
+            logger.error("Histogram operation failed")
+
         # 更新状态栏
         if status_bar:
             status_bar.showMessage(f"Error: {error_msg}")

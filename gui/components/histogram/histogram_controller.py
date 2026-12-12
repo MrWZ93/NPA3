@@ -316,9 +316,8 @@ class HistogramController:
         # 强制清除Fit Results面板
         try:
             if hasattr(self.view, 'fit_info_panel') and self.view.fit_info_panel is not None:
-                # 直接清空列表
-                self.view.fit_info_panel.fit_list.clear()
-                # 调用正式的清除方法
+                # 旧列表和面板各清理一次，保留两次 fit_selected 和 items_changed 通知。
+                self.view.fit_info_panel.clear_all_fits()
                 self.view.fit_info_panel.clear_all_fits()
         except Exception as exc:
             logger.warning("Could not clear the fit panel (%s)", type(exc).__name__)

@@ -18,6 +18,8 @@ from PyQt6.QtCore import pyqtSignal
 
 from .plot_utils import RecursionGuard, DataCleaner, AxisCalculator
 
+from .error_handler import safe_exc_info
+
 logger = logging.getLogger(__name__)
 
 
@@ -344,9 +346,8 @@ class BasePlot(FigureCanvas):
             self._rebind_ax2()
             self._emit_highlight_changed()
                     
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            logger.exception("Could not update the highlighted plots", exc_info=safe_exc_info())
         finally:
             self.guard.set_updating("update_highlighted_plots", False)
     

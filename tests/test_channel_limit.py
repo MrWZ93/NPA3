@@ -110,29 +110,13 @@ def test_abf_loads_only_first_two_channels_by_default(tmp_path, monkeypatch):
     assert list(data_all.keys()) == ["Channel 1", "Channel 2", "Channel 3", "Channel 4"]
 
 
-def test_main_window_limit_two_channels_toggle(tmp_path, monkeypatch):
+def test_main_window_limit_two_channels_toggle(tmp_path, monkeypatch, isolated_user_data):
     from PyQt6.QtWidgets import QApplication
     from gui.main_window import FileExplorerApp
-    from utils.config_manager import ConfigManager
-    from utils.notes_manager import NotesManager
 
     app = QApplication.instance() or QApplication([])
 
-    cfg_dir = tmp_path / ".npa"
-    cfg_dir.mkdir()
-
-    def fake_cfg_init(self, config_file="config.json"):
-        self.config_dir = str(cfg_dir)
-        self.config_file = str(cfg_dir / config_file)
-        self.config = self.load_config()
-
-    monkeypatch.setattr(ConfigManager, "__init__", fake_cfg_init)
-    orig_notes_init = NotesManager.__init__
-    monkeypatch.setattr(
-        NotesManager,
-        "__init__",
-        lambda self, notes_dir="": orig_notes_init(self, str(tmp_path / "notes")),
-    )
+    # Configuration and notes use the shared isolated_user_data fixture.
 
     csv_path = tmp_path / "three_ch.csv"
     csv_path.write_text(

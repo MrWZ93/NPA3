@@ -42,7 +42,7 @@ from gui.components.copy_figure_dialog import (
 )
 from gui.components.image_viewer import ImageViewerWidget
 from gui.components.psd_analyzer import PSDAnalyzerDialog
-from utils.config_manager import ConfigManager  # 添加ConfigManager导入
+from utils.config_manager import ConfigManager, DEFAULT_CONFIG
 from utils.file_utils import show_file_context_menu
 
 from gui.components.fitter_dialog import SimpleFitterDialog
@@ -61,6 +61,7 @@ class FileExplorerApp(QMainWindow):
     """主应用窗口"""
     def closeEvent(self, event):
         """Window closing event - save configuration and clean up threads"""
+        self.processed_files_widget.cancel_pending_load()
         # Save window size
         self.config_manager.update_config('window_size', [self.width(), self.height()])
         
@@ -125,7 +126,7 @@ class FileExplorerApp(QMainWindow):
         
         # 设置窗口标题和大小
         self.setWindowTitle("NP_Analyzer")
-        self.resize(1200, 800)  # 减小初始窗口大小以适应小屏幕
+        self.resize(*self._restored_window_size())
         
         # 应用全局样式（对话框沿用）；主界面自己的样式加在中央区域上
         self.setStyleSheet(app_style())
@@ -331,7 +332,7 @@ class FileExplorerApp(QMainWindow):
         self.right_splitter.addWidget(self.tabs)
         
         # 设置右侧分割器的初始比例 (上:下 = 1:2，Processed Files更紧凑)
-        self.right_splitter.setSizes([150, 600])
+        self.right_splitter.setSizes(self._saved_sizes('right_splitter_sizes', 2))
         self.right_splitter.setStretchFactor(0, 0)
         self.right_splitter.setStretchFactor(1, 1)
         
@@ -344,7 +345,7 @@ class FileExplorerApp(QMainWindow):
         self.splitter.addWidget(self.right_widget)
         
         # 设置分割器的初始大小，给中间区域更多空间
-        self.splitter.setSizes([230, 860, 320])  # 调整分割器初始大小比例
+        self.splitter.setSizes(self._saved_sizes('splitter_sizes', 3))
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setStretchFactor(2, 0)
@@ -385,6 +386,39 @@ class FileExplorerApp(QMainWindow):
         # 当前选中的文件路径
         self.current_file_path = None
         self.processed_data = None
+
+        rate_input = self.viz_controls_tab.sampling_rate_input
+        rate = self.config_manager.config.get('sampling_rate')
+        if (type(rate) in (int, float)
+                and rate_input.minimum() <= rate <= rate_input.maximum()):
+            rate_input.setValue(rate)
+        self.visualizer.set_sampling_rate(rate_input.value())
+        channels = self._saved_visible_channels()
+        self.visualizer.visible_channels = channels.copy()
+        self.viz_controls_tab.selected_channels = channels.copy()
+
+    def _restored_window_size(self):
+        size = self._saved_sizes('window_size', 2, allow_zero=False)
+        screen = self.screen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            if available.width() > 0 and available.height() > 0:
+                size = [min(size[0], available.width()), min(size[1], available.height())]
+        return size
+
+    def _saved_sizes(self, key, count, *, allow_zero=True):
+        values = self.config_manager.config.get(key)
+        if (isinstance(values, list) and len(values) == count
+                and all(type(v) is int and (0 if allow_zero else 1) <= v <= 16777215 for v in values)
+                and sum(values) > 0):
+            return values
+        return DEFAULT_CONFIG[key].copy()
+
+    def _saved_visible_channels(self):
+        channels = self.config_manager.config.get('visible_channels')
+        if isinstance(channels, list) and all(isinstance(ch, str) and ch for ch in channels):
+            return list(dict.fromkeys(channels))
+        return []
     
 
     
@@ -780,9 +814,8 @@ class FileExplorerApp(QMainWindow):
         # 设置处理标签页的可视化组件引用
         self.processing_tab.set_visualizer(self.visualizer)
         
-        # 处理后文件单击和双击打开
-        self.processed_files_widget.files_list.itemClicked.connect(self.on_processed_file_selected)
-        self.processed_files_widget.files_list.itemDoubleClicked.connect(self.on_processed_file_selected)
+        # 右栏区分延迟单击加载与双击重命名；回车立即加载。
+        self.processed_files_widget.file_selected.connect(self.on_processed_file_selected)
         
         # 可视化控制面板连接
         self.viz_controls_tab.sampling_rate_input.valueChanged.connect(self.on_sampling_rate_changed)
@@ -813,6 +846,7 @@ class FileExplorerApp(QMainWindow):
     
     def on_file_selected(self, item):
         """文件选中处理"""
+        self.processed_files_widget.cancel_pending_load()
         item_path = item.data(Qt.ItemDataRole.UserRole)
         
         if os.path.isdir(item_path):
@@ -862,6 +896,7 @@ class FileExplorerApp(QMainWindow):
 
     def _load_timeseries_file(self, file_path, is_processed=False):
         """加载并绘制时序数据文件（原始数据或右侧已处理 .h5 文件）"""
+        self.processed_files_widget.cancel_pending_load()
         success, data, info = self.data_processor.load_file(file_path)
         if not success:
             if not is_processed:
@@ -892,8 +927,14 @@ class FileExplorerApp(QMainWindow):
                 available = [*signals, *data.positions]
                 defaults = signals[:2]
             preferences = self.config_manager.config.get("channel_visibility", {})
+            if not isinstance(preferences, dict):
+                preferences = {}
+            saved = [name for name in self._saved_visible_channels() if name in available]
+            fallback = saved or defaults
             selected = [name for name in available
-                        if preferences.get(self._visibility_key(data, name), name in defaults)] or defaults
+                        if (preferences.get(self._visibility_key(data, name))
+                            if type(preferences.get(self._visibility_key(data, name))) is bool
+                            else name in fallback)] or defaults
             self.viz_controls_tab.selected_channels = selected.copy()
             self.visualizer.visible_channels = selected
         else:
@@ -1002,7 +1043,7 @@ class FileExplorerApp(QMainWindow):
     
     def on_processed_file_selected(self, item):
         """处理后文件选中处理"""
-        file_path = self.processed_files_widget.get_selected_file()
+        file_path = self.processed_files_widget.file_paths.get(item.text())
         if file_path:
             self._load_timeseries_file(file_path, is_processed=True)
     
@@ -1325,7 +1366,8 @@ class FileExplorerApp(QMainWindow):
         if not selected or not isinstance(data, dict):
             return
         tab.selected_channels = [name for name in tab.available_channels if name in selected]
-        preferences = dict(self.config_manager.config.get("channel_visibility", {}))
+        saved_preferences = self.config_manager.config.get("channel_visibility", {})
+        preferences = dict(saved_preferences) if isinstance(saved_preferences, dict) else {}
         for name in tab.available_channels:
             preferences[self._visibility_key(data, name)] = name in selected
         self.config_manager.update_config("channel_visibility", preferences)

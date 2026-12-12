@@ -4,4 +4,4 @@
 NPA - 数据可视化和分析工具
 """
 
-__version__ = "2.1.0"
+from gui import APP_VERSION as __version__

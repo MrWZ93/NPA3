@@ -7,54 +7,95 @@
 import os
 import json
 import logging
+import shutil
+from datetime import datetime
+from copy import deepcopy
+
+
+def config_directory(directory=None):
+    """Resolve explicit path, NPA_CONFIG_DIR, then the historical ~/.npa."""
+    return os.path.abspath(os.path.expanduser(
+        directory or os.environ.get('NPA_CONFIG_DIR') or os.path.join('~', '.npa')))
+
+
+# Match the existing UI defaults (the old unused persisted rate was 1000 Hz).
+DEFAULT_CONFIG = {
+    'recent_folders': [],
+    'sampling_rate': 50000.0,
+    'theme': 'default',
+    'window_size': [1200, 800],
+    'visible_channels': [],
+    'splitter_sizes': [230, 860, 320],
+    'right_splitter_sizes': [150, 600],
+}
 
 class ConfigManager:
     """用户配置管理类"""
-    def __init__(self, config_file='config.json'):
+    def __init__(self, config_file='config.json', *, config_dir=None, legacy_settings_dir=None):
         # 配置文件路径
-        self.config_dir = os.path.join(os.path.expanduser('~'), '.npa')
+        self.config_dir = config_directory(config_dir)
         self.config_file = os.path.join(self.config_dir, config_file)
+        self._needs_corrupt_backup = False
         self.config = self.load_config()
+        self._migrate_histogram_settings(legacy_settings_dir)
+
+    def _migrate_histogram_settings(self, legacy_settings_dir):
+        """Import the two former settings files once, without modifying them."""
+        if self.config.get('_histogram_settings_migrated') is True:
+            return
+        directory = legacy_settings_dir or os.path.expanduser('~/.npa3')
+        for key in ('histogram_export', 'histogram_copy'):
+            if key in self.config:
+                continue
+            path = os.path.join(directory, f'{key}_settings.json')
+            try:
+                with open(path, encoding='utf-8') as handle:
+                    value = json.load(handle)
+                if isinstance(value, dict):
+                    self.config[key] = value
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError) as exc:
+                logging.warning('Cannot migrate histogram settings %s: %s', path, exc)
+        self.config['_histogram_settings_migrated'] = True
+        self.save_config()
     
     def load_config(self):
         """加载配置文件"""
         try:
             if not os.path.exists(self.config_file):
                 # 创建默认配置
-                return self.save_config({
-                    'recent_folders': [],
-                    'sampling_rate': 1000.0,
-                    'theme': 'default',
-                    'window_size': [1200, 800],
-                    'visible_channels': [],
-                    'splitter_sizes': [200, 800, 200]
-                })
+                return self.save_config(deepcopy(DEFAULT_CONFIG))
             
             with open(self.config_file, 'r') as f:
-                return json.load(f)
+                value = json.load(f)
+                if not isinstance(value, dict):
+                    raise ValueError('Configuration must be a JSON object')
+                return value
                 
         except Exception as e:
             logging.warning(f"Error loading config: {str(e)}, using defaults")
-            return {
-                'recent_folders': [],
-                'sampling_rate': 1000.0,
-                'theme': 'default',
-                'window_size': [1200, 800],
-                'visible_channels': [],
-                'splitter_sizes': [200, 800, 200]
-            }
+            self._needs_corrupt_backup = os.path.isfile(self.config_file)
+            return deepcopy(DEFAULT_CONFIG)
     
     def save_config(self, config=None):
         """保存配置到文件"""
+        self.last_save_succeeded = False
         if config is not None:
             self.config = config
         
         try:
             # 确保配置目录存在
             os.makedirs(self.config_dir, exist_ok=True)
+
+            if self._needs_corrupt_backup:
+                stamp = datetime.now().strftime('%Y%m%dT%H%M%S%f')
+                shutil.copy2(self.config_file, f'{self.config_file}.corrupt-{stamp}.bak')
+                self._needs_corrupt_backup = False
             
             with open(self.config_file, 'w') as f:
                 json.dump(self.config, f, indent=2)
+            self.last_save_succeeded = True
             
             return self.config
         except Exception as e:

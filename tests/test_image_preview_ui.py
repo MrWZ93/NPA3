@@ -94,34 +94,16 @@ def test_image_viewer_zoom_adjustments_and_pixel_readout():
     viewer.close()
 
 
-def test_main_window_image_and_timeseries_mode_switching(tmp_path, monkeypatch):
+def test_main_window_image_and_timeseries_mode_switching(tmp_path, monkeypatch, isolated_user_data):
     import h5py
     from PIL import Image, TiffImagePlugin
     from PyQt6.QtWidgets import QMessageBox
 
     from gui.main_window import FileExplorerApp
-    from utils.config_manager import ConfigManager
-    from utils.notes_manager import NotesManager
 
     _app()
 
-    cfg_dir = tmp_path / ".npa"
-    cfg_dir.mkdir()
-
-    def fake_cfg_init(self, config_file="config.json"):
-        self.config_dir = str(cfg_dir)
-        self.config_file = str(cfg_dir / config_file)
-        self.config = self.load_config()
-
-    monkeypatch.setattr(ConfigManager, "__init__", fake_cfg_init)
-
-    notes_dir = tmp_path / "notes"
-    orig_notes_init = NotesManager.__init__
-    monkeypatch.setattr(
-        NotesManager,
-        "__init__",
-        lambda self, notes_dir=str(notes_dir): orig_notes_init(self, str(tmp_path / "notes")),
-    )
+    # Configuration and notes use the shared isolated_user_data fixture.
 
     ome_xml = """<?xml version="1.0" encoding="UTF-8"?>
 <OME xmlns="http://www.openmicroscopy.org/Schemas/OME/2015-01">

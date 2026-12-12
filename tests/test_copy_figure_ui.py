@@ -147,34 +147,17 @@ def test_copy_figure_dialog_preview_export_and_copy(tmp_path, monkeypatch):
     dlg.close()
 
 
-def test_main_window_copy_figure_integration(tmp_path, monkeypatch):
+def test_main_window_copy_figure_integration(tmp_path, monkeypatch, isolated_user_data):
     import io
     from PIL import Image
     from PyQt6.QtGui import QShortcut
     from PyQt6.QtWidgets import QMessageBox
 
     from gui.main_window import FileExplorerApp
-    from utils.config_manager import ConfigManager
-    from utils.notes_manager import NotesManager
 
     app = _app()
 
-    cfg_dir = tmp_path / ".npa"
-    cfg_dir.mkdir()
-
-    def fake_cfg_init(self, config_file="config.json"):
-        self.config_dir = str(cfg_dir)
-        self.config_file = str(cfg_dir / config_file)
-        self.config = self.load_config()
-
-    monkeypatch.setattr(ConfigManager, "__init__", fake_cfg_init)
-
-    orig_notes_init = NotesManager.__init__
-    monkeypatch.setattr(
-        NotesManager,
-        "__init__",
-        lambda self, notes_dir=str(tmp_path / "notes"): orig_notes_init(self, str(tmp_path / "notes")),
-    )
+    # Configuration and notes use the shared isolated_user_data fixture.
 
     t = np.linspace(0.0, 0.5, 500)
     lines = ["Time,Current (nA),Voltage (V)\n"]

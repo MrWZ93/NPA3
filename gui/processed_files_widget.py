@@ -8,14 +8,27 @@ import os
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QListWidget,
                             QListWidgetItem, QInputDialog, QLineEdit, QMessageBox,
                             QApplication, QPushButton)
-from PyQt6.QtCore import Qt, QSize
+from PyQt6.QtCore import Qt, QSize, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont, QIcon
 
 from gui.styles import COLORS, StyleHelper
 from utils.file_utils import show_file_context_menu
 
+class _ProcessedFilesList(QListWidget):
+    keyboardActivated = pyqtSignal(QListWidgetItem)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.currentItem():
+            self.keyboardActivated.emit(self.currentItem())
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class ProcessedFilesWidget(QWidget):
     """处理后文件显示区域"""
+    file_selected = pyqtSignal(QListWidgetItem)
+
     def __init__(self, parent=None):
         super(ProcessedFilesWidget, self).__init__(parent)
         self.layout = QVBoxLayout(self)
@@ -47,9 +60,18 @@ class ProcessedFilesWidget(QWidget):
         
         header_layout.addLayout(self.actions_layout)
         
-        self.files_list = QListWidget()
+        self.files_list = _ProcessedFilesList()
         self.files_list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
-        self.files_list.itemDoubleClicked.connect(self.rename_file)
+        self._pending_item = None
+        self._click_timer = QTimer(self)
+        self._click_timer.setSingleShot(True)
+        self._click_timer.timeout.connect(self._load_pending_item)
+        self.files_list.itemClicked.connect(self._queue_load)
+        self.files_list.itemDoubleClicked.connect(self._rename_without_loading)
+        self.files_list.keyboardActivated.connect(self._activate_immediately)
+        self.files_list.model().modelAboutToBeReset.connect(self._cancel_pending_load)
+        self.files_list.model().rowsAboutToBeRemoved.connect(self._cancel_pending_load)
+        self.files_list.currentItemChanged.connect(self._cancel_pending_load)
         self.files_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.files_list.customContextMenuRequested.connect(self._on_files_list_context_menu)
         
@@ -68,6 +90,40 @@ class ProcessedFilesWidget(QWidget):
         # 连接按钮信号
         self.refresh_button.clicked.connect(self.refresh_files)
         self.clear_button.clicked.connect(self.clear_files)
+
+    def _cancel_pending_load(self, *args):
+        self._click_timer.stop()
+        self._pending_item = None
+
+    def cancel_pending_load(self):
+        """Cancel a deferred mouse activation when another action takes precedence."""
+        self._cancel_pending_load()
+
+    def closeEvent(self, event):
+        self.cancel_pending_load()
+        super().closeEvent(event)
+
+    def _queue_load(self, item):
+        self._pending_item = item
+        self._click_timer.start(QApplication.doubleClickInterval())
+
+    def _load_pending_item(self):
+        item = self._pending_item
+        self._pending_item = None
+        if item is not None:
+            self.file_selected.emit(item)
+
+    def _rename_without_loading(self, item):
+        self._cancel_pending_load()
+        self.rename_file(item)
+
+    def _activate_immediately(self, item):
+        self._cancel_pending_load()
+        self.file_selected.emit(item)
+
+    def hideEvent(self, event):
+        self._cancel_pending_load()
+        super().hideEvent(event)
     
     def add_file(self, file_path):
         """添加处理后文件"""

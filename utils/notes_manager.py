@@ -10,12 +10,20 @@ import json
 import hashlib
 import h5py
 import logging
+import shutil
+import tempfile
+from utils.config_manager import config_directory
 from datetime import datetime
 
 class NotesManager:
     """Enhanced Notes Management Class"""
-    def __init__(self, notes_dir="./notes"):
-        self.notes_dir = notes_dir
+    def __init__(self, notes_dir=None, *, config_dir=None, legacy_notes_dir=None):
+        self.logger = logging.getLogger("NotesManager")
+        self.notes_dir = os.path.abspath(os.path.expanduser(
+            notes_dir if notes_dir is not None else os.path.join(config_directory(config_dir), 'notes')))
+        if notes_dir is None:
+            self._migrate_notes(legacy_notes_dir or os.path.join(os.getcwd(), 'notes'))
+        notes_dir = self.notes_dir
         # 确保笔记目录存在
         if not os.path.exists(notes_dir):
             os.makedirs(notes_dir)
@@ -24,16 +32,50 @@ class NotesManager:
         # 加载或创建索引
         self.notes_index = self._load_index()
         
-        # 配置日志
-        self.logger = logging.getLogger("NotesManager")
+    def _migrate_notes(self, source):
+        """Copy legacy notes only into an empty destination; preserve the source."""
+        source = os.path.abspath(source)
+        if os.path.realpath(source) == os.path.realpath(self.notes_dir) or not os.path.isdir(source):
+            return
+        try:
+            if os.path.exists(self.notes_dir) and os.listdir(self.notes_dir):
+                return
+            parent = os.path.dirname(self.notes_dir)
+            os.makedirs(parent, exist_ok=True)
+            # Stage the complete copy so an interrupted/failed copy can be retried.
+            with tempfile.TemporaryDirectory(prefix='.notes-migration-', dir=parent) as staging:
+                copied = os.path.join(staging, 'notes')
+                shutil.copytree(source, copied)
+                index_path = os.path.join(copied, 'notes_index.json')
+                if os.path.isfile(index_path):
+                    try:
+                        with open(index_path, encoding='utf-8') as handle:
+                            index = json.load(handle)
+                    except ValueError:
+                        index = None  # Keep the malformed original for recovery.
+                    if isinstance(index, dict):
+                        for entries in index.values():
+                            if isinstance(entries, dict):
+                                for file_id, old_path in entries.items():
+                                    if isinstance(old_path, str):
+                                        entries[file_id] = os.path.join(self.notes_dir, os.path.basename(old_path))
+                        with open(index_path, 'w', encoding='utf-8') as handle:
+                            json.dump(index, handle, ensure_ascii=False, indent=2)
+                # Prevent re-import even after the user deletes all note files.
+                with open(os.path.join(copied, '.legacy_migrated'), 'w'):
+                    pass
+                os.replace(copied, self.notes_dir)
+        except (OSError, ValueError) as exc:
+            self.logger.warning('Cannot migrate legacy notes from %s: %s', source, exc)
     
     def _load_index(self):
         """加载笔记索引，如果不存在则创建一个新的"""
         if os.path.exists(self.index_file):
             try:
                 with open(self.index_file, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, FileNotFoundError) as e:
+                    value = json.load(f)
+                    return value if isinstance(value, dict) else {}
+            except (ValueError, OSError):
                 # 如果文件损坏或找不到，创建一个新的索引
                 return {}
         return {}

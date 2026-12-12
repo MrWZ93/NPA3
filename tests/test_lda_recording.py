@@ -100,23 +100,17 @@ def test_hidden_stage_survives_processing_and_h5(tmp_path):
     np.testing.assert_allclose(shifted.elapsed, [.007, .044])
 
 
-def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch):
+def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolated_user_data):
     from matplotlib import pyplot as plt
     from PyQt6.QtWidgets import QApplication
     from core.figure_exporter import extract_visible_slices, render_publication_figure, FigureExportConfig
     from gui.main_window import FileExplorerApp
     from gui.components.fitter_dialog.simple_fitter import SimpleFitterDialog
     from utils.config_manager import ConfigManager
-    from utils.notes_manager import NotesManager
 
     app = QApplication.instance() or QApplication([])
-    def init_config(self, config_file="config.json"):
-        self.config_dir = str(tmp_path)
-        self.config_file = str(tmp_path / config_file)
-        self.config = self.load_config()
-    monkeypatch.setattr(ConfigManager, "__init__", init_config)
-    original_init = NotesManager.__init__
-    monkeypatch.setattr(NotesManager, "__init__", lambda self, *args: original_init(self, str(tmp_path / "notes")))
+    # Configuration and notes use the shared isolated_user_data fixture.
+
     ConfigManager().update_config("voltage_gain", 10)
     path = write_recording(tmp_path / "new.tdms")
     window = FileExplorerApp()

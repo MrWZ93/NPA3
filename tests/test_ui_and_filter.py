@@ -12,10 +12,12 @@ from PyQt6.QtWidgets import QApplication
 from gui.main_window import FileExplorerApp
 from gui.components.filter_comparison_dialog import FilterComparisonDialog
 
-def test_gui_combo_filter_flow():
+def test_gui_combo_filter_flow(isolated_user_data):
     app = QApplication.instance() or QApplication([])
     
     window = FileExplorerApp()
+    assert window.config_manager.config_dir == str(isolated_user_data.config_dir)
+    assert window.notes_manager.notes_dir == str(isolated_user_data.notes_dir)
     
     # 1. Synthesize electrophysiology recording data
     fs = 50000.0
@@ -99,6 +101,3 @@ def test_gui_combo_filter_flow():
     assert window.data_processor.current_data is processed_data
     
     print("Full GUI and Combo Filter integration test passed successfully!")
-
-if __name__ == "__main__":
-    test_gui_combo_filter_flow()

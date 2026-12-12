@@ -7,3 +7,8 @@ __pycache__/
 
 # NPA4：运行包的输出目录（不提交）
 run_packages/
+
+# User notes are migrated to the configuration directory; keep local copies.
+/notes/
+/notes_index.json
+.pytest_cache/

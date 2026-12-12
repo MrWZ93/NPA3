@@ -772,14 +772,15 @@ QStatusBar QLabel {{
 def _ensure_arrow_icons():
     """
     生成下拉框 / 数字框使用的小箭头图标（样式表自定义这些控件后必须提供箭头图片）。
-    图标保存在 ~/.npa/ui_icons，返回 (up_path, down_path)；失败时返回空路径（只是不显示箭头）。
+    图标保存在配置目录的 ui_icons，返回 (up_path, down_path)；失败时返回空路径。
     """
     import os
     try:
         from PyQt6.QtGui import QImage, QPainter, QColor, QPolygonF
         from PyQt6.QtCore import QPointF, Qt
 
-        icon_dir = os.path.join(os.path.expanduser("~"), ".npa", "ui_icons")
+        from utils.config_manager import config_directory
+        icon_dir = os.path.join(config_directory(), "ui_icons")
         os.makedirs(icon_dir, exist_ok=True)
         paths = {}
         for name in ("up", "down"):

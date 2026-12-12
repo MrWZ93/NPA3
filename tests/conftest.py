@@ -7,9 +7,49 @@ import csv
 import hashlib
 import json
 import os
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
+
+
+def pytest_configure(config):
+    """Protect collection/module fixtures too, before application imports run."""
+    config._npa_sandbox = tempfile.TemporaryDirectory(prefix='npa-pytest-')
+    config._npa_env = pytest.MonkeyPatch()
+    root = Path(config._npa_sandbox.name)
+    for key, value in {
+        'HOME': root,
+        'NPA_CONFIG_DIR': root / '.npa',
+        'NPA_LIBRARY_DIR': root / '.npa' / 'analysis',
+        'MPLCONFIGDIR': root / 'matplotlib',
+        'NPA_UX_SHOTS': root / 'shots',
+        'QT_QPA_PLATFORM': 'offscreen',
+    }.items():
+        config._npa_env.setenv(key, str(value))
+
+
+def pytest_unconfigure(config):
+    if hasattr(config, '_npa_env'):
+        config._npa_env.undo()
+        config._npa_sandbox.cleanup()
+
+
+@pytest.fixture(autouse=True)
+def isolated_user_data(tmp_path, monkeypatch):
+    """One sandbox per test, shared by real constructors (never replaced)."""
+    home, work, directory = tmp_path / 'home', tmp_path / 'work', tmp_path / 'config'
+    for path in (home, work, directory):
+        path.mkdir(exist_ok=True)
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('NPA_CONFIG_DIR', str(directory))
+    monkeypatch.setenv('NPA_LIBRARY_DIR', str(directory / 'analysis'))
+    monkeypatch.setenv('NPA_UX_SHOTS', str(tmp_path / 'shots'))
+    monkeypatch.chdir(work)
+    return SimpleNamespace(home=home, work=work, config_dir=directory,
+                           notes_dir=directory / 'notes', legacy_settings_dir=home / '.npa3')
 
 V_KEY, I_KEY, CMD_KEY = "Raw/Membrane Voltage", "Raw/Membrane Current", "Command/Voltage Command"
 

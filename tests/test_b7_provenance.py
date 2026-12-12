@@ -123,7 +123,7 @@ def test_zero_waveform_is_valid(tmp_path, monkeypatch, kind):
                                  protocol="test", abfDateTime="synthetic", sweepY=zeros,
                                  setSweep=lambda **kwargs: None)
         monkeypatch.setattr(data_processor, "ABF_SUPPORT", True)
-        monkeypatch.setattr(data_processor, "pyabf", SimpleNamespace(ABF=lambda _: reader), raising=False)
+        monkeypatch.setattr("core.loaders.abf.pyabf", SimpleNamespace(ABF=lambda _: reader), raising=False)
         channel = "Channel 1"
     ok, data, info = FileDataProcessor().load_file(str(path))
     assert ok, info

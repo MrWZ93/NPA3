@@ -148,7 +148,7 @@ class ProcessedFilesWidget(QWidget):
         """添加处理后文件"""
         file_name = os.path.basename(file_path)
         item = QListWidgetItem(file_name)
-        item.setToolTip(file_path)  # 设置完整路径为工具提示
+        item.setToolTip(f"{file_path}\nDouble-click to rename.")
         item.setData(Qt.ItemDataRole.UserRole, file_path)
         self.files_list.addItem(item)
         self.file_paths[file_name] = file_path
@@ -160,9 +160,9 @@ class ProcessedFilesWidget(QWidget):
             return
         self.files_list.setCurrentItem(item)
         file_name = item.text()
-        file_path = item.data(Qt.ItemDataRole.UserRole) or self.file_paths.get(file_name) or item.toolTip()
+        file_path = item.data(Qt.ItemDataRole.UserRole) or self.file_paths.get(file_name)
         if file_path:
-            main_window = QApplication.activeWindow()
+            main_window = self._main_window
             from gui.main_window import FileExplorerApp
             status_bar = main_window.statusBar if isinstance(main_window, FileExplorerApp) else None
             show_file_context_menu(self.files_list, pos, file_path, status_bar=status_bar)
@@ -189,6 +189,8 @@ class ProcessedFilesWidget(QWidget):
                 
                 os.rename(old_path, new_path)
                 item.setText(new_name)
+                item.setData(Qt.ItemDataRole.UserRole, new_path)
+                item.setToolTip(f"{new_path}\nDouble-click to rename.")
                 
                 # 更新路径字典
                 del self.file_paths[old_name]
@@ -198,7 +200,7 @@ class ProcessedFilesWidget(QWidget):
                 
                 # 更新主窗口的状态栏
                 # 首先获取父窗口
-                main_window = QApplication.activeWindow()
+                main_window = self._main_window
                 from gui.main_window import FileExplorerApp
                 if isinstance(main_window, FileExplorerApp):
                     main_window.statusBar.showMessage(f"File renamed: {old_name} → {new_name}")
@@ -235,6 +237,6 @@ class ProcessedFilesWidget(QWidget):
                 
                 # 更新状态栏
                 from gui.main_window import FileExplorerApp
-                main_window = QApplication.activeWindow()
+                main_window = self._main_window
                 if isinstance(main_window, FileExplorerApp):
                     main_window.statusBar.showMessage("File list cleared")

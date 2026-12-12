@@ -43,6 +43,7 @@ class BasePlot(FigureCanvas):
         
         # 创建三个子图
         self.setup_subplots()
+        self.mpl_connect('resize_event', self._layout_plots)
         
         # 初始化数据
         self.data = None
@@ -53,8 +54,6 @@ class BasePlot(FigureCanvas):
         self.bins = 50
         
         # 显示选项
-        self.log_x = False
-        self.log_y = False
         self.show_kde = False
         self.kde_line = None
         self.invert_data = False
@@ -69,9 +68,23 @@ class BasePlot(FigureCanvas):
         self._ax2_ctrl = None
         self._ax1_plot_y = None
     
+    def _layout_plots(self, event=None):
+        if getattr(self, 'is_histogram_mode', False):
+            self.fig.tight_layout(pad=1.0)
+            return
+        # Keep a physical margin for the amplitude label and fit numbers
+        # when a narrow canvas is squeezed between the two tool panels.
+        width, height = self.fig.get_size_inches()
+        if width <= 0 or height <= 0:
+            return
+        left = min(.32, max(.11, .65 / width))
+        gutter = min(.45, max(.12, .85 / width))
+        bottom = min(.25, max(.08, .42 / height))
+        self.fig.subplots_adjust(left=left, right=.97, top=.94, bottom=bottom, wspace=gutter)
+
     def setup_subplots(self):
         """设置三个子图的布局"""
-        gs = self.fig.add_gridspec(2, 2, height_ratios=[1.2, 0.8], width_ratios=[3.5, 1], hspace=0.2)
+        gs = self.fig.add_gridspec(2, 2, height_ratios=[1.2, 0.8], width_ratios=[3.5, 1], hspace=0.30)
         
         self.ax1 = self.fig.add_subplot(gs[0, :])  # 顶部跨列的子图
         self.ax2 = self.fig.add_subplot(gs[1, 0])  # 左下子图
@@ -99,13 +112,12 @@ class BasePlot(FigureCanvas):
         # 减小刻度大小
         self.ax1.tick_params(labelsize=8, pad=1)
         self.ax2.tick_params(labelsize=8, pad=1)
-        self.ax3.tick_params(labelsize=8, pad=1)
+        self.ax3.tick_params(labelsize=8, pad=1, labelleft=False)
         
         # 调整布局
-        self.fig.tight_layout(pad=0.5)
-        self.fig.subplots_adjust(left=0.08, right=0.99, wspace=0.05)
+        self._layout_plots()
     
-    def plot_data(self, data, sampling_rate=1000.0, bins=50, log_x=False, log_y=False, 
+    def plot_data(self, data, sampling_rate=1000.0, bins=50,
                   show_kde=False, invert_data=False, file_name=""):
         """绘制数据并设置初始高亮区域"""
         if data is None or len(data) == 0:
@@ -120,8 +132,6 @@ class BasePlot(FigureCanvas):
         self.data = data
         self.sampling_rate = sampling_rate
         self.bins = bins
-        self.log_x = log_x
-        self.log_y = log_y
         self.show_kde = show_kde
         self.invert_data = invert_data
         self.file_name = file_name
@@ -173,8 +183,7 @@ class BasePlot(FigureCanvas):
         self._setup_interaction()
         
         # 调整布局
-        self.fig.tight_layout(pad=0.5)
-        self.fig.subplots_adjust(left=0.08, right=0.99, wspace=0.05)
+        self._layout_plots()
         
         self.guard.throttled_draw(self)
         self._emit_highlight_changed()
@@ -197,7 +206,7 @@ class BasePlot(FigureCanvas):
         
         self.ax1.tick_params(labelsize=8, pad=1)
         self.ax2.tick_params(labelsize=8, pad=1)
-        self.ax3.tick_params(labelsize=8, pad=1)
+        self.ax3.tick_params(labelsize=8, pad=1, labelleft=False)
     
     def _set_initial_highlight_region(self, data, time_axis):
         """设置初始高亮区域"""
@@ -245,15 +254,6 @@ class BasePlot(FigureCanvas):
         
         self.ax2.set_xlim(*self._ax2_view_range())
         
-        # 修复：对于横向直方图，log_x 和 log_y 都控制 X 轴（count轴）
-        # 只要任一启用，就使用对数刻度
-        if self.log_x or self.log_y:
-            self.ax3.set_xscale('log')
-        else:
-            self.ax3.set_xscale('linear')
-        
-        # 不要设置 ax3 的 Y 轴为对数刻度，因为这会影响与 ax2 共享的 amplitude 轴
-        
         # 设置高亮区域Y轴范围
         highlighted_data = -self.data[self.highlight_min:self.highlight_max] if self.invert_data else self.data[self.highlight_min:self.highlight_max]
         highlighted_data = self.data_cleaner.clean_data(highlighted_data)
@@ -295,7 +295,7 @@ class BasePlot(FigureCanvas):
             self.ax2.set_ylabel("Amplitude", fontsize=9, labelpad=2, rotation=90)
             self.ax3.set_xlabel("Count", fontsize=9, labelpad=1)
             self.ax2.tick_params(labelsize=8, pad=1)
-            self.ax3.tick_params(labelsize=8, pad=1)
+            self.ax3.tick_params(labelsize=8, pad=1, labelleft=False)
             
             # 获取高亮区域数据
             highlighted_data = -self.data[self.highlight_min:self.highlight_max] if self.invert_data else self.data[self.highlight_min:self.highlight_max]
@@ -323,20 +323,6 @@ class BasePlot(FigureCanvas):
                 alpha=0.7,
                 color=self.trace_color
             )
-            
-            # 修复：使用更宽松的对数刻度有效性检查
-            # 只要有任何一个bin有数据就可以使用对数刻度
-            if self.log_y and not np.any(counts > 0):
-                self.log_y = False
-            
-            # 修复：对于横向直方图，log_x 和 log_y 都控制 X 轴（count轴）
-            # 只要任一启用，就使用对数刻度
-            if (self.log_x or self.log_y) and np.any(counts > 0):
-                self.ax3.set_xscale('log')
-            else:
-                self.ax3.set_xscale('linear')
-            
-            # 不要设置 ax3 的 Y 轴为对数刻度，因为这会影响与 ax2 共享的 amplitude 轴
             
             # 设置轴范围：选区两侧各留一段上下文
             self.ax2.set_xlim(*self._ax2_view_range())
@@ -861,40 +847,6 @@ class BasePlot(FigureCanvas):
         self.update_highlighted_plots()
         self.draw()
     
-    def set_log_x(self, enabled):
-        """设置X轴对数显示"""
-        if self.log_x != enabled:
-            self.log_x = enabled
-            
-            # 修复：对于横向直方图，log_x 和 log_y 都控制 X 轴（count轴）
-            # 只要任一启用，就使用对数刻度
-            if self.log_x or self.log_y:
-                self.ax3.set_xscale('log')
-            else:
-                self.ax3.set_xscale('linear')
-            
-            self.draw()
-    
-    def set_log_y(self, enabled):
-        """设置Y轴对数显示"""
-        if self.log_y != enabled:
-            self.log_y = enabled
-            
-            if self.log_y and enabled:
-                can_use_log = self._check_log_scale_validity()
-                if not can_use_log:
-                    self.log_y = False
-                    return
-            
-            # 修复：对于横向直方图，log_x 和 log_y 都控制 X 轴（count轴）
-            # 只要任一启用，就使用对数刻度
-            if self.log_x or self.log_y:
-                self.ax3.set_xscale('log')
-            else:
-                self.ax3.set_xscale('linear')
-            
-            self.draw()
-    
     def set_kde(self, enabled):
         """设置KDE显示"""
         if self.show_kde != enabled:
@@ -912,8 +864,6 @@ class BasePlot(FigureCanvas):
                     self.data,
                     sampling_rate=self.sampling_rate,
                     bins=self.bins,
-                    log_x=self.log_x,
-                    log_y=self.log_y,
                     show_kde=self.show_kde,
                     invert_data=self.invert_data,
                     file_name=self.file_name
@@ -971,30 +921,3 @@ class BasePlot(FigureCanvas):
                 self.update_highlighted_plots()
         
         self.guard.throttled_draw(self)
-    
-    def _check_log_scale_validity(self):
-        """检查数据是否适合对数刻度"""
-        try:
-            if not hasattr(self, 'hist_counts') or self.hist_counts is None:
-                if self.data is None:
-                    return False
-                
-                highlighted_data = -self.data[self.highlight_min:self.highlight_max] if self.invert_data else self.data[self.highlight_min:self.highlight_max]
-                highlighted_data = self.data_cleaner.clean_data(highlighted_data)
-                
-                if highlighted_data is None or len(highlighted_data) == 0:
-                    return False
-                
-                try:
-                    counts, _ = np.histogram(highlighted_data, bins=self.bins)
-                    # 修复：只要有任何一个bin有数据就可以使用对数刻度
-                    # matplotlib可以正确处理包含0值的直方图
-                    return np.any(counts > 0)
-                except:
-                    return False
-            else:
-                # 修复：对于已有的hist_counts也使用更宽松的条件
-                return np.any(self.hist_counts > 0)
-            
-        except Exception as e:
-            return False

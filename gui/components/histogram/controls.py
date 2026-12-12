@@ -5,6 +5,7 @@ Histogram Controls - 直方图控制面板
 提供直方图分析的控制界面元素
 """
 
+from gui.styles import ANALYSIS_CSS
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
                            QSpinBox, QSlider, QFormLayout,
                            QPushButton, QDoubleSpinBox, QComboBox, QCheckBox,
@@ -78,12 +79,12 @@ class HistogramControlPanel(QWidget):
         
         # X轴对数显示
         self.log_x_check = QCheckBox("Log X")
-        self.log_x_check.setToolTip("Display the histogram X-axis using logarithmic scale")
+        self.log_x_check.setToolTip("Histogram Analysis only: use a log scale for positive amplitudes.")
         self.log_x_check.setChecked(False)
         
         # Y轴对数显示
         self.log_y_check = QCheckBox("Log Y")
-        self.log_y_check.setToolTip("Display the histogram Y-axis using logarithmic scale")
+        self.log_y_check.setToolTip("Histogram Analysis only: use a log scale for counts.")
         self.log_y_check.setChecked(False)
         
         # KDE显示
@@ -155,7 +156,7 @@ class HistogramControlPanel(QWidget):
         region.addWidget(QLabel("End:"), 1, 0)
         region.addWidget(self.region_end_spin, 1, 1)
         self.region_width_label = QLabel("")
-        self.region_width_label.setStyleSheet("color: #6b7480; font-size: 10px;")
+        self.region_width_label.setStyleSheet(ANALYSIS_CSS["note"])
         region.addWidget(self.region_width_label, 2, 0, 1, 2)
         self.main_layout.addLayout(region)
         
@@ -171,16 +172,7 @@ class HistogramControlPanel(QWidget):
         zoom_row.addWidget(self.full_view_btn)
         zoom_row.addStretch(1)
         self.main_layout.addLayout(zoom_row)
-        hint = QLabel("Same as the main window: wheel = zoom, drag = pan, right-click = undo, "
-                      "double-click = full view, Shift+wheel = Y zoom.\n"
-                      "Right-drag = box zoom; Shift+left-drag = select the region — in Full Data, "
-                      "or in Highlighted Region to tighten it. Right-click the Histogram to add a cursor.")
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color: #6b7480; font-size: 10px;")
-        self.main_layout.addWidget(hint)
-        self.main_layout.addStretch(1)  # 添加弹性空间，让控件靠上排列
 
-    
     def connect_signals(self):
         """连接信号与槽"""
         # 直方图箱数变化
@@ -304,12 +296,11 @@ class HistogramControlPanel(QWidget):
 
 
 class FileChannelControl(QWidget):
-    """文件和通道控制面板"""
+    """Channel selector for the snapshot."""
     
     # 定义信号
     channel_changed = pyqtSignal(str)    # 通道名称
-    sampling_rate_changed = pyqtSignal(float)  # 采样率
-    
+
     def __init__(self, parent=None):
         super(FileChannelControl, self).__init__(parent)
         
@@ -327,15 +318,6 @@ class FileChannelControl(QWidget):
         """设置UI组件"""
         # 直接使用主布局，不再添加额外的组框以避免重复标题
         
-        # 文件选择按钮和标签
-        file_select_layout = QHBoxLayout()
-        self.load_file_btn = QPushButton("Load File")
-        self.load_file_btn.setMinimumWidth(80)
-        self.file_label = QLabel("No file selected")
-        self.file_label.setStyleSheet("color: gray; font-style: italic;")
-        file_select_layout.addWidget(self.load_file_btn)
-        file_select_layout.addWidget(self.file_label, 1)
-        
         # 通道选择 - 上下排列
         channel_layout = QHBoxLayout()
         channel_layout.addWidget(QLabel("Channel:"))
@@ -344,22 +326,8 @@ class FileChannelControl(QWidget):
         self.channel_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         channel_layout.addWidget(self.channel_combo)
         
-        # 采样率设置 - 上下排列
-        rate_layout = QHBoxLayout()
-        rate_layout.addWidget(QLabel("Rate (Hz):"))
-        self.sampling_rate_spin = QDoubleSpinBox()
-        self.sampling_rate_spin.setRange(1, 1000000)
-        self.sampling_rate_spin.setValue(1000.0)
-        self.sampling_rate_spin.setDecimals(1)
-        self.sampling_rate_spin.setSingleStep(100)
-        self.sampling_rate_spin.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        rate_layout.addWidget(self.sampling_rate_spin)
-        
-        # 添加到主布局（上下排列）
-        self.main_layout.addLayout(file_select_layout)
         self.main_layout.addLayout(channel_layout)
-        self.main_layout.addLayout(rate_layout)
-        self.main_layout.addStretch(1)  # 添加弹性空间，让控件靠上排列
+
     
     def connect_signals(self):
         """连接信号与槽"""
@@ -367,30 +335,11 @@ class FileChannelControl(QWidget):
         # 通道选择变化
         self.channel_combo.currentTextChanged.connect(self.on_channel_changed)
         
-        # 采样率变化
-        self.sampling_rate_spin.valueChanged.connect(self.on_sampling_rate_changed)
-    
-    
+
     def on_channel_changed(self, channel_name):
         """处理通道变更"""
         if channel_name and channel_name != "Select a channel":
             self.channel_changed.emit(channel_name)
-    
-    def on_sampling_rate_changed(self, value):
-        """处理采样率变更"""
-        self.sampling_rate_changed.emit(value)
-    
-    def update_file_info(self, file_path, show_name=True):
-        """更新文件信息显示"""
-        if show_name and file_path:
-            import os
-            self.file_label.setText(os.path.basename(file_path))
-            self.file_label.setStyleSheet("color: black; font-style: normal;")
-            self.file_label.setToolTip(file_path)
-        else:
-            self.file_label.setText("No file selected")
-            self.file_label.setStyleSheet("color: gray; font-style: italic;")
-            self.file_label.setToolTip("")
     
     def update_channels(self, channels):
         """更新通道列表"""
@@ -402,15 +351,6 @@ class FileChannelControl(QWidget):
         
         for channel in channels:
             self.channel_combo.addItem(str(channel))
-    
-    def set_sampling_rate(self, rate):
-        """设置采样率"""
-        if rate > 0:
-            self.sampling_rate_spin.setValue(rate)
-    
-    def get_sampling_rate(self):
-        """获取采样率"""
-        return self.sampling_rate_spin.value()
     
     def get_selected_channel(self):
         """获取选择的通道名称"""

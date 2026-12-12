@@ -1557,7 +1557,6 @@ class FileExplorerApp(QMainWindow):
                 dialog.deleteLater()
                 return
         else:
-            # 还没有载入数据：打开空窗口，由用户在窗口内选择文件
             dialog = PSDAnalyzerDialog(self)
         
         self._show_analysis_window('psd', dialog)
@@ -1688,7 +1687,6 @@ class FileExplorerApp(QMainWindow):
             return
         if self._raise_analysis_window('curve_fit'):
             return
-        # 创建拟合对话框（不强制要求已加载数据——用户可通过文件浏览器选择文件）
         dialog = SimpleFitterDialog(self, initial_folder=self.current_folder)
         
         # 如果主窗口已有数据，自动传入
@@ -1761,24 +1759,17 @@ class FileExplorerApp(QMainWindow):
         """打开直方图分析工具"""
         if self._busy():
             return
-        # 检查是否有加载的数据
-        if not hasattr(self.visualizer, 'data') or self.visualizer.data is None:
-            QMessageBox.warning(self, "Error", "Please load data first")
+        if self._raise_analysis_window('histogram'):
             return
-            
-        # 如果对话框已存在，则显示并激活它，同时更新数据
-        if hasattr(self, 'histogram_dialog') and self.histogram_dialog is not None:
-            self.histogram_dialog.set_data(self._analysis_data(), self.visualizer.sampling_rate)
-            self.histogram_dialog.show()
-            self.histogram_dialog.raise_()
-            self.histogram_dialog.activateWindow()
-        else:
-            self.histogram_dialog = HistogramDialog(self)
-            self.histogram_dialog.set_data(self._analysis_data(), self.visualizer.sampling_rate)
-            self.histogram_dialog.show()
-            self.histogram_dialog.raise_()
-            self.histogram_dialog.activateWindow()
-    
+        if self.visualizer.data is None:
+            QMessageBox.warning(self, "Histogram", "Load time-series data in the main window first.")
+            return
+        dialog = HistogramDialog(self)
+        dialog.set_source_name(os.path.basename(self.current_file_path) if self.current_file_path else 'Current data')
+        dialog.data_manager.file_path = self.current_file_path
+        dialog.set_data(self._analysis_data(), self.viz_controls_tab.sampling_rate_input.value())
+        self._show_analysis_window('histogram', dialog)
+
     def show_help(self):
         from gui.help_content import show_navigation_help
         show_navigation_help(self)

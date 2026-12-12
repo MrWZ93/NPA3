@@ -1,5 +1,6 @@
 """English navigation guide, with shortcuts taken from the installed actions."""
 from html import escape
+from gui.styles import HELP_CSS
 
 from PyQt6.QtGui import QKeySequence
 from PyQt6.QtWidgets import QDialog, QVBoxLayout, QTextBrowser, QPushButton
@@ -14,14 +15,16 @@ def show_navigation_help(window):
         for action in menu.actions():
             if not action.shortcut().isEmpty():
                 key = action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
-                shortcuts.append(f'<tr><td>{escape(key)}</td><td>{escape(top.text())} → '
+                shortcuts.append(f'<tr><td><code>{escape(key)}</code></td><td>{escape(top.text())} → '
                                  f'{escape(action.text())}</td></tr>')
     dialog = QDialog(window)
     dialog.setWindowTitle('NPA Help')
     dialog.resize(1000, 760)
     layout = QVBoxLayout(dialog)
     browser = QTextBrowser(dialog)
-    browser.setHtml('''
+    browser.document().setDocumentMargin(20)
+    browser.document().setDefaultStyleSheet(HELP_CSS)
+    content = '''
     <h2>NPA Help</h2>
     <h3>Getting started</h3>
     <p>Use File → Open Folder, then click a file in the left file list (or press
@@ -38,7 +41,7 @@ def show_navigation_help(window):
     <p>These rules apply when Matplotlib toolbar Pan/Zoom is off. Wheel up zooms
     in; wheel down zooms out, anchored at the pointer. Wheel zooms X;
     Shift+wheel zooms Y. Log axes navigate in log space.</p>
-    <table border="1" cellspacing="0" cellpadding="5">
+    <table width="100%" border="0" cellspacing="0" cellpadding="7">
     <tr><th>Canvas</th><th>Left drag</th><th>Right drag / click</th>
     <th>Left double-click</th><th>Shift+left drag</th></tr>
     <tr><td>Main window</td><td>Pan; X only with Auto Y</td><td>Box zoom / Undo view</td>
@@ -58,15 +61,24 @@ def show_navigation_help(window):
     <tr><td>Curve Fit · I-V</td><td>Pan</td><td>Box zoom / Undo view</td>
     <td>Full plot</td><td>Pan; no analysis selection</td></tr>
     </table>
-    <p>Histogram's separate fitting page uses Shift+left drag for a free rectangular
-    fit selection. The distribution plot on the right of Histogram Main View
-    retains right-click to add a cursor. Main-window subplot separators can be
+    <p>Shift+left drag vertically on the Main View histogram or draw a rectangle
+    in Histogram Analysis to fit a Gaussian peak. Both views share the same results.
+    Matching lines on both traces mark each fitted mean. Hide Labels hides the
+    lines and peak labels. Main-window subplot separators can be
     dragged to resize plots. Spikes windows use their own Help and gestures.</p>
+    <h3>More mouse actions</h3>
+    <ul>
+    <li>Double-click a processed file to rename it.</li>
+    <li>Right-click the distribution in Histogram Main View to add a cursor.</li>
+    <li>Use ⚙ to choose which fit columns to copy. Right-click a fit to edit it,
+    delete it or set it as the baseline.</li>
+    <li>Double-click an image to switch between fit to window and 100% size.</li>
+    </ul>
     <h3>Keyboard shortcuts</h3>
-    <table border="1" cellspacing="0" cellpadding="5"><tr><th>Shortcut</th><th>Action</th></tr>
+    <table width="100%" border="0" cellspacing="0" cellpadding="7"><tr><th>Shortcut</th><th>Action</th></tr>
     ''' + ''.join(shortcuts) + '''
-    <tr><td>Enter</td><td>Open selected file / folder in the file lists</td></tr>
-    <tr><td>Escape</td><td>Close the active analysis dialog</td></tr></table>
+    <tr><td><code>Enter</code></td><td>Open selected file / folder in the file lists</td></tr>
+    <tr><td><code>Escape</code></td><td>Close the active analysis dialog</td></tr></table>
     <h3>Analysis tools and entry points</h3>
     <ul>
     <li><b>PSD Analyzer</b> — estimate power spectral density and band RMS noise;
@@ -85,18 +97,27 @@ def show_navigation_help(window):
     </ul>
     <p>LDA TDMS opens Spikes Workbench; other files open the legacy detector.
     With no file, the entry reads Spikes Detector and asks you to load data first.</p>
-    <p>PSD and Curve Fit are independent, nonmodal snapshot windows: you can work
-    beside the main window. Reopening an existing tool brings it to the front.
-    The title names its source file. After main-window data is replaced, the title
-    says “Data changed - reopen to refresh”; close and reopen to use the current
-    data. No automatic refresh occurs. You can also load a file inside either tool.
-    Main-window sampling-rate changes are not yet reported to these snapshots.</p>
+    <p>Load a time series in the main window before opening PSD, Curve Fit or Histogram.
+    Each tool takes a snapshot. Opening it again brings the existing window to the front.
+    When its title says “Data changed - reopen to refresh”, close and reopen the tool.
+    Do the same after changing the main sampling rate. PSD and State Label start with
+    the snapshot rate and let you edit it locally.</p>
+    <p>Histogram remembers bins, log scales and KDE. Log X (amplitude) and Log Y
+    (count) apply only to Histogram Analysis. The Main View distribution stays linear.
+    State Label remembers the HMM
+    parameters and state count. Imported Gaussian fits determine the count when available.
+    Custom exports share the last destination folder.</p>
     <p>View → Copy Figure copies the current view. View → Figure Style configures
     publication figures and exports PNG/SVG/PDF. Copy Figure also has a toolbar button.</p>
     <h3>Supported files</h3>
     <p>Time series: TDMS, H5/HDF5, ABF, CSV. Images: TIF/TIFF, PNG, JPG/JPEG, BMP.
     Time-series analysis tools are unavailable in image view.</p>
-    ''')
+    '''
+    # QTextDocument supports class selectors but not nth-child.
+    rows = content.split('<tr>')
+    browser.setHtml(rows[0] + ''.join(
+        ('<tr class="alt">' if i % 2 else '<tr>') + row
+        for i, row in enumerate(rows[1:])))
     layout.addWidget(browser)
     close = QPushButton('Close', dialog)
     close.clicked.connect(dialog.accept)

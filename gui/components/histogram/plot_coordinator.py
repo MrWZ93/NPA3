@@ -6,13 +6,26 @@ Plot Coordinator - 绘图协调器
 """
 
 import numpy as np
+from matplotlib.ticker import LogFormatter
+from matplotlib.widgets import SpanSelector
 from gui.styles import MAIN_PLOT_COLOR
+from gui.plot_interaction import bind_navigation
+from utils.plot_input import shift_pressed
 from PyQt6.QtCore import pyqtSignal, Qt
 
 from .base_plot import BasePlot
 from .cursor_manager import CursorManager
 from .fitting_manager import FittingManager
 from .plot_utils import RecursionGuard, DataCleaner, AxisCalculator
+
+
+class _AmplitudeSelector(SpanSelector):
+    """Select amplitude alone. Leave ordinary drags to the cursor manager."""
+
+    def press(self, event):
+        if not shift_pressed(event) or getattr(self.canvas.toolbar, 'mode', None):
+            return False
+        return super().press(event)
 
 
 class HistogramPlot(BasePlot):
@@ -35,6 +48,7 @@ class HistogramPlot(BasePlot):
         
         # 设置直方图模式标志
         self.is_histogram_mode = False
+        self._histogram_navigation = None
         self.histogram_data = None
         self.histogram_bins = 50
         
@@ -43,6 +57,8 @@ class HistogramPlot(BasePlot):
         
         # 初始化ax3拟合线条跟踪
         self._ax3_fit_lines = []
+        self._fit_annotations = []
+        self._side_selector = None
         
         # 添加右键菜单功能
         self._setup_context_menu()
@@ -90,7 +106,7 @@ class HistogramPlot(BasePlot):
     
     def _on_right_click(self, event):
         """处理右键点击事件"""
-        if event.button == 3:  # 右键
+        if event.button == 3 and not shift_pressed(event) and not getattr(self.toolbar, 'mode', None):
             # 只在Main View模式下处理右键菜单
             if not self.is_histogram_mode:
                 # 只在右侧 Histogram (ax3) 中右键添加 cursor；Highlighted Region (ax2) 中右键
@@ -187,6 +203,9 @@ class HistogramPlot(BasePlot):
         """清除所有拟合"""
         self.fitting_manager.clear_fits()
     
+    def update_specific_fit(self, fit_index, new_params):
+        return self.fitting_manager.update_specific_fit(fit_index, new_params)
+
     def delete_specific_fit(self, fit_index):
         """删除特定拟合"""
         return self.fitting_manager.delete_specific_fit(fit_index)
@@ -202,10 +221,18 @@ class HistogramPlot(BasePlot):
     def toggle_fit_labels(self, visible):
         """切换拟合标签可见性"""
         self.fitting_manager.toggle_fit_labels(visible)
+        for artist in self._fit_annotations:
+            artist.set_visible(visible)
+        self.draw_idle()
     
     def highlight_fit(self, fit_index):
         """高亮显示特定的拟合曲线（加粗）"""
-        self.fitting_manager.highlight_fit(fit_index)
+        if self.is_histogram_mode:
+            self.fitting_manager.highlight_fit(fit_index)
+        else:
+            for number, line in enumerate(self._ax3_fit_lines, 1):
+                line.set_linewidth(3 if number == fit_index else 1.25)
+            self.draw_idle()
     
     # =================== 直方图模式方法 ===================
     
@@ -240,30 +267,20 @@ class HistogramPlot(BasePlot):
                 title = f"{file_name} - {title}"
             self.ax.set_title(title, fontsize=12)
             
-            # 添加使用提示
-            msg = "Click and drag to select regions for Gaussian fitting"
-            self.ax.annotate(msg, xy=(0.98, 0.02), xycoords='figure fraction', 
-                        ha='right', va='bottom', fontsize=9, color='navy',
-                        bbox=dict(boxstyle='round', facecolor='lightyellow', alpha=0.8))
-            
+            # Keep the selected amplitudes as the reference, even when later
+            # overlays or a fixed baseline lie outside the selected interval.
+            edges = self.hist_bin_edges
+            if log_x and edges[-1] > 0:
+                self.ax.set_xscale('log')
+                # In this range LogFormatter prints 3130 instead of 3.13 × 10³.
+                # Outside it the formatter rounds to whole powers of ten.
+                if 1 <= edges[0] and edges[-1] <= 10000:
+                    self.ax.xaxis.set_minor_formatter(LogFormatter())
+            if log_y and np.any(self.hist_counts > 0):
+                self.ax.set_yscale('log')
+            self.ax.margins(x=0.005, y=0.14)
             self.ax.set_xlabel("Amplitude", fontsize=10)
             self.ax.set_ylabel("Count", fontsize=10)
-            
-            # 设置对数刻度
-            if log_x:
-                try:
-                    self.ax.set_xscale('log')
-                except:
-                    pass
-            
-            if log_y:
-                if self._check_log_scale_validity():
-                    try:
-                        self.ax.set_yscale('log')
-                    except:
-                        self.ax.set_yscale('linear')
-                else:
-                    self.ax.set_yscale('linear')
             
             # 添加KDE曲线
             if show_kde and len(cleaned_data) > 1:
@@ -288,6 +305,16 @@ class HistogramPlot(BasePlot):
             
             # 设置拟合管理器
             self.fitting_manager.setup_for_histogram_mode()
+            # RectangleSelector installs a hidden rectangle at x=0. Exclude it
+            # from autoscaling before capturing the full view for double-click.
+            self.ax.relim(visible_only=True)
+            self.ax.autoscale_view()
+            if self.ax.get_xscale() == 'linear':
+                self.ax.set_xlim(*self.axis_calc.calculate_safe_ylim(edges))
+            self._histogram_navigation = bind_navigation(
+                self, self.ax, previous=self._histogram_navigation)
+            # Shift+left belongs to the fit rectangle, never to pan.
+            self._histogram_navigation.can_pan = lambda event: not shift_pressed(event)
             
             # 刷新cursor显示
             if hasattr(self.cursor_manager, 'cursors') and self.cursor_manager.cursors:
@@ -295,6 +322,9 @@ class HistogramPlot(BasePlot):
             
             # 基线 I₀ 标记（如有）
             self.draw_baseline_markers()
+            # The new axes must own the fit artists before either view can
+            # append or delete a fit, including after a display option change.
+            self.fitting_manager.restore_fits_from_shared_data()
             
             # 调整布局
             self.fig.tight_layout(pad=1.0)
@@ -328,85 +358,46 @@ class HistogramPlot(BasePlot):
         # 基线 I₀ 标记（子图被清空后重画）
         self.draw_baseline_markers()
     
+    def bind_side_fit(self, on_fit):
+        """Axes.clear removes the band but leaves its canvas callbacks attached."""
+        if self._side_selector is not None:
+            self._side_selector.disconnect_events()
+        self._side_selector = _AmplitudeSelector(
+            self.ax3, on_fit, 'vertical', button=1, useblit=True,
+            props=dict(facecolor=self.REGION_SELECT_COLOR, alpha=.35, zorder=18))
+
     def _update_ax3_fit_display(self):
-        """更新ax3中的拟合曲线显示"""
-        highlighted_data = None
-        
-        # 确保 _ax3_fit_lines 已初始化
-        if not hasattr(self, '_ax3_fit_lines'):
-            self._ax3_fit_lines = []
-        
-        try:
-            # 清除ax3中的旧拟合线条
-            if self._ax3_fit_lines:
-                for line in self._ax3_fit_lines[:]:
-                    try:
-                        if line and line in self.ax3.lines:
-                            line.remove()
-                    except:
-                        pass
-                self._ax3_fit_lines.clear()
-            
-            # 获取高亮数据
-            highlighted_data = -self.data[self.highlight_min:self.highlight_max] if self.invert_data else self.data[self.highlight_min:self.highlight_max]
-            highlighted_data = self.data_cleaner.clean_data(highlighted_data)
-            
-            # 如果有共享拟合数据，在ax3中显示
-            if (highlighted_data is not None and 
-                hasattr(self, 'ax3') and 
-                self.shared_fit_data is not None and 
-                self.shared_fit_data.has_fits()):
-                
-                
-                # 获取拟合数据
-                fits, regions = self.shared_fit_data.get_fits()
-                
-                # 在ax3中绘制拟合曲线
-                for i, fit_data in enumerate(fits):
-                    if not fit_data or 'popt' not in fit_data:
-                        continue
-                        
-                    popt = fit_data['popt']
-                    x_range = fit_data['x_range']
-                    color = fit_data['color']
-                    
-                    # 检查范围是否有重叠
-                    data_min, data_max = highlighted_data.min(), highlighted_data.max()
-                    data_range = data_max - data_min
-                    tolerance = max(0.1 * data_range, 0.001)
-                    
-                    has_overlap = (x_range[1] > data_min - tolerance and x_range[0] < data_max + tolerance)
-                    
-                    if has_overlap:
-                        # 高斯函数
-                        def gaussian(x, amp, mu, sigma):
-                            return amp * np.exp(-(x - mu)**2 / (2 * sigma**2))
-                        
-                        # 创建拟合曲线数据
-                        x_fit = np.linspace(x_range[0], x_range[1], 150)
-                        y_fit = gaussian(x_fit, *popt)
-                        
-                        # 绘制曲线（注意直方图是horizontal，所以x/y对应count/amplitude）
-                        line, = self.ax3.plot(y_fit, x_fit, '-', linewidth=1.0, color=color, zorder=15)
-                        self._ax3_fit_lines.append(line)
-                        
-                
-                # 确保轴范围能显示所有拟合曲线
-                if self._ax3_fit_lines:
-                    current_ylim = self.ax3.get_ylim()
-                    all_fit_ranges = [fit_data['x_range'] for fit_data in fits if fit_data and 'x_range' in fit_data]
-                    if all_fit_ranges:
-                        fit_min = min(r[0] for r in all_fit_ranges)
-                        fit_max = max(r[1] for r in all_fit_ranges)
-                        new_ymin = min(current_ylim[0], fit_min)
-                        new_ymax = max(current_ylim[1], fit_max)
-                        if new_ymin != current_ylim[0] or new_ymax != current_ylim[1]:
-                            self.ax3.set_ylim(new_ymin, new_ymax)
-                
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-    
+        """Refresh overlays only, preserving the zoom, cursors and selection."""
+        for artists in (self._ax3_fit_lines, self._fit_annotations):
+            for artist in artists:
+                if artist.axes is not None:
+                    artist.remove()
+            artists.clear()
+        if self.shared_fit_data is None or not self.shared_fit_data.has_fits():
+            return
+
+        fits, _ = self.shared_fit_data.get_fits()
+        visible = self.fitting_manager.labels_visible
+        for number, fit in enumerate(fits, 1):
+            amp, mu, sigma = fit['popt']
+            color = fit['color']
+            amplitude = np.linspace(*fit['x_range'], 150)
+            counts = amp * np.exp(-.5 * ((amplitude - mu) / sigma)**2)
+            line, = self.ax3.plot(counts, amplitude, color=color, linewidth=1.25,
+                                  scalex=False, scaley=False, zorder=15)
+            self._ax3_fit_lines.append(line)
+            for axis in (self.ax1, self.ax2):
+                guide = axis.axhline(mu, color=color, linestyle='--', linewidth=1.1,
+                                     visible=visible, gid=f'fit-mean-{number}', zorder=14)
+                self._fit_annotations.append(guide)
+            # Place the number in the gutter, clear of the bars and the trace.
+            tag = self.ax3.annotate(
+                f'G{number}', (0, mu), xycoords=('axes fraction', 'data'),
+                xytext=(-2, 0), textcoords='offset points', annotation_clip=True,
+                color=color, ha='right', va='center', fontsize=8, fontweight='bold',
+                visible=visible, zorder=15)
+            self._fit_annotations.append(tag)
+
     def _calculate_data_hash(self):
         """计算数据哈希值用于检测数据变化"""
         if hasattr(self, 'histogram_data') and self.histogram_data is not None:

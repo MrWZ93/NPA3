@@ -12,7 +12,7 @@ class DialogConfig:
     # 窗口配置
     WINDOW_TITLE = "Histogram Analysis"
     WINDOW_ICON = ""  # 移除emoji，使用空字符串或实际图标路径
-    INITIAL_SIZE = (1200, 850)
+    INITIAL_SIZE = (1400, 920)
     MINIMUM_SIZE = (900, 600)
     
     # 布局配置
@@ -20,7 +20,7 @@ class DialogConfig:
     MAIN_SPACING = 5
     
     # 面板宽度
-    SIDE_PANEL_WIDTH = 270
+    SIDE_PANEL_WIDTH = 252
     
     # 分割器比例 (左:中:右)
     SPLITTER_SIZES = [270, 880, 270]
@@ -50,9 +50,6 @@ class DialogConfig:
     
     # 状态栏配置
     STATUS_BAR_HEIGHT = 24
-    STATUS_BAR_BACKGROUND = "#ffffff"  # 改为Main window一致的颜色
-    STATUS_BAR_TEXT_COLOR = "#6b7480"  # 改为白色字体
-    
     # 状态消息
     STATUS_MESSAGES = {
         'ready': 'Ready',

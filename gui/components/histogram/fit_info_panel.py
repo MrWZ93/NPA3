@@ -15,6 +15,7 @@ Fit Info Panel - 拟合结果面板
 
 from gui.export_tools import copy_text_to_clipboard
 from gui.styles import button_css
+from gui.styles import ANALYSIS_CSS
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QGridLayout,
                             QPushButton, QAbstractItemView, QMenu, QDialog, QFormLayout,
                             QDoubleSpinBox, QGroupBox, QFrame, QToolButton, QLineEdit,
@@ -225,12 +226,11 @@ class FitInfoPanel(QWidget):
                                  "Choose the columns with ⚙.")
         self.copy_settings_btn = QToolButton()
         self.copy_settings_btn.setText("⚙")
-        self.copy_settings_btn.setToolTip("Choose what Copy includes")
+        self.copy_settings_btn.setToolTip("Choose columns, rows and headers for Copy.")
         self.copy_settings_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.copy_settings_btn.setMenu(self._build_copy_menu())
         for b in (self.copy_btn, self.copy_settings_btn):
-            b.setStyleSheet("QToolButton { font-size: 10px; padding: 2px 6px; }"
-                            "QToolButton::menu-indicator { image: none; width: 0px; }")
+            b.setStyleSheet(ANALYSIS_CSS["copy"])
             head.addWidget(b)
         layout.addLayout(head)
         # 旧名称：μσ 按钮已合并到 Copy
@@ -240,8 +240,8 @@ class FitInfoPanel(QWidget):
         layout.addWidget(self._build_baseline_box())
 
         # ---- 拟合表格 ----
-        self.info_label = QLabel("No fits yet. In the Histogram Analysis tab, drag over a peak to fit a level.")
-        self.info_label.setStyleSheet("color: gray; font-style: italic; font-size: 10px;")
+        self.info_label = QLabel("No fits yet. Shift+drag over a peak in either histogram to fit a level.")
+        self.info_label.setStyleSheet(ANALYSIS_CSS["empty"])
         self.info_label.setWordWrap(True)
         self.info_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.info_label)
@@ -256,8 +256,8 @@ class FitInfoPanel(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
         self.table.setWordWrap(False)
-        self.table.setStyleSheet("QTableWidget { font-size: 11px; } "
-                                 "QHeaderView::section { font-size: 10px; padding: 2px 4px; }")
+        self.table.setToolTip("Right-click a fit to set the baseline, edit or delete it. Use ⚙ to customize Copy.")
+        self.table.setStyleSheet(ANALYSIS_CSS["fit_table"])
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         for c in range(1, len(self.COLUMNS)):
@@ -276,7 +276,7 @@ class FitInfoPanel(QWidget):
         self.delete_selected_btn.setEnabled(False)
         self.delete_selected_btn.setStyleSheet(style)
         self.toggle_labels_btn = QPushButton("Hide Labels")
-        self.toggle_labels_btn.setToolTip("Hide/Show fit labels in the plot")
+        self.toggle_labels_btn.setToolTip("Show or hide fit labels and mean lines on both traces")
         self.toggle_labels_btn.setCheckable(True)
         self.toggle_labels_btn.setStyleSheet(style)
         buttons.addWidget(self.delete_selected_btn)
@@ -286,12 +286,12 @@ class FitInfoPanel(QWidget):
         # ---- 详情 ----
         self.stats_group = QGroupBox("Details")
         self.stats_group.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        self.stats_group.setStyleSheet("QGroupBox { font-size: 10px; }")
+        self.stats_group.setStyleSheet(ANALYSIS_CSS["compact_group"])
         sl = QVBoxLayout(self.stats_group)
         sl.setContentsMargins(6, 4, 6, 4)
         self.stats_label = QLabel("Select a fit to see all values")
         self.stats_label.setWordWrap(True)
-        self.stats_label.setStyleSheet("font-size: 10px;")
+        self.stats_label.setStyleSheet(ANALYSIS_CSS["small"])
         self.stats_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         sl.addWidget(self.stats_label)
         layout.addWidget(self.stats_group)
@@ -362,7 +362,7 @@ class FitInfoPanel(QWidget):
                 delta_txt, std_txt = _num(r['delta']), _num(r['delta_std'])
             cells = [name, QTableWidgetItem(_num(r['mu'])), QTableWidgetItem(_num(r['sigma'])),
                      QTableWidgetItem(delta_txt), QTableWidgetItem(std_txt)]
-            tip = self._tooltip(r)
+            tip = self._tooltip(r) + "\nRight-click to set the baseline, edit or delete this fit."
             for c, it in enumerate(cells):
                 if c > 0:
                     it.setTextAlignment(right)
@@ -512,7 +512,7 @@ class FitInfoPanel(QWidget):
         g.setContentsMargins(10, 6, 10, 6)
         g.setSpacing(2)
         head = QLabel("Copy these columns:")
-        head.setStyleSheet("font-weight: bold;")
+        head.setStyleSheet(ANALYSIS_CSS["heading"])
         g.addWidget(head)
         self._copy_field_checks = {}
         for key, _ in COPY_FIELDS:
@@ -523,7 +523,7 @@ class FitInfoPanel(QWidget):
             self._copy_field_checks[key] = cb
         line = QFrame()
         line.setFrameShape(QFrame.Shape.HLine)
-        line.setStyleSheet("color: #e1e4e9;")
+        line.setStyleSheet(ANALYSIS_CSS["divider"])
         g.addWidget(line)
         self._copy_header_check = QCheckBox("Include header row")
         self._copy_baseline_check = QCheckBox("Include the baseline fit (I₀) row")
@@ -608,7 +608,7 @@ class FitInfoPanel(QWidget):
     def _build_baseline_box(self):
         # 与下方 Details 相同的分组框外观（不另设底色）
         box = QGroupBox("Baseline I₀")
-        box.setStyleSheet("QGroupBox { font-size: 10px; }")
+        box.setStyleSheet(ANALYSIS_CSS["compact_group"])
         v = QVBoxLayout(box)
         v.setContentsMargins(6, 4, 6, 6)
         v.setSpacing(4)
@@ -620,18 +620,18 @@ class FitInfoPanel(QWidget):
             "another stretch (Window…), a cursor, or type 'I₀ ± σ₀'.\n"
             "Switching file or channel returns to Auto.")
         self.baseline_label = QLabel("I₀: — (no fits yet)")
-        self.baseline_label.setStyleSheet("font-size: 11px;")
+        self.baseline_label.setStyleSheet(ANALYSIS_CSS["baseline"])
         self.baseline_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         v.addWidget(self.baseline_label)
         self.baseline_source_label = QLabel("")
-        self.baseline_source_label.setStyleSheet("font-size: 10px; color: #6b7480;")
+        self.baseline_source_label.setStyleSheet(ANALYSIS_CSS["note"])
         v.addWidget(self.baseline_source_label)
 
         def tool(text, tip):
             b = QToolButton()
             b.setText(text)
             b.setToolTip(tip)
-            b.setStyleSheet("QToolButton { font-size: 10px; padding: 2px 6px; }")
+            b.setStyleSheet(ANALYSIS_CSS["tool"])
             b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             return b
 
@@ -655,11 +655,11 @@ class FitInfoPanel(QWidget):
         self.baseline_value_edit.setPlaceholderText("Type I₀ or I₀ ± σ₀, Enter")
         self.baseline_value_edit.setToolTip("Same units and sign as the histogram.\n"
                                             "Examples: 0.12   or   0.12 ± 0.008   or   0.12, 0.008")
-        self.baseline_value_edit.setStyleSheet("font-size: 10px;")
+        self.baseline_value_edit.setStyleSheet(ANALYSIS_CSS["small"])
         v.addWidget(self.baseline_value_edit)
 
         self.baseline_relative_check = QCheckBox("Axis relative to I₀ (x − I₀)")
-        self.baseline_relative_check.setStyleSheet("font-size: 10px;")
+        self.baseline_relative_check.setStyleSheet(ANALYSIS_CSS["small"])
         self.baseline_relative_check.setToolTip("Show amplitude tick labels as x − I₀. Data, fits and cursors are unchanged.")
         v.addWidget(self.baseline_relative_check)
 
@@ -678,9 +678,9 @@ class FitInfoPanel(QWidget):
         try:
             value, sigma = parse_value_sigma(self.baseline_value_edit.text())
         except ValueError:
-            self.baseline_value_edit.setStyleSheet("font-size: 10px; border: 1px solid #b3372f;")
+            self.baseline_value_edit.setStyleSheet(ANALYSIS_CSS["invalid"])
             return
-        self.baseline_value_edit.setStyleSheet("font-size: 10px;")
+        self.baseline_value_edit.setStyleSheet(ANALYSIS_CSS["small"])
         self.baseline_value_edit.clear()
         self.baseline_value_entered.emit(value, sigma)
 

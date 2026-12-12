@@ -5,7 +5,7 @@ Export Tools - 导出工具
 提供直方图数据导出和图像复制功能
 """
 
-from gui.export_tools import (open_csv, csv_writer, choose_export_file, export_directory,
+from gui.export_tools import (open_csv, csv_writer, choose_export_directory,
                               copy_pixmap_to_clipboard, copy_text_to_clipboard)
 import os
 import io
@@ -46,7 +46,6 @@ class ExportToolsPanel(QWidget):
         # 添加到布局
         layout.addWidget(self.export_comprehensive_btn)
         layout.addWidget(self.copy_image_btn)
-        layout.addStretch()  # 添加弹性空间
 
 
 class IntegratedDataExporter:
@@ -59,8 +58,12 @@ class IntegratedDataExporter:
         """综合导出所有数据 - 改进版，创建文件夹并包含原文件路径"""
         try:
             source = getattr(self.dialog.data_manager, 'file_path', None)
-            last_export_dir = export_directory(os.path.dirname(source) if source else os.getcwd())
-            
+            parent = choose_export_directory(
+                self.dialog, "Choose Parent Folder for Histogram Export",
+                os.path.dirname(source) if source else os.getcwd())
+            if not parent:
+                return False, "Export cancelled by user"
+
             # 获取基础文件名
             current_time = datetime.now().strftime("%Y%m%d_%H%M%S")
             if hasattr(self.dialog.data_manager, 'file_path') and self.dialog.data_manager.file_path:
@@ -69,26 +72,10 @@ class IntegratedDataExporter:
             else:
                 default_foldername = f"histogram_export_{current_time}"
             
-            # 在上次保存的目录中设置默认文件夹名
-            default_path = os.path.join(last_export_dir, default_foldername)
-            
-            # 显示文件保存对话框，让用户选择路径和文件夹名
-            folder_path, _ = choose_export_file(
-                self.dialog,
-                "Export Comprehensive Data - Choose folder name and location",
-                default_path,
-                "Folder (*.folder);;All Files (*)"
-            )
-            
-            if not folder_path:
-                return False, "Export cancelled by user"
-            
-            # 移除可能的扩展名，获取纯文件夹名
-            folder_path = os.path.splitext(folder_path)[0]
-            
+            folder_path = os.path.join(parent, default_foldername)
             # 创建导出文件夹
             try:
-                os.makedirs(folder_path, exist_ok=True)
+                os.makedirs(folder_path, exist_ok=False)
             except Exception as e:
                 return False, f"Failed to create export folder: {str(e)}"
             

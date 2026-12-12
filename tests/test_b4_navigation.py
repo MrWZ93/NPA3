@@ -40,15 +40,24 @@ def load(window, path='/synthetic/first.csv', processed=False, offset=0):
 
 
 def open_tool(window, monkeypatch, kind):
-    from gui.main_window import PSDAnalyzerDialog, SimpleFitterDialog
-    cls, method = ((PSDAnalyzerDialog, window.open_psd_analyzer) if kind == 'psd'
-                   else (SimpleFitterDialog, window.open_curve_fitter))
+    from gui.main_window import HistogramDialog, PSDAnalyzerDialog, SimpleFitterDialog
+    cls, method = {
+        'psd': (PSDAnalyzerDialog, window.open_psd_analyzer),
+        'curve_fit': (SimpleFitterDialog, window.open_curve_fitter),
+        'histogram': (HistogramDialog, window.open_histogram),
+    }[kind]
     monkeypatch.setattr(cls, 'exec', Mock(side_effect=AssertionError('exec blocks the main window')))
     method()
     return window._analysis_windows[kind]
 
 
-@pytest.mark.parametrize('kind', ['psd', 'curve_fit'])
+def snapshot(dialog, kind):
+    if kind == 'histogram':
+        return dialog.data_manager.data
+    return dialog._data if kind == 'psd' else dialog._raw_data
+
+
+@pytest.mark.parametrize('kind', ['psd', 'curve_fit', 'histogram'])
 def test_nonmodal_single_instance_source_and_foreground(window, monkeypatch, kind):
     load(window)
     dialog = open_tool(window, monkeypatch, kind)
@@ -71,12 +80,12 @@ def test_nonmodal_single_instance_source_and_foreground(window, monkeypatch, kin
     assert window.tabs.currentIndex() == 1
 
 
-@pytest.mark.parametrize('kind', ['psd', 'curve_fit'])
+@pytest.mark.parametrize('kind', ['psd', 'curve_fit', 'histogram'])
 @pytest.mark.parametrize('replacement', ['reload', 'processed_file', 'apply', 'image'])
 def test_replacement_marks_stale_without_refresh(window, monkeypatch, tmp_path, kind, replacement):
     load(window)
     dialog = open_tool(window, monkeypatch, kind)
-    old = (dialog._data if kind == 'psd' else dialog._raw_data)['Current'].copy()
+    old = snapshot(dialog, kind)['Current'].copy()
     if replacement == 'image':
         from core.image_loader import load_image
         path = tmp_path / 'image.png'
@@ -93,13 +102,13 @@ def test_replacement_marks_stale_without_refresh(window, monkeypatch, tmp_path, 
              processed=replacement == 'processed_file', offset=10)
     assert dialog.windowTitle().endswith('[Data changed - reopen to refresh]')
     assert 'first.csv' in dialog.windowTitle()
-    np.testing.assert_array_equal((dialog._data if kind == 'psd' else dialog._raw_data)['Current'], old)
+    np.testing.assert_array_equal(snapshot(dialog, kind)['Current'], old)
     if replacement != 'image':
         assert open_tool(window, monkeypatch, kind) is dialog
         assert dialog.windowTitle().count('Data changed') == 1
 
 
-@pytest.mark.parametrize('kind', ['psd', 'curve_fit'])
+@pytest.mark.parametrize('kind', ['psd', 'curve_fit', 'histogram'])
 def test_close_reopen_and_parent_close_delete_windows(window, monkeypatch, kind):
     load(window)
     first = open_tool(window, monkeypatch, kind)
@@ -120,20 +129,21 @@ def test_close_reopen_and_parent_close_delete_windows(window, monkeypatch, kind)
     assert window.center_stack.currentWidget() is window.empty_state
 
 
-@pytest.mark.parametrize('kind', ['psd', 'curve_fit'])
-def test_tool_local_load_updates_source_and_clears_own_stale(window, monkeypatch, tmp_path, kind):
-    from core.data_processor import FileDataProcessor
+@pytest.mark.parametrize('kind', ['psd', 'curve_fit', 'histogram'])
+def test_only_main_load_then_reopen_replaces_snapshot(window, monkeypatch, kind):
+    from PyQt6.QtWidgets import QPushButton
     load(window)
     dialog = open_tool(window, monkeypatch, kind)
-    load(window, '/other.csv')
+    assert not any(b.text().startswith(('Open File', 'Load File')) for b in dialog.findChildren(QPushButton))
+    assert not hasattr(dialog, '_browser')
+    if kind == 'histogram':
+        assert not hasattr(dialog.file_channel_control, 'sampling_rate_spin')
+    load(window, '/other.csv', offset=3)
     assert 'Data changed' in dialog.windowTitle()
-    monkeypatch.setattr(FileDataProcessor, 'load_file', lambda *args: (True, data(3), {}))
-    if kind == 'psd':
-        assert dialog.load_file(str(tmp_path / 'local.csv'))
-    else:
-        dialog._on_file_selected(str(tmp_path / 'local.csv'), FileDataProcessor())
-    assert dialog.windowTitle().endswith('local.csv')
-    assert 'Data changed' not in dialog.windowTitle()
+    dialog.close()
+    fresh = open_tool(window, monkeypatch, kind)
+    assert fresh.windowTitle().endswith('other.csv')
+    np.testing.assert_array_equal(snapshot(fresh, kind)['Current'], data(3)['Current'])
     assert window.current_file_path == '/other.csv'
 
 
@@ -366,7 +376,7 @@ def test_menu_roles_and_sidebar_actions(window):
 
 def test_stage_contract():
     from gui import APP_STAGE
-    assert APP_STAGE == 'B4'
+    assert APP_STAGE == 'B5'
 
 
 @pytest.mark.parametrize('name', ['core/oscilloscope_loader.py', 'utils/file_system_model.py',
@@ -506,17 +516,17 @@ def test_cursor_delayed_refresh_still_runs_while_alive():
 
 
 @pytest.mark.parametrize('kind', ['psd', 'curve_fit'])
-def test_failed_local_load_preserves_source_and_stale(window, monkeypatch, kind):
+def test_failed_main_load_preserves_source_and_stale(window, monkeypatch, kind, wait_for_background):
     from core.data_processor import FileDataProcessor
     load(window)
     dialog = open_tool(window, monkeypatch, kind)
     load(window, '/second.csv')
     title = dialog.windowTitle()
     monkeypatch.setattr(FileDataProcessor, 'load_file', lambda *args: (False, None, {'Error': 'bad'}))
-    if kind == 'psd':
-        assert not dialog.load_file('/bad.csv')
-    else:
-        dialog._on_file_selected('/bad.csv', FileDataProcessor())
+    monkeypatch.setattr(QMessageBox, 'critical', Mock())
+    assert window._load_timeseries_file('/bad.csv')
+    wait_for_background(window)
+    assert window.current_file_path == '/second.csv'
     assert dialog.windowTitle() == title
 
 
@@ -614,3 +624,113 @@ def test_narrow_window_keeps_navigation_accessible(window):
         QApplication.processEvents()
         assert window.width() == 1000
         assert window.header_stack.width() >= window.header_stack.currentWidget().minimumSizeHint().width()
+
+
+def test_histogram_single_fit_plot_on_switch(window, monkeypatch):
+    from gui.main_window import HistogramDialog
+    d = HistogramDialog(window)
+    d.set_data(data(), 4200)
+    plot = Mock(wraps=d.subplot3_canvas.plot_subplot3_histogram)
+    monkeypatch.setattr(d.subplot3_canvas, 'plot_subplot3_histogram', plot)
+    d.tab_widget.setCurrentIndex(1)
+    plot.assert_called_once()
+
+
+def test_histogram_and_state_preferences(window, monkeypatch, tmp_path):
+    from gui.main_window import HistogramDialog
+    monkeypatch.setenv('NPA_CONFIG_DIR', str(tmp_path))
+    first = HistogramDialog(window)
+    first.set_data({'Current': data(4)['Current']}, 12345)
+    c = first.histogram_control
+    c.set_bins(75)
+    for box in (c.log_x_check, c.log_y_check, c.kde_check):
+        box.setChecked(True)
+    first.open_state_label_dialog()
+    state = first.state_label_dialog
+    assert state.sr_spin.value() == 12345
+    settings = dict(expected_dwell=3, jump_decay=3, min_dwell=.5, max_sigma_frac=.8, num_states=4)
+    for name, value in settings.items():
+        getattr(state, name + '_spin').setValue(value)
+    state.reject()
+    first.reject()
+    second = HistogramDialog(window)
+    second.set_data({'Current': data(4)['Current']}, 9876)
+    second.open_state_label_dialog()
+    fresh = second.state_label_dialog
+    assert fresh.sr_spin.value() == 9876
+    assert {k: getattr(fresh, k + '_spin').value() for k in settings} == settings
+    assert fresh.params_table.rowCount() == 4
+    c = second.histogram_control
+    assert c.get_bins() == 75
+    canvas = second.plot_canvas
+    assert (canvas.bins, canvas.show_kde) == (75, True)
+    assert canvas.ax3.get_xscale() == canvas.ax3.get_yscale() == 'linear'
+    second.tab_widget.setCurrentIndex(1)
+    analysis = second.subplot3_canvas.ax
+    assert analysis.get_xscale() == analysis.get_yscale() == 'log'
+    assert all(b.isChecked() for b in (c.log_x_check, c.log_y_check, c.kde_check))
+
+
+def test_histogram_directory_shared_with_state(window, monkeypatch, tmp_path):
+    from gui.main_window import HistogramDialog
+    from gui.export_tools import export_directory
+    monkeypatch.setenv('NPA_CONFIG_DIR', str(tmp_path))
+    d = HistogramDialog(window)
+    d.set_data(data(), 10000)
+    folder = tmp_path / 'analysis.v2'
+    folder.mkdir()
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a: ('', ''))
+    monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *a: str(folder))
+    d.integrated_exporter.export_comprehensive_data()
+    assert export_directory() == str(folder)
+    assert list(folder.rglob('*metadata.txt'))
+    d.open_state_label_dialog()
+    assert d.state_label_dialog._get_default_export_info()[0] == str(folder)
+
+
+def test_legacy_spikes_title(window):
+    from gui.components.spikes_detector.spikes_detector_dialog import SpikesDetectorDialog
+    assert SpikesDetectorDialog(window).windowTitle() == 'Spikes Detector (Legacy)'
+
+
+def test_psd_canvas_covers_last_pixel(window):
+    from gui.main_window import PSDAnalyzerDialog
+    d = PSDAnalyzerDialog(window)
+    d.show()
+    QApplication.processEvents()
+    for canvas in (d._trace_canvas, d._psd_canvas):
+        canvas.resize(937, 180)
+        canvas.draw()
+        width = canvas.buffer_rgba().shape[1]
+        assert width == round(canvas.width() * canvas.device_pixel_ratio), canvas.figure.bbox.bounds
+
+
+def test_snapshot_rate_and_channel_flow(window, monkeypatch):
+    load(window)
+    window.viz_controls_tab.sampling_rate_input.setValue(23500)
+    hist = open_tool(window, monkeypatch, 'histogram')
+    psd = open_tool(window, monkeypatch, 'psd')
+    hist.file_channel_control.set_selected_channel('Current')
+    np.testing.assert_array_equal(hist.plot_canvas.data, data()['Current'])
+    assert hist.plot_canvas.sampling_rate == psd._rate_spin.value() == 23500
+    hist.open_state_label_dialog()
+    rate = hist.state_label_dialog.sr_spin
+    assert rate.value() == 23500 and not rate.isReadOnly()
+    rate.setValue(32000)
+    assert hist.plot_canvas.sampling_rate == 23500
+
+
+def test_rename_uses_owner_without_active_window(window, monkeypatch, tmp_path):
+    from PyQt6.QtWidgets import QInputDialog
+    path = tmp_path / "old.h5"
+    path.touch()
+    panel = window.processed_files_widget
+    panel.add_file(str(path))
+    item = panel.files_list.item(0)
+    monkeypatch.setattr(QApplication, 'activeWindow', lambda: None)
+    monkeypatch.setattr(QInputDialog, 'getText', lambda *args: ('new', True))
+    monkeypatch.setattr(QMessageBox, 'information', Mock())
+    panel.rename_file(item)
+    assert item.data(Qt.ItemDataRole.UserRole) == str(tmp_path / 'new.h5')
+    assert 'Double-click to rename' in item.toolTip()
+    assert 'old.h5 → new.h5' in window.statusBar.currentMessage()

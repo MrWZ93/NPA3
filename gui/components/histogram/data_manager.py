@@ -5,11 +5,7 @@ Histogram Data Manager - 直方图数据管理
 处理数据加载和通道选择
 """
 
-import os
 import numpy as np
-from PyQt6.QtWidgets import QMessageBox, QFileDialog
-from core.data_processor import FileDataProcessor
-
 
 class HistogramDataManager:
     """直方图数据管理类"""
@@ -20,55 +16,7 @@ class HistogramDataManager:
         self.data = None
         self.sampling_rate = 1000.0  # 默认采样率
         self.selected_channel = None
-        self.file_processor = FileDataProcessor()
         self.file_path = None
-    
-    def load_file(self, file_path=None):
-        """加载文件"""
-        try:
-            # 如果没有提供文件路径，则打开文件选择对话框
-            if file_path is None:
-                file_path, _ = QFileDialog.getOpenFileName(
-                    self.parent,
-                    "Open Data File",
-                    "",
-                    "Data Files (*.h5 *.csv *.tdms *.abf);;All Files (*)"
-                )
-                
-                if not file_path:
-                    return False, None, "No file selected"
-            
-            # 记录文件路径
-            self.file_path = file_path
-            
-            # 使用FileDataProcessor加载文件
-            success, data, info = self.file_processor.load_file(file_path)
-            
-            if not success:
-                error_msg = info.get("Error", "Unknown error")
-                return False, None, error_msg
-            
-            # 更新数据
-            self.data = data
-            
-            # 获取采样率
-            if "Sampling Rate" in info and isinstance(info["Sampling Rate"], str):
-                try:
-                    # 如果字符串格式如 "1000 Hz"，提取数字部分
-                    sr_str = info["Sampling Rate"].split()[0]  # 取第一部分
-                    self.sampling_rate = float(sr_str)
-                except:
-                    # 如果解析失败，保持默认采样率
-                    pass
-            elif hasattr(self.file_processor, 'sampling_rate'):
-                self.sampling_rate = self.file_processor.sampling_rate
-            
-            return True, data, info
-            
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            return False, None, str(e)
     
     def get_channels(self):
         """获取通道列表"""

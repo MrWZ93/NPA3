@@ -7,13 +7,15 @@ State Label Dialog - 直方图 HMM 状态标记与分析窗口
 
 from gui.export_tools import export_directory, remember_export_directory
 import os
+from utils.config_manager import ConfigManager
 import time
 import numpy as np
-from gui.styles import button_css, UI
+from gui.styles import button_css
+from gui.styles import ANALYSIS_CSS
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                             QGroupBox, QWidget, QFrame, QSplitter, QSpinBox, QDoubleSpinBox,
                             QTableWidget, QTableWidgetItem, QHeaderView, QTextEdit, QMessageBox, QFormLayout, QCheckBox, QFileDialog, QLineEdit)
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QSize
 from PyQt6.QtGui import QFont, QIcon, QColor
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
@@ -29,7 +31,7 @@ class StateLabelDialog(QDialog):
     def __init__(self, parent=None):
         super(StateLabelDialog, self).__init__(parent)
         self.setWindowTitle("State Label - HMM State Analysis & Parameter Settings")
-        self.resize(1150, 720)
+        self.resize(1240, 760)
         
         # 设置窗口标志为非模态独立窗口
         self.setWindowFlags(Qt.WindowType.Window)
@@ -41,6 +43,25 @@ class StateLabelDialog(QDialog):
         self.param_source_str = "Auto-Guessed"
         
         self._init_ui()
+        self._parameters = {
+            'expected_dwell': self.expected_dwell_spin,
+            'jump_decay': self.jump_decay_spin,
+            'min_dwell': self.min_dwell_spin,
+            'max_sigma_frac': self.max_sigma_frac_spin,
+            'num_states': self.num_states_spin,
+        }
+        saved = ConfigManager().config.get('state_label_hmm')
+        if isinstance(saved, dict):
+            for key, spin in self._parameters.items():
+                value = saved.get(key)
+                if type(value) in (float, int) and spin.minimum() <= value <= spin.maximum():
+                    spin.setValue(int(value) if key == 'num_states' else value)
+        self.finished.connect(self._save_parameters)
+
+    def _save_parameters(self):
+        ConfigManager().update_config('state_label_hmm', {
+            key: spin.value() for key, spin in self._parameters.items()
+        })
         
     def _init_ui(self):
         """初始化 UI 界面（三栏清爽布局：左侧参数控制，中间图表专区，右侧参数表与分析结果）"""
@@ -109,11 +130,7 @@ class StateLabelDialog(QDialog):
         self.expected_dwell_spin.setValue(1.0)
         self.expected_dwell_spin.setSuffix(" ms")
         self.expected_dwell_spin.setToolTip(
-            "Expected Dwell Time (τ ms): 期望平均停留时间(ms)。\n"
-            "物理含义：决定状态保持的自转移惯性。\n"
-            "• 调大（如 2.0 ms）：惯性更强，防止噪声引起误跳变\n"
-            "• 调小（如 0.2 ms）：对微弱快速跳跃更敏感"
-        )
+            "Expected time in one state (ms). Increase to suppress noise-driven transitions or decrease to detect faster jumps.")
         algo_form.addRow("Exp. Dwell (τ):", self.expected_dwell_spin)
         
         # 2. 跨级跳跃衰减惩罚 (Jump Decay, jump_decay)
@@ -123,11 +140,7 @@ class StateLabelDialog(QDialog):
         self.jump_decay_spin.setSingleStep(0.5)
         self.jump_decay_spin.setValue(2.0)
         self.jump_decay_spin.setToolTip(
-            "Jump Decay Penalty (λ): 跨级跳跃衰减惩罚强度。\n"
-            "物理含义：控制 P(i->j) 随状态等级跨度 |i-j| 的指数衰减。\n"
-            "• 调大（如 3.0）：强力惩罚跨级跃迁，必须逐级顺序切换\n"
-            "• 调小（如 0.5）：允许直接跨跃多个电平状态"
-        )
+            "Penalty for skipping levels. Higher values favor transitions between neighboring states.")
         algo_form.addRow("Jump Decay (λ):", self.jump_decay_spin)
         
         # 3. 最短有效事件持续时间 (Min Dwell Time, min_dwell_ms)
@@ -138,11 +151,7 @@ class StateLabelDialog(QDialog):
         self.min_dwell_spin.setValue(0.25)
         self.min_dwell_spin.setSuffix(" ms")
         self.min_dwell_spin.setToolTip(
-            "Min Dwell Time (Tmin ms): 最短有效事件持续时间(ms)。\n"
-            "物理含义：判定为真实独立台阶的硬性最小时间门槛。\n"
-            "• 调大（如 0.5 ms）：强力滤除低于此时间的所有微短单点毛刺\n"
-            "• 设为 0 ms：关闭假事件合并，保留全部单点跳动"
-        )
+            "Merge events shorter than this duration. Set to 0 ms to keep all events.")
         algo_form.addRow("Min Dwell (Tmin):", self.min_dwell_spin)
         
         # 4. 标准差限制上限比例 (Max Sigma Fraction, max_sigma_fraction)
@@ -152,11 +161,7 @@ class StateLabelDialog(QDialog):
         self.max_sigma_frac_spin.setSingleStep(0.05)
         self.max_sigma_frac_spin.setValue(0.45)
         self.max_sigma_frac_spin.setToolTip(
-            "Max Sigma Fraction: 标准差限制上限比例。\n"
-            "物理含义：限制状态有效 σ <= 该比例 × 相邻状态间距。\n"
-            "• 调小（如 0.25）：边界极严格，防止宽 σ 状态吞噬过渡点\n"
-            "• 调大（如 0.80）：允许状态吸收更大范围的幅值波动"
-        )
+            "Limit each state’s standard deviation to this fraction of the gap between adjacent levels.")
         algo_form.addRow("Max Sigma Frac:", self.max_sigma_frac_spin)
         
         layout.addWidget(algo_group)
@@ -238,7 +243,7 @@ class StateLabelDialog(QDialog):
         
         self.info_label = QLabel("Data Source: Not synchronized")
         self.info_label.setFont(QFont("Arial", 10, QFont.Weight.Bold))
-        self.info_label.setStyleSheet(f"color: {UI['text']};")
+        self.info_label.setStyleSheet(ANALYSIS_CSS["text"])
         
         header_layout.addWidget(self.info_label)
         header_layout.addStretch(1)
@@ -248,6 +253,7 @@ class StateLabelDialog(QDialog):
         # 2. 画布与工具栏
         self.plot_canvas = StateLabelPlot(self, width=10, height=7)
         self.toolbar = NavigationToolbar(self.plot_canvas, self)
+        self.toolbar.setIconSize(QSize(16, 16))
         
         layout.addWidget(self.toolbar)
         layout.addWidget(self.plot_canvas, 1)
@@ -654,7 +660,7 @@ class StateLabelDialog(QDialog):
 
     def _get_default_export_info(self):
         """获取当前加载数据文件所在的文件夹目录以及建议的导出文件夹名称"""
-        default_dir = os.path.expanduser("~/Desktop")
+        default_dir = export_directory()
         f_name = "Data"
         
         target_plot = self.main_plot
@@ -666,13 +672,9 @@ class StateLabelDialog(QDialog):
         if target_plot and hasattr(target_plot, 'file_name') and target_plot.file_name:
             candidate_paths.append(target_plot.file_name)
             
-        if self.parent_dialog:
-            if hasattr(self.parent_dialog, 'file_path') and self.parent_dialog.file_path:
-                candidate_paths.append(self.parent_dialog.file_path)
-            if hasattr(self.parent_dialog, 'parent') and callable(self.parent_dialog.parent):
-                pw = self.parent_dialog.parent()
-                if pw and hasattr(pw, 'current_file_path') and pw.current_file_path:
-                    candidate_paths.append(pw.current_file_path)
+        manager = getattr(self.parent_dialog, 'data_manager', None)
+        if manager and manager.file_path:
+            candidate_paths.insert(0, manager.file_path)
 
         for p in candidate_paths:
             if p and os.path.exists(p):
@@ -684,7 +686,7 @@ class StateLabelDialog(QDialog):
 
         timestamp_str = time.strftime("%Y%m%d_%H%M%S")
         suggested_folder_name = f"StateLabel_Export_{f_name}_{timestamp_str}"
-        return default_dir, suggested_folder_name
+        return export_directory(default_dir), suggested_folder_name
 
     def export_analysis_results(self):
         """一键导出原始数据、HMM 阶梯数据、统计指标与高分辨率图像至指定文件夹"""
@@ -818,7 +820,7 @@ class StateLabelExportDialog(QDialog):
             self.dir_line.setText(chosen)
 
     def get_export_path(self):
-        parent_dir = self.dir_line.text().strip() or os.path.expanduser("~/Desktop")
+        parent_dir = self.dir_line.text().strip() or export_directory()
         folder_name = self.folder_name_line.text().strip() or "StateLabel_Export"
         if self.result() == QDialog.DialogCode.Accepted:
             remember_export_directory(parent_dir)

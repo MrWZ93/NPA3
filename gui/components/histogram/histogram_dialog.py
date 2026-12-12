@@ -6,6 +6,8 @@ Histogram Dialog - 重构版直方图分析对话框
 """
 
 import os
+from gui.analysis_window import AnalysisSourceTitle
+from utils.config_manager import ConfigManager
 from PyQt6.QtWidgets import QDialog, QVBoxLayout, QMessageBox
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QIcon
@@ -22,19 +24,29 @@ from .state_label import StateLabelDialog
 from .baseline import HistogramBaseline, estimate_level
 
 
-class HistogramDialog(QDialog):
+class HistogramDialog(AnalysisSourceTitle, QDialog):
     """重构版直方图分析对话框 - 简洁高效的模块化设计"""
     
+    analysis_title = DialogConfig.WINDOW_TITLE
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._setup_dialog()
         self._initialize_components()
         self._build_interface()
+        control = self.histogram_control
+        settings = ConfigManager().config.get('histogram_display') or {}
+        if isinstance(settings, dict):
+            bins = settings.get('bins')
+            if type(bins) is int and control.bins_spin.minimum() <= bins <= control.bins_spin.maximum():
+                control.set_bins(bins)
+            for key in ('log_x', 'log_y', 'kde'):
+                getattr(control, key + '_check').setChecked(settings.get(key) is True)
         self._connect_signals()
         
     def _setup_dialog(self):
         """初始化对话框基本设置"""
-        self.setWindowTitle(DialogConfig.WINDOW_TITLE)
+        self.set_source_name("No file loaded")
         self.setWindowIcon(QIcon(DialogConfig.WINDOW_ICON))  # 可以替换为实际图标路径
         self.resize(*DialogConfig.INITIAL_SIZE)
         self.setMinimumSize(*DialogConfig.MINIMUM_SIZE)
@@ -92,10 +104,6 @@ class HistogramDialog(QDialog):
         self.signal_connector = HistogramSignalConnector(self)
         self.signal_connector.connect_all_signals()
         
-        # 连接标签页切换信号到控制器
-        self.tab_widget.currentChanged.connect(self.controller.on_tab_changed)
-        
-        
         # 基线 I₀
         panel = self.fit_info_panel
         panel.baseline_auto_requested.connect(self.on_baseline_auto)
@@ -128,19 +136,17 @@ class HistogramDialog(QDialog):
     
     # ================ 核心业务方法 ================
     
-    def load_file(self):
-        """文件加载（委托给控制器）"""
-        self._reset_baseline()
-        self.controller.load_file()
-        
     def set_data(self, data, sampling_rate=None):
         """设置数据（外部调用接口）"""
         self._reset_baseline()
+        if self.shared_fit_data.has_fits():
+            self._clear_shared_fits_on_data_change()
         self.data_manager.set_data(data, sampling_rate)
-        self.file_channel_control.set_sampling_rate(self.data_manager.sampling_rate)
         
         channels = self.data_manager.get_channels()
+        self.file_channel_control.blockSignals(True)
         self.file_channel_control.update_channels(channels)
+        self.file_channel_control.blockSignals(False)
         
         if channels:
             self.controller._update_plot(channels[0])
@@ -157,16 +163,15 @@ class HistogramDialog(QDialog):
         """通道变化处理（委托给控制器）"""
         if channel_name != getattr(self.data_manager, 'selected_channel', None):
             self._reset_baseline()
+            self._clear_shared_fits_on_data_change()
         self.controller.on_channel_changed(channel_name)
-    
-    def on_sampling_rate_changed(self, value):
-        """采样率变化处理（委托给控制器）"""
-        self.controller.on_sampling_rate_changed(value)
+        if self.tab_widget.currentIndex() == 1:
+            self._update_subplot3_histogram()
     
     def on_bins_changed(self, bins):
         """直方图箱数变化处理"""
         self.controller.on_bins_changed(bins)
-        self._update_subplot3_histogram(restore_fits=False)
+        self._update_subplot3_histogram()
     
     def on_highlight_size_changed(self, size_percent):
         """高亮区域大小变化处理"""
@@ -185,11 +190,7 @@ class HistogramDialog(QDialog):
     def on_log_y_changed(self, enabled):
         """Y轴对数变化处理"""
         self.controller.on_log_y_changed(enabled)
-        # 检查是否被禁用
-        if enabled and not self.plot_canvas.log_y:
-            self.histogram_control.log_y_check.setChecked(False)
-            self.status_bar.showMessage("Y-axis log scale disabled: histogram contains zero counts")
-    
+
     def on_kde_changed(self, enabled):
         """KDE变化处理"""
         self.controller.on_kde_changed(enabled)
@@ -197,9 +198,12 @@ class HistogramDialog(QDialog):
     def on_invert_data_changed(self, enabled):
         """数据取反变化处理"""
         if bool(enabled) != self._baseline_inverted:
+            self._clear_shared_fits_on_data_change()
             self._baseline_inverted = bool(enabled)
             self.baseline.on_invert_toggled()   # 固定的 I₀ 随显示坐标一起取反
         self.controller.on_invert_data_changed(enabled)
+        if self.tab_widget.currentIndex() == 1:
+            self._update_subplot3_histogram()
     
     def on_tab_changed(self, index):
         """标签页切换处理 - 优化版，支持拟合恢复"""
@@ -211,7 +215,7 @@ class HistogramDialog(QDialog):
             
             if index == 1:  # 直方图标签页
                 # 切换到直方图时，如果有拟合数据则恢复
-                self._update_subplot3_histogram(restore_fits=True)
+                self._update_subplot3_histogram()
                 self._sync_cursor_manager_to_canvas(self.subplot3_canvas)
                 
                 # 同步cursor可见性状态到subplot3_canvas
@@ -292,7 +296,7 @@ class HistogramDialog(QDialog):
                 # 区域选择后更新显示，但不再重复清除拟合
                 self.plot_canvas.update_highlighted_plots(clear_fits=False)
             
-            self._update_subplot3_histogram(restore_fits=False)
+            self._update_subplot3_histogram()
             
             self.status_bar.showMessage(f"Region selected: {x_min:.3f} to {x_max:.3f}")
             
@@ -491,7 +495,7 @@ class HistogramDialog(QDialog):
     
     # ================ 工具方法 ================
     
-    def _update_subplot3_histogram(self, restore_fits=True):
+    def _update_subplot3_histogram(self):
         """更新subplot3直方图 - 支持拟合曲线恢复"""
         if self._updating_subplot3 or not hasattr(self.plot_canvas, 'data') or self.plot_canvas.data is None:
             return
@@ -502,15 +506,10 @@ class HistogramDialog(QDialog):
             
             # 更新直方图
             self.controller._update_subplot3_histogram()
+            self._analysis_dirty = False
             
             # 设置subplot3_canvas的parent_dialog
             self.subplot3_canvas.parent_dialog = self
-            
-            # 根据参数决定是否恢复拟合数据
-            if restore_fits and hasattr(self, 'shared_fit_data') and self.shared_fit_data and self.shared_fit_data.has_fits():
-                # 延迟恢复拟合，确保直方图已经绘制完成
-                from PyQt6.QtCore import QTimer
-                QTimer.singleShot(50, self._restore_fits_to_subplot3)
             
             # 在Histogram标签页时更新cursor manager关联
             if self.tab_widget.currentIndex() == 1:
@@ -599,31 +598,6 @@ class HistogramDialog(QDialog):
         except Exception as e:
             pass
                 
-    
-    def _restore_fits_to_subplot3(self):
-        """恢复拟合曲线到subplot3"""
-        try:
-            if not hasattr(self, 'subplot3_canvas') or not hasattr(self, 'shared_fit_data'):
-                return
-                
-            if not self.shared_fit_data or not self.shared_fit_data.has_fits():
-                return
-                
-            
-            # 调用subplot3_canvas的恢复方法
-            if hasattr(self.subplot3_canvas, 'restore_fits_from_shared_data'):
-                success = self.subplot3_canvas.restore_fits_from_shared_data()
-                if success:
-                    # 更新绘图
-                    self.subplot3_canvas.draw()
-                else:
-                    pass
-            else:
-                pass
-                
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
     
     def _sync_cursor_manager_to_canvas(self, canvas):
         """同步cursor manager到指定画布 - 修复重复创建问题"""
@@ -790,9 +764,17 @@ class HistogramDialog(QDialog):
     def on_region_times_edited(self, t0, t1):
         self.plot_canvas.set_region_times(t0, t1)
         if self.tab_widget.currentIndex() == 1:
-            self._update_subplot3_histogram(restore_fits=False)
+            self._update_subplot3_histogram()
     
+    def _fit_side_peak(self, low, high):
+        # Prepare the same bins and manager even before Analysis is first shown.
+        if self._analysis_dirty:
+            self._update_subplot3_histogram()
+        self.subplot3_canvas.fitting_manager.fit_gaussian_to_selected_region(low, high)
+
     def _on_highlight_changed(self, t0, t1):
+        self._analysis_dirty = True
+        self.plot_canvas.bind_side_fit(self._fit_side_peak)
         data = self.plot_canvas.data
         total = (len(data) - 1) / self.plot_canvas.sampling_rate if data is not None and len(data) else None
         self.histogram_control.set_region_times(t0, t1, total)
@@ -903,11 +885,15 @@ class HistogramDialog(QDialog):
         self.baseline.set_fixed(fit_mu(fits[k]), fit_mu_se(fits[k]), f"G{fit_index}", sigma=fit_sigma(fits[k]))
         self.status_bar.showMessage(f"Baseline set from fit G{fit_index}")
     
-    def closeEvent(self, event):
-        """关闭 Histogram 对话框时连带关闭关联的 State Label 窗口"""
-        if hasattr(self, 'state_label_dialog') and self.state_label_dialog is not None:
-            try:
-                self.state_label_dialog.close()
-            except Exception:
-                pass
-        super().closeEvent(event)
+    def done(self, result):
+        state = getattr(self, 'state_label_dialog', None)
+        if state is not None:
+            state.close()
+        control = self.histogram_control
+        ConfigManager().update_config('histogram_display', {
+            'bins': control.get_bins(),
+            'log_x': control.log_x_check.isChecked(),
+            'log_y': control.log_y_check.isChecked(),
+            'kde': control.kde_check.isChecked(),
+        })
+        super().done(result)

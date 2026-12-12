@@ -39,7 +39,7 @@ class SpikesDetectorDialog(QDialog):
     
     def __init__(self, parent=None):
         super(SpikesDetectorDialog, self).__init__(parent)
-        self.setWindowTitle("Spikes Detector")
+        self.setWindowTitle("Spikes Detector (Legacy)")
         self.resize(1000, 700)  # 设置初始大小
         
         # 设置窗口标志，保持窗口在合理的层级

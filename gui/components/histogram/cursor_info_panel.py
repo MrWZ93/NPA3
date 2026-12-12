@@ -8,7 +8,7 @@ Cursor Info Panel - Cursor信息面板
 from gui.styles import button_css
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QListWidget, 
                             QListWidgetItem, QPushButton, QLabel, QDoubleSpinBox,
-                            QMessageBox, QGroupBox, QFrame)
+                            QMessageBox)
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor
 
@@ -40,131 +40,44 @@ class CursorInfoPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)  # 减小间距
         
-        # 操作按钮组 - 改为两行布局，确保4个按钮完整显示
-        button_group = QGroupBox("Cursor Controls")
-        button_group.setFlat(True)
-        button_group.setStyleSheet("")
-        
-        button_main_layout = QVBoxLayout()
-        button_main_layout.setSpacing(10)  # 增大间距，防止按钮重叠
-        button_main_layout.setContentsMargins(8, 12, 8, 12)  # 增大内边距，给按钮更多空间
-        
-        # 统一的按钮样式 - 增强字体颜色对比度，调整高度
-        button_style = button_css("normal")
-        
-        # 第一行按钮：Add 和 Delete Selected - 增大间距，避免重叠
-        first_row_layout = QHBoxLayout()
-        first_row_layout.setSpacing(10)  # 增大按钮间距
-        
-        self.add_btn = QPushButton("Add")
-        self.add_btn.setStyleSheet(button_style)
-        self.add_btn.clicked.connect(self.add_cursor_requested.emit)
-        # 适中宽度，确保4个按钮都能显示
-        self.add_btn.setMinimumWidth(75)
-        self.add_btn.setMaximumWidth(75)
-        first_row_layout.addWidget(self.add_btn)
-        
-        self.delete_selected_btn = QPushButton("Delete")
-        self.delete_selected_btn.setStyleSheet(button_style)
-        self.delete_selected_btn.clicked.connect(self.delete_selected_cursors)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(5)
+        for attr, title, action in (
+            ("add_btn", "Add", self.add_cursor_requested.emit),
+            ("delete_selected_btn", "Delete", self.delete_selected_cursors),
+            ("clear_btn", "Clear", self.clear_cursors_requested.emit),
+            ("toggle_visibility_btn", "Hide", self.toggle_cursors_visibility_requested.emit),
+        ):
+            button = QPushButton(title)
+            button.setStyleSheet(button_css("normal"))
+            button.clicked.connect(action)
+            setattr(self, attr, button)
+            buttons.addWidget(button, 1)
         self.delete_selected_btn.setEnabled(False)
-        # 适中宽度，确保4个按钮都能显示
-        self.delete_selected_btn.setMinimumWidth(75)
-        self.delete_selected_btn.setMaximumWidth(75)
-        first_row_layout.addWidget(self.delete_selected_btn)
-        
-        button_main_layout.addLayout(first_row_layout)
-        
-        # 第二行按钮：Clear 和 Hide/Show - 增大间距，避免重叠
-        second_row_layout = QHBoxLayout()
-        second_row_layout.setSpacing(10)  # 增大按钮间距
-        
-        self.clear_btn = QPushButton("Clear")
-        self.clear_btn.setStyleSheet(button_style)
-        self.clear_btn.clicked.connect(self.clear_cursors_requested.emit)
-        # 适中宽度，确保4个按钮都能显示
-        self.clear_btn.setMinimumWidth(75)
-        self.clear_btn.setMaximumWidth(75)
-        second_row_layout.addWidget(self.clear_btn)
-        
-        self.toggle_visibility_btn = QPushButton("Hide")
-        self.toggle_visibility_btn.setStyleSheet(button_style)
-        self.toggle_visibility_btn.clicked.connect(self.toggle_cursors_visibility_requested.emit)
-        # 适中宽度，确保4个按钮都能显示
-        self.toggle_visibility_btn.setMinimumWidth(75)
-        self.toggle_visibility_btn.setMaximumWidth(75)
-        second_row_layout.addWidget(self.toggle_visibility_btn)
-        
-        button_main_layout.addLayout(second_row_layout)
-        
-        button_group.setLayout(button_main_layout)
-        layout.addWidget(button_group)
-        
-        # Cursor列表 - 修复高度问题
-        cursor_list_group = QGroupBox("Cursor List")
-        cursor_list_group.setFlat(True)
-        cursor_list_group.setStyleSheet("")
-        
-        cursor_list_layout = QVBoxLayout()
-        cursor_list_layout.setContentsMargins(8, 8, 8, 8)  # 减小边距
-        cursor_list_layout.setSpacing(0)  # 减小间距
-        
+        layout.addLayout(buttons)
+
         self.cursor_list = QListWidget()
-        self.cursor_list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)  # 支持多选
+        self.cursor_list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.cursor_list.itemSelectionChanged.connect(self.on_selection_changed)
         self.cursor_list.itemClicked.connect(self.on_cursor_item_clicked)
-        
-        # 设置合理的高度范围，去除最大高度限制以支持窗口拉伸
-        self.cursor_list.setMinimumHeight(70)  # 最小高度（右侧面板高度有限，给拟合结果留空间）
-        # 去除最大高度限制，让列表可以随窗口拉伸
-        
-        # 设置大小策略，让组件能够正确适应父容器
-        from PyQt6.QtWidgets import QSizePolicy
-        self.cursor_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.cursor_list.setStyleSheet("")
-        
-        cursor_list_layout.addWidget(self.cursor_list, 1)  # 给cursor_list分配更大的权重，让它占据更多空间
-        cursor_list_group.setLayout(cursor_list_layout)
-        layout.addWidget(cursor_list_group, 1)  # 给cursor list组分配最大的伸缩权重
-        
-        # 位置控制组
-        position_group = QGroupBox("Position Control")
-        position_group.setFlat(True)
-        position_group.setStyleSheet("")
-        position_layout = QVBoxLayout()
-        
-        # 位置标签和输入框
+        self.cursor_list.setMinimumHeight(70)
+        layout.addWidget(self.cursor_list, 1)
+
         pos_row = QHBoxLayout()
-        self.pos_label = QLabel("Y Position:")  # 使用实例变量，以便动态更改
-        self.pos_label.setStyleSheet("font-weight: normal; color: #333333;")
+        self.pos_label = QLabel("Y Position:")
         pos_row.addWidget(self.pos_label)
-        
         self.position_spinbox = QDoubleSpinBox()
         self.position_spinbox.setDecimals(4)
         self.position_spinbox.setRange(-999999, 999999)
         self.position_spinbox.setSingleStep(0.01)
         self.position_spinbox.valueChanged.connect(self.on_position_changed)
         self.position_spinbox.setEnabled(False)  # 初始状态为禁用
-        self.position_spinbox.setStyleSheet("")
-        pos_row.addWidget(self.position_spinbox)
-        
-        position_layout.addLayout(pos_row)
-        position_group.setLayout(position_layout)
-        layout.addWidget(position_group, 0)  # 不给Position Control分配伸缩权重，保持固定尺寸
-        
-        # 统计信息
-        self.stats_label = QLabel("Total Cursors: 0\nSelected: 0")
-        self.stats_label.setStyleSheet("""
-            color: #555555; 
-            font-size: 11px; 
-            line-height: 1.4;
-            padding: 5px;
-            border: 1px solid #e0e0e0;
-            border-radius: 4px;
-            background-color: #f9f9f9;
-        """)
-        layout.addWidget(self.stats_label, 0)  # 不给统计信息分配伸缩权重，保持固定尺寸
-        
+        pos_row.addWidget(self.position_spinbox, 1)
+        layout.addLayout(pos_row)
+        self.stats_label = QLabel("Total Cursors: 0  ·  Selected: 0")
+        self.stats_label.setProperty("role", "hint")
+        layout.addWidget(self.stats_label)
+
         # 设置整个面板的大小策略，确保能够适应父容器
         from PyQt6.QtWidgets import QSizePolicy
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
@@ -379,7 +292,7 @@ class CursorInfoPanel(QWidget):
         total_count = self.cursor_list.count()
         selected_count = len(self.cursor_list.selectedItems())
         
-        self.stats_label.setText(f"Total Cursors: {total_count}\nSelected: {selected_count}")
+        self.stats_label.setText(f"Total Cursors: {total_count}  ·  Selected: {selected_count}")
     
     def clear_all_cursors(self):
         """清除所有cursor"""
@@ -419,9 +332,7 @@ class CursorInfoPanel(QWidget):
             # 在histogram tab中，由于cursor不可见，禁用Position Control
             self.pos_label.setText("Position (Hidden):")
             self.position_spinbox.setEnabled(False)
-            self.position_spinbox.setStyleSheet("")
+
         else:
             # 在main view中，cursor可见，正常显示Y Position
             self.pos_label.setText("Y Position:")
-            # position_spinbox的启用状态由选中状态决定，这里只恢复样式
-            self.position_spinbox.setStyleSheet("")

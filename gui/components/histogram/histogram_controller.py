@@ -36,24 +36,7 @@ class HistogramController:
     
     def _connect_signals(self):
         """连接视图的信号"""
-        # 文件加载
-        self.view.file_channel_control.load_file_btn.clicked.connect(self.load_file)
-        
-        # 通道选择
-        self.view.file_channel_control.channel_changed.connect(self.on_channel_changed)
-        
-        # 采样率变化
-        self.view.file_channel_control.sampling_rate_changed.connect(self.on_sampling_rate_changed)
-        
-        # 直方图控制信号
-        self.view.histogram_control.bins_changed.connect(self.on_bins_changed)
-        self.view.histogram_control.highlight_size_changed.connect(self.on_highlight_size_changed)
-        self.view.histogram_control.highlight_position_changed.connect(self.on_highlight_position_changed)
-        self.view.histogram_control.log_x_changed.connect(self.on_log_x_changed)
-        self.view.histogram_control.log_y_changed.connect(self.on_log_y_changed)
-        self.view.histogram_control.kde_changed.connect(self.on_kde_changed)
-        self.view.histogram_control.invert_data_changed.connect(self.on_invert_data_changed)
-        
+        # Channel and display changes go through the dialog signal connector.
         # Cursor相关信号 - 新增：连接cursor位置更新信号
         if hasattr(self.view, 'plot_canvas') and hasattr(self.view.plot_canvas, 'cursor_position_updated'):
             self.view.plot_canvas.cursor_position_updated.connect(self.on_cursor_position_updated)
@@ -73,59 +56,6 @@ class HistogramController:
         if hasattr(self.view.histogram_control, 'export_image_requested'):
             self.view.histogram_control.export_image_requested.connect(self.export_image)
     
-    def load_file(self):
-        """加载文件"""
-        try:
-            # 显示加载中消息
-            self.view.status_bar.showMessage("Loading file...")
-            
-            # 使用数据管理器加载文件
-            success, data, info = self.data_manager.load_file()
-            
-            if not success:
-                error_msg = info if isinstance(info, str) else "Failed to load file"
-                ErrorHandler.handle_error(
-                    self.view,
-                    error_msg,
-                    "File Loading Error",
-                    status_bar=self.view.status_bar
-                )
-                return
-            
-            # 更新文件标签
-            self.view.file_channel_control.update_file_info(self.data_manager.file_path)
-            
-            # 更新采样率
-            self.view.file_channel_control.set_sampling_rate(self.data_manager.sampling_rate)
-            
-            # 更新通道列表
-            channels = self.data_manager.get_channels()
-            self.view.file_channel_control.update_channels(channels)
-            
-            # 选择第一个通道
-            if channels:
-                self.data_manager.selected_channel = channels[0]
-                self.view.file_channel_control.set_selected_channel(channels[0])
-                
-                # 获取通道数据并绘制
-                self._update_plot(channels[0])
-            
-            # 文件信息摘要
-            if isinstance(info, dict):
-                summary = ", ".join([f"{k}: {v}" for k, v in info.items() 
-                                if k not in ['File Path', 'Modified Time']])
-                self.view.status_bar.showMessage(f"Loaded file: {os.path.basename(self.data_manager.file_path)} - {summary}")
-            else:
-                self.view.status_bar.showMessage(f"Loaded file: {os.path.basename(self.data_manager.file_path)}")
-            
-        except Exception as e:
-            ErrorHandler.handle_error(
-                self.view,
-                e,
-                "File Loading Error",
-                status_bar=self.view.status_bar
-            )
-    
     def _update_plot(self, channel_name=None):
         """更新绘图，使用当前设置"""
         try:
@@ -141,8 +71,6 @@ class HistogramController:
             
             # 获取当前显示设置
             bins = self.view.histogram_control.get_bins()
-            log_x = self.view.histogram_control.log_x_check.isChecked()
-            log_y = self.view.histogram_control.log_y_check.isChecked()
             show_kde = self.view.histogram_control.kde_check.isChecked()
             invert_data = self.view.histogram_control.invert_data_check.isChecked()
             
@@ -154,8 +82,6 @@ class HistogramController:
                 channel_data, 
                 self.data_manager.sampling_rate,
                 bins,
-                log_x=log_x,
-                log_y=log_y,
                 show_kde=show_kde,
                 invert_data=invert_data,
                 file_name=file_name
@@ -221,11 +147,6 @@ class HistogramController:
             
         self._update_plot(channel_name)
     
-    def on_sampling_rate_changed(self, value):
-        """处理采样率变化"""
-        self.data_manager.sampling_rate = value
-        self._update_plot()
-    
     def on_bins_changed(self, bins):
         """处理直方图箱数变化"""
         self.view.plot_canvas.update_bins(bins)
@@ -246,7 +167,7 @@ class HistogramController:
         self.view._clear_shared_fits_on_data_change()
         
         # 更新subplot3直方图
-        self._update_subplot3_histogram(restore_fits=False)
+        self._update_subplot3_histogram()
     
     def on_highlight_position_changed(self, position_percent):
         """处理高亮区域位置变化"""
@@ -264,27 +185,25 @@ class HistogramController:
         self.view._clear_shared_fits_on_data_change()
         
         # 更新subplot3直方图
-        self._update_subplot3_histogram(restore_fits=False)
+        self._update_subplot3_histogram()
     
     def on_log_x_changed(self, enabled):
         """处理X轴对数显示变化"""
-        self.view.plot_canvas.set_log_x(enabled)
         # 更新subplot3直方图
-        self._update_subplot3_histogram(restore_fits=False)
-        self.view.status_bar.showMessage(f"X-axis logarithmic scale: {'enabled' if enabled else 'disabled'}")
+        self._update_subplot3_histogram()
+        self.view.status_bar.showMessage(f"Histogram Analysis · Log X: {'enabled' if enabled else 'disabled'}")
     
     def on_log_y_changed(self, enabled):
         """处理Y轴对数显示变化"""
-        self.view.plot_canvas.set_log_y(enabled)
         # 更新subplot3直方图
-        self._update_subplot3_histogram(restore_fits=False)
-        self.view.status_bar.showMessage(f"Y-axis logarithmic scale: {'enabled' if enabled else 'disabled'}")
+        self._update_subplot3_histogram()
+        self.view.status_bar.showMessage(f"Histogram Analysis · Log Y: {'enabled' if enabled else 'disabled'}")
     
     def on_kde_changed(self, enabled):
         """处理KDE曲线显示变化"""
         self.view.plot_canvas.set_kde(enabled)
         # 更新subplot3直方图
-        self._update_subplot3_histogram(restore_fits=False)
+        self._update_subplot3_histogram()
         self.view.status_bar.showMessage(f"Kernel Density Estimation: {'enabled' if enabled else 'disabled'}")
     
     def on_invert_data_changed(self, enabled):
@@ -333,7 +252,7 @@ class HistogramController:
                 status_bar=self.view.status_bar
             )
     
-    def _update_subplot3_histogram(self, restore_fits=False):
+    def _update_subplot3_histogram(self):
         """更新subplot3直方图视图"""
         if not hasattr(self.view, 'subplot3_canvas') or self.view.subplot3_canvas is None:
             return
@@ -380,14 +299,6 @@ class HistogramController:
                 status_bar=self.view.status_bar
             )
     
-    def on_tab_changed(self, index):
-        """处理标签页切换"""
-        if index == 1:  # 切换到直方图标签页
-            # 确保subplot3直方图是最新的，并且恢复拟合曲线
-            self._update_subplot3_histogram(restore_fits=True)
-            # 显示提示信息
-            self.view.status_bar.showMessage("Histogram view: Click and drag to select regions for Gaussian fitting")
-    
     def on_clear_fits_requested(self):
         """处理清除高斯拟合请求 - 增强版"""
         
@@ -417,15 +328,9 @@ class HistogramController:
             
     def on_fit_selected(self, fit_index):
         """处理拟合项被选中"""
-        # 在当前活动的画布中高亮显示拟合曲线
-        current_canvas = self.view.get_current_canvas()
-        if hasattr(current_canvas, 'highlight_fit'):
-            current_canvas.highlight_fit(fit_index)
-            
-        # 也在subplot3_canvas中高亮显示（如果存在）
-        if hasattr(self.view, 'subplot3_canvas') and hasattr(self.view.subplot3_canvas, 'highlight_fit'):
-            self.view.subplot3_canvas.highlight_fit(fit_index)
-            
+        self.view.plot_canvas.highlight_fit(fit_index)
+        self.view.subplot3_canvas.highlight_fit(fit_index)
+
         if fit_index > 0:
             self.view.status_bar.showMessage(f"Selected fit {fit_index}")
         else:
@@ -458,6 +363,7 @@ class HistogramController:
         """切换拟合标签的可见性"""
         if hasattr(self.view, 'subplot3_canvas') and hasattr(self.view.subplot3_canvas, 'toggle_fit_labels'):
             self.view.subplot3_canvas.toggle_fit_labels(visible)
+            self.view.plot_canvas.toggle_fit_labels(visible)
             status = "visible" if visible else "hidden"
             self.view.status_bar.showMessage(f"Fit labels are now {status}")
     

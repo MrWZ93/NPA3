@@ -3,8 +3,8 @@
 """
 Nanopipette IV-Curve Fitter (v3.4 单窗口版)
 
-布局：左 文件浏览 | 中 通道设置 + 原始数据 + I-V 图 | 右 结果 / 参数 / 曲线对比
-流程：选文件（或从主界面带入数据）后自动对全范围做线性拟合；
+布局：左 通道设置 + 原始数据 + I-V 图 | 右 结果 / 参数 / 曲线对比
+流程：从主界面带入数据后自动对全范围做线性拟合；
       在原始数据图上拖动选择区间后自动对该区间重新拟合。
 公式：I = G·V + b,  D = (4/κ) × (1 / (R·π·tanθ))
 """
@@ -14,12 +14,12 @@ import os
 import numpy as np
 from scipy import optimize
 
+from gui.styles import ANALYSIS_CSS
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QComboBox, QPushButton, QWidget, QSplitter,
     QMessageBox, QCheckBox, QFormLayout, QFrame,
     QDoubleSpinBox, QListWidget, QListWidgetItem,
-    QLineEdit, QFileDialog, QApplication, QFileIconProvider, QStyle
 )
 from PyQt6.QtCore import Qt, QSize
 
@@ -29,7 +29,6 @@ from matplotlib.figure import Figure
 from gui.plot_interaction import bind_navigation
 from gui.analysis_window import AnalysisSourceTitle
 
-from core.data_processor import FileDataProcessor
 from utils.config_manager import ConfigManager, get_voltage_gain, set_voltage_gain
 from core.lda_recording import LdaRecording, channel_unit
 from gui.styles import (UI, MAIN_PLOT_GRID_COLOR, CURRENT_COLOR as _CURRENT, VOLTAGE_COLOR as _VOLTAGE,
@@ -208,112 +207,6 @@ class DataPlotCanvas(FigureCanvas):
 
 
 # ---------------------------------------------------------------------------
-# File browser
-# ---------------------------------------------------------------------------
-
-class FileBrowserPanel(QWidget):
-    SUPPORTED_EXTS = {".tdms", ".h5", ".hdf5", ".abf", ".csv"}
-
-    def __init__(self, parent=None, on_file_selected=None, initial_folder=None):
-        super().__init__(parent)
-        self._on_file_selected = on_file_selected
-        self._current_folder = initial_folder or os.path.expanduser("~")
-        self._nav_history = {}
-        self._processor = FileDataProcessor()
-
-        provider = QFileIconProvider()
-        self._folder_icon = provider.icon(QFileIconProvider.IconType.Folder)
-        self._file_icon = provider.icon(QFileIconProvider.IconType.File)
-        if self._folder_icon.isNull():
-            self._folder_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
-        if self._file_icon.isNull():
-            self._file_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
-
-        self._build_ui()
-        self._load_folder(self._current_folder)
-
-    def _build_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
-
-        header = QHBoxLayout()
-        header.setContentsMargins(2, 0, 0, 0)
-        title = QLabel("FILES")
-        title.setProperty("role", "section")
-        browse_btn = QPushButton("Browse…")
-        browse_btn.setProperty("variant", "tool")
-        browse_btn.clicked.connect(self._browse)
-        header.addWidget(title)
-        header.addStretch(1)
-        header.addWidget(browse_btn)
-        layout.addLayout(header)
-
-        self._folder_edit = QLineEdit()
-        self._folder_edit.setReadOnly(True)
-        layout.addWidget(self._folder_edit)
-
-        self._list = QListWidget()
-        self._list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        self._list.setIconSize(QSize(16, 16))
-        self._list.itemClicked.connect(self._on_click)
-        layout.addWidget(self._list, 1)
-
-    def _browse(self):
-        folder = QFileDialog.getExistingDirectory(
-            self, "Select Folder", self._current_folder)
-        if folder:
-            self._load_folder(folder)
-
-    def _load_folder(self, path, highlight=None):
-        self._current_folder = path
-        self._folder_edit.setText(path)
-        self._folder_edit.setToolTip(path)
-        self._folder_edit.setCursorPosition(len(path))
-        self._list.clear()
-
-        parent = os.path.dirname(path)
-        if parent != path:
-            li = QListWidgetItem(self._folder_icon, "..")
-            li.setData(Qt.ItemDataRole.UserRole, parent)
-            li.setData(Qt.ItemDataRole.UserRole + 1, "parent")
-            self._list.addItem(li)
-
-        if highlight is None:
-            highlight = self._nav_history.get(path)
-
-        try:
-            dirs, files = [], []
-            for name in os.listdir(path):
-                full = os.path.join(path, name)
-                if os.path.isdir(full):
-                    dirs.append((name, full))
-                elif os.path.splitext(name)[1].lower() in self.SUPPORTED_EXTS:
-                    files.append((name, full))
-
-            for icon, entries in ((self._folder_icon, dirs), (self._file_icon, files)):
-                for name, fp in sorted(entries, key=lambda x: x[0].lower()):
-                    li = QListWidgetItem(icon, name)
-                    li.setData(Qt.ItemDataRole.UserRole, fp)
-                    li.setToolTip(fp)
-                    self._list.addItem(li)
-                    if highlight and fp == highlight:
-                        self._list.setCurrentItem(li)
-        except Exception as e:
-            QMessageBox.warning(self, "Error", str(e))
-
-    def _on_click(self, item):
-        path = item.data(Qt.ItemDataRole.UserRole)
-        if os.path.isdir(path):
-            if item.data(Qt.ItemDataRole.UserRole + 1) != "parent":
-                self._nav_history[self._current_folder] = path
-            self._load_folder(path)
-        elif os.path.isfile(path):
-            if self._on_file_selected:
-                self._on_file_selected(path, self._processor)
-
-
-# ---------------------------------------------------------------------------
 # Main dialog
 # ---------------------------------------------------------------------------
 
@@ -330,7 +223,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
     def __init__(self, parent=None, initial_folder=None):
         super().__init__(parent)
         self.set_source_name('No file loaded')
-        self.resize(1320, 780)
+        self.resize(1220, 800)
         self.setStyleSheet(dialog_style())
 
         self._raw_data = None
@@ -338,7 +231,6 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         self._current_data = None  # always stored in nA
         self._selected_imin = None
         self._selected_imax = None
-        self._initial_folder = initial_folder
         self._current_folder = initial_folder or os.path.expanduser("~")
         self._current_title = "Data"
         self._config = ConfigManager()
@@ -362,20 +254,11 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
         splitter.setHandleWidth(9)
 
-        self._browser = FileBrowserPanel(
-            parent=self,
-            on_file_selected=self._on_file_selected,
-            initial_folder=self._initial_folder)
-        self._browser.setMinimumWidth(180)
-        self._browser.setMaximumWidth(300)
-        splitter.addWidget(self._browser)
-
         splitter.addWidget(self._build_center())
         splitter.addWidget(self._build_side_panel())
-        splitter.setSizes([220, 800, 300])
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setStretchFactor(2, 0)
+        splitter.setSizes([880, 300])
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 0)
         root.addWidget(splitter)
 
     # ── Center: channels + plots + range ─────────────────────────────
@@ -386,14 +269,31 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         lay.setSpacing(6)
 
         # 通道设置（一行，修改后自动保存为默认值）
-        row = QHBoxLayout()
+        setup = QFrame()
+        setup.setObjectName("plotCard")
+        row = QHBoxLayout(setup)
+        row.setContentsMargins(10, 8, 10, 8)
         row.setSpacing(6)
+
+        def separator():
+            line = QFrame()
+            line.setFrameShape(QFrame.Shape.VLine)
+            row.addWidget(line)
+
         row.addWidget(QLabel("Voltage"))
-        self._v_combo = QComboBox(); self._v_combo.setMinimumWidth(130)
+        self._v_combo = QComboBox(); self._v_combo.setMinimumWidth(100)
         row.addWidget(self._v_combo, 1)
         self._v_unit = QComboBox()
         self._v_unit.addItems(list(self.V_UNITS.keys()))
         row.addWidget(self._v_unit)
+        separator()
+        row.addWidget(QLabel("Current"))
+        self._i_combo = QComboBox(); self._i_combo.setMinimumWidth(100)
+        row.addWidget(self._i_combo, 1)
+        self._i_unit = QComboBox()
+        self._i_unit.addItems(list(self.I_UNITS.keys()))
+        row.addWidget(self._i_unit)
+        separator()
         # 电压倍数因子：实际电压 = 记录值 ÷ 因子（与 Conductance 换算共用同一个设置）
         gain_lbl = QLabel("Gain ÷")
         gain_lbl.setToolTip("Voltage gain")
@@ -407,19 +307,11 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
                                 "Example: Axopatch 200B 10 Vm output → 10.\n"
                                 "Shared with the Conductance operation.")
         row.addWidget(self._v_gain)
-        row.addSpacing(10)
-        row.addWidget(QLabel("Current"))
-        self._i_combo = QComboBox(); self._i_combo.setMinimumWidth(130)
-        row.addWidget(self._i_combo, 1)
-        self._i_unit = QComboBox()
-        self._i_unit.addItems(list(self.I_UNITS.keys()))
-        row.addWidget(self._i_unit)
-        row.addSpacing(10)
         self._inv_v = QCheckBox("Invert V")
         self._inv_i = QCheckBox("Invert I")
         row.addWidget(self._inv_v)
         row.addWidget(self._inv_i)
-        lay.addLayout(row)
+        lay.addWidget(setup)
 
         for combo in (self._v_combo, self._i_combo, self._v_unit, self._i_unit):
             combo.currentIndexChanged.connect(lambda _: self._on_setup_changed())
@@ -438,7 +330,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         self._iv_canvas = IVPlotCanvas(parent=self)
         self._toolbar = NavigationToolbar(self._canvas, self)
         self._toolbar.setIconSize(QSize(16, 16))
-        self._toolbar.setStyleSheet(f"QToolBar {{ background-color: {UI['surface']}; }}")
+        self._toolbar.setStyleSheet(ANALYSIS_CSS["toolbar"])
         card_lay.addWidget(self._toolbar)
 
         plots = QSplitter(Qt.Orientation.Horizontal)
@@ -497,19 +389,19 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
                 ("r", "Resistance", "GΩ"),
                 ("d", "Pore diameter", "nm")]):
             name_lbl = QLabel(name)
-            name_lbl.setStyleSheet(f"color: {UI['muted']};")
+            name_lbl.setStyleSheet(ANALYSIS_CSS["muted"])
             value_lbl = QLabel("—")
-            value_lbl.setStyleSheet("font-size: 18px; font-weight: 600;")
+            value_lbl.setStyleSheet(ANALYSIS_CSS["value"])
             value_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             value_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             unit_lbl = QLabel(unit)
-            unit_lbl.setStyleSheet(f"color: {UI['muted']};")
+            unit_lbl.setStyleSheet(ANALYSIS_CSS["muted"])
             grid.addWidget(name_lbl, r, 0)
             grid.addWidget(value_lbl, r, 1)
             grid.addWidget(unit_lbl, r, 2)
             self._value_labels[key] = value_lbl
         grid.setColumnStretch(1, 1)
-        self._quality_lbl = QLabel("Load a file to fit.")
+        self._quality_lbl = QLabel("Load data in the main window, then reopen Curve Fit.")
         self._quality_lbl.setProperty("role", "hint")
         self._quality_lbl.setWordWrap(True)
         self._quality_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -655,18 +547,6 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
             idx = int(ch.split(" ")[1]) - 1
             return (data[:, idx] if data.ndim > 1 else data).astype(float)
         return None
-
-    def _on_file_selected(self, file_path, processor):
-        ok, data, info = processor.load_file(file_path)
-        if ok:
-            self._raw_data = data
-            self._current_folder = os.path.dirname(file_path)
-            self._populate_combos(data)
-            self._auto_plot(title=os.path.basename(file_path))
-            self.set_source_name(os.path.basename(file_path))
-        else:
-            QMessageBox.warning(self, "Load Error",
-                                info.get("Error", "Unknown error"))
 
     def _on_setup_changed(self):
         if self._loading:
@@ -844,7 +724,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
     def _show_fit_problem(self, message):
         """拟合无法进行时，在结果区说明原因（不弹窗打断操作）。"""
         self._reset_results()
-        self._quality_lbl.setStyleSheet("color: #b3372f;")
+        self._quality_lbl.setStyleSheet(ANALYSIS_CSS["error"])
         self._quality_lbl.setText(message)
         self._refresh_iv_plot()
 

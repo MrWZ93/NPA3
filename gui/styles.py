@@ -1118,3 +1118,36 @@ GESTURE_HINT_STYLE = (
     f"QLabel {{ color: {COLORS['text_light']}; font-size: 11px; "
     "padding: 2px 4px; background: transparent; }"
 )
+
+
+# Local styles for compact controls and readouts in the analysis dialogs.
+ANALYSIS_CSS = {
+    "toolbar": f"QToolBar {{ background-color: {UI['surface']}; }}",
+    "text": f"color: {UI['text']};",
+    "muted": f"color: {UI['muted']};",
+    "value": "font-size: 18px; font-weight: 600;",
+    "error": "color: #b3372f;",
+    "small": "font-size: 10px;",
+    "note": f"font-size: 10px; color: {UI['muted']};",
+    "empty": f"color: {UI['muted']}; font-style: italic; font-size: 10px;",
+    "compact_group": "QGroupBox { font-size: 10px; }",
+    "baseline": "font-size: 11px;",
+    "invalid": "font-size: 10px; border: 1px solid #b3372f;",
+    "tool": "QToolButton { font-size: 10px; padding: 2px 6px; }",
+    "copy": "QToolButton { font-size: 11px; padding: 3px 8px; }"
+            "QToolButton::menu-indicator { image: none; width: 0px; }",
+    "fit_table": "QTableWidget { font-size: 11px; } "
+                 "QHeaderView::section { font-size: 10px; padding: 2px 4px; }",
+    "heading": "font-weight: bold;",
+    "divider": f"color: {UI['border']};",
+}
+
+HELP_CSS = f"""
+body {{ color: {UI['text']}; font-size: 13px; }}
+h2 {{ color: {UI['accent_text']}; font-size: 24px; margin-bottom: 4px; }}
+h3 {{ color: {UI['text']}; font-size: 16px; margin-top: 18px; margin-bottom: 6px; }}
+p {{ margin: 6px 0; line-height: 130%; }}
+th {{ color: {UI['accent_text']}; background-color: {UI['accent_soft']}; }}
+tr.alt td {{ background-color: {UI['bg']}; }}
+code {{ color: {UI['accent_text']}; background-color: {UI['accent_soft']}; font-family: monospace; }}
+"""

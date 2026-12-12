@@ -1,11 +1,11 @@
-"""Source titles shared by the two snapshot analysis windows."""
+"""Source titles shared by the snapshot analysis windows."""
 
 
 class AnalysisSourceTitle:
     analysis_title = 'Analysis'
 
     def set_source_name(self, name):
-        """A successful local load clears this window's previous stale marker."""
+        """Set the source when initializing a new snapshot."""
         self._source_title = f'{self.analysis_title} - {name}'
         self.setWindowTitle(self._source_title)
 

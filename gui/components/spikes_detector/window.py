@@ -96,7 +96,7 @@ class SpikesWorkbench(QDialog):
 
     def __init__(self, parent=None, library=None, config=None, bridge_config_dir=None, bridge_port=None):
         super().__init__(parent)
-        self.setWindowTitle("Spikes Detector")
+        self.setWindowTitle("Spikes Workbench")
         self.setWindowFlags(Qt.WindowType.Window)
         self.resize(1280, 820)
         self.setMinimumSize(1100, 700)

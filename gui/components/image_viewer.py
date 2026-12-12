@@ -146,6 +146,7 @@ class ImageViewerWidget(QWidget):
         self.view = _ImageGraphicsView(self._scene, self)
         self.view.zoom_changed.connect(self._on_view_zoom_changed)
         self.view.pixel_hovered.connect(self._on_pixel_hovered)
+        self.view.setToolTip("Double-click to switch between fit to window and 100% size.")
         self.view.double_clicked.connect(self._toggle_fit_actual)
         self.view.resized.connect(self._on_view_resized)
 

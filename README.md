@@ -140,8 +140,9 @@ NPA3/
    - Saved files will appear in the processed files panel on the right
 
 6. **高级分析** | **Advanced Analysis**:
-   - 使用工具栏中的"PSD Analyzer"、"Curve Fit"和"Spikes Detector"按钮访问高级分析工具
-   - Use the "PSD Analyzer", "Curve Fit", and "Spikes Detector" buttons in the toolbar to access advanced analysis tools
+   - 在主窗口加载时间序列后打开 PSD、Curve Fit 或 Histogram。工具保留打开时的数据快照，更换数据或采样率后关闭并重开工具以刷新。State Label 从 Histogram 打开。
+   - Load a time series in the main window before opening PSD, Curve Fit or Histogram. Close and reopen the tool to refresh its snapshot after changing data or sampling rate. Open State Label from Histogram.
+   - LDA TDMS → Spikes Workbench. Other time series → Spikes Detector (Legacy).
 
 7. **添加笔记** | **Add Notes**:
    - 在"Notes"标签页中为数据文件添加笔记和注释

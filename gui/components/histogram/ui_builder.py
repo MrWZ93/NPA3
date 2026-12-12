@@ -7,7 +7,7 @@ UI Builder - UI构建器
 
 from PyQt6.QtWidgets import (QVBoxLayout, QHBoxLayout, QGroupBox, QWidget, 
                             QSplitter, QPushButton, QTabWidget, QStatusBar, QLabel)
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QSize
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
 from .histogram_plot import HistogramPlot
@@ -16,7 +16,7 @@ from .export_tools import ExportToolsPanel
 from .fit_info_panel import FitInfoPanel
 from .cursor_info_panel import CursorInfoPanel
 from .dialog_config import DialogConfig, UITexts
-from gui.styles import StyleSheets, GESTURE_HINT_STYLE
+from gui.styles import StyleSheets, GESTURE_HINT_STYLE, STATUS_BAR_STYLE
 
 
 # Histogram 样式统一来自 gui.styles.StyleSheets
@@ -58,15 +58,7 @@ class HistogramUIBuilder:
         status_bar.showMessage("Ready")
         # 限制状态栏高度，避免窗口最大化时过宽
         status_bar.setMaximumHeight(DialogConfig.STATUS_BAR_HEIGHT)
-        status_bar.setStyleSheet(f"""
-            QStatusBar {{
-                border-top: 1px solid #d0d0d0;
-                background-color: {DialogConfig.STATUS_BAR_BACKGROUND};
-                font-size: 11px;
-                padding: 2px 8px;
-                color: {DialogConfig.STATUS_BAR_TEXT_COLOR};
-            }}
-        """)
+        status_bar.setStyleSheet(STATUS_BAR_STYLE)
         self.dialog.main_layout.addWidget(status_bar)
         
         # 保存引用
@@ -100,7 +92,7 @@ class HistogramUIBuilder:
         layout.addWidget(export_group)
         
         # 添加弹性空间
-        layout.addStretch()
+        layout.addStretch(1)
         
         panel.setLayout(layout)
         return panel
@@ -298,17 +290,20 @@ class HistogramUIBuilder:
                                    width=DialogConfig.PLOT_WIDTH, 
                                    height=DialogConfig.PLOT_HEIGHT, 
                                    dpi=DialogConfig.PLOT_DPI)
+        plot_canvas.setToolTip("Shift+drag on the right histogram to fit a peak. Right-click to add a cursor.")
         plot_canvas.set_shared_fit_data(self.dialog.shared_fit_data)
         
         # 创建工具栏
         toolbar = NavigationToolbar(plot_canvas, self.dialog)
+        toolbar.setIconSize(QSize(16, 16))
         toolbar.setStyleSheet(StyleSheets.get_toolbar_style())
         
         layout.addWidget(toolbar)
-        layout.addWidget(plot_canvas)
+        layout.addWidget(plot_canvas, 1)
         for name, text in (
             ("full_data_gesture_hint", "Full Data - Shift+drag: select | Right-drag: zoom | Double-click: reset"),
             ("highlighted_gesture_hint", "Highlighted Region - Shift+drag: select | Right-drag: zoom | Double-click: reset | Drag line: move cursor"),
+            ("histogram_gesture_hint", "Histogram - Shift+drag: fit a peak | Right-click: add cursor"),
         ):
             hint = QLabel(text)
             hint.setObjectName(name)
@@ -338,10 +333,15 @@ class HistogramUIBuilder:
         
         # 创建工具栏
         toolbar = NavigationToolbar(subplot3_canvas, self.dialog)
+        toolbar.setIconSize(QSize(16, 16))
         toolbar.setStyleSheet(StyleSheets.get_toolbar_style())
         
         layout.addWidget(toolbar)
-        layout.addWidget(subplot3_canvas)
+        layout.addWidget(subplot3_canvas, 1)
+        hint = QLabel("Shift+drag: fit a peak | Right-drag: zoom | Double-click: reset")
+        hint.setStyleSheet(GESTURE_HINT_STYLE)
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
         
         # 保存引用
         self.dialog.subplot3_canvas = subplot3_canvas
@@ -353,14 +353,11 @@ class HistogramUIBuilder:
         """构建右侧面板 - 优化版，上下分割布局"""
         panel = QWidget()
         # 右侧比左侧略宽：拟合表格有 μ / σ / Δ / Δ std 四列数值
-        panel.setFixedWidth(DialogConfig.SIDE_PANEL_WIDTH + 30)
+        panel.setFixedWidth(DialogConfig.SIDE_PANEL_WIDTH + 58)
         
         # 使用垂直分割器将右侧面板分为上下两部分
         splitter = QSplitter(Qt.Orientation.Vertical)
         splitter.setHandleWidth(8)  # 设置分割柄宽度
-        
-        # 设置分割器样式，使其更美观
-        splitter.setStyleSheet("")
         
         # 上半部分：Gaussian Fit Results
         fit_results_section = self._create_fit_results_section()
@@ -370,14 +367,11 @@ class HistogramUIBuilder:
         cursor_section = self._create_cursor_section()
         splitter.addWidget(cursor_section)
         
-        # 初始比例：拟合结果（含基线和表格）约 2/3，cursor 约 1/3；不允许把某一部分压到最小尺寸以下
         splitter.setChildrenCollapsible(False)
-        splitter.setSizes([640, 300])
-        
-        # 设置伸缩因子，使两部分都可以随窗口拉伸
+        splitter.setSizes([520, 260])
         splitter.setStretchFactor(0, 2)
         splitter.setStretchFactor(1, 1)
-        
+
         # 主布局：窗口高度不够时右侧整体滚动，而不是把控件压扁
         from PyQt6.QtWidgets import QScrollArea, QFrame
         scroll = QScrollArea()

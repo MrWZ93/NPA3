@@ -52,21 +52,12 @@ class HistogramSignalConnector:
     
     def _connect_file_signals(self):
         """连接文件相关信号"""
-        # 文件加载
-        self.dialog.file_channel_control.load_file_btn.clicked.connect(
-            self.dialog.load_file
-        )
-        
         # 通道选择变化
         self.dialog.file_channel_control.channel_changed.connect(
             self.dialog.on_channel_changed
         )
         
-        # 采样率变化
-        self.dialog.file_channel_control.sampling_rate_changed.connect(
-            self.dialog.on_sampling_rate_changed
-        )
-    
+
     def _connect_histogram_control_signals(self):
         """连接直方图控制信号"""
         # 基础控制信号

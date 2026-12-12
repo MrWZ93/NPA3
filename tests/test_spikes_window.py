@@ -110,7 +110,7 @@ def test_lane_rectangles_exact_then_merged():
 
 # ------------------------------------------------------------------ 空状态与载入
 def test_empty_window_explains_what_to_do(window):
-    assert window.windowTitle() == "Spikes Detector"
+    assert window.windowTitle() == "Spikes Workbench"
     assert window.guide.text() == GUIDE["none"]
     assert window.top.status.text() == "No file" and not window.top.channel_combo.isEnabled()
     assert window.results.stack.currentWidget() is window.results.empty

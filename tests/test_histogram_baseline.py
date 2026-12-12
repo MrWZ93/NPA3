@@ -362,3 +362,18 @@ def test_full_data_is_decimated(app, dialog):
     d.set_data({"Current (nA)": np.random.default_rng(0).standard_normal(300000)}, 50000)
     _pump(app)
     assert any(isinstance(l, DecimatedLine) for l in d.plot_canvas.ax1.get_lines())
+
+
+def test_fit_label_stays_inside_after_resize(app, dialog):
+    dialog.plot_canvas._update_span(0, int(2.0 * dialog.fs))
+    _pump(app)
+    _fit_levels(app, dialog, [(.26, .35)])
+    canvas = dialog.subplot3_canvas
+    label = canvas.fitting_manager.gaussian_fits[0]['text']
+    for width in (1200, 1000):
+        dialog.resize(width, 850)
+        _pump(app)
+        canvas.draw()
+        bounds = label.get_bbox_patch().get_window_extent()
+        assert bounds.x1 <= canvas.figure.bbox.x1
+        assert bounds.x0 >= canvas.figure.bbox.x0

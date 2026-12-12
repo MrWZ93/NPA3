@@ -184,7 +184,7 @@ class HMMStateAnalyzer:
             or sampling_rate <= 0
         ):
             raise ValueError(
-                "sampling_rate 必须是实际采样率，并且大于 0。"
+                "Sampling rate must be positive and match the recording."
             )
 
         # 状态必须按 mean 递增排列
@@ -213,14 +213,14 @@ class HMMStateAnalyzer:
         )
 
         if np.any(~np.isfinite(means)):
-            raise ValueError("State mean 中存在无效数值。")
+            raise ValueError("State means must be finite.")
 
         if np.any(~np.isfinite(raw_stds)):
-            raise ValueError("State std 中存在无效数值。")
+            raise ValueError("State standard deviations must be finite.")
 
         if np.any(np.diff(means) <= 0):
             raise ValueError(
-                "不同状态的 mean 必须严格递增，不能相同。"
+                "State means must be strictly increasing."
             )
 
         # --------------------------------------------------------
@@ -402,7 +402,7 @@ class HMMStateAnalyzer:
 
         if np.sum(valid) < 2:
             raise ValueError(
-                "有效数据点不足，无法进行插值。"
+                "Too few valid samples for interpolation."
             )
 
         indices = np.arange(len(x))
@@ -649,7 +649,7 @@ class HMMStateAnalyzer:
 
             if np.any(dwell_values <= 0):
                 raise ValueError(
-                    "expected_dwell_ms 必须大于 0。"
+                    "Expected dwell time must be positive."
                 )
 
             dwell_seconds = (
@@ -783,8 +783,8 @@ class HMMStateAnalyzer:
 
         if len(array) != num_states:
             raise ValueError(
-                f"{parameter_name} 必须是标量，"
-                f"或者长度为 {num_states} 的序列。"
+                f"{parameter_name} must be a scalar "
+                f"or a sequence of length {num_states}."
             )
 
         return array

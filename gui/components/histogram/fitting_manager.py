@@ -6,10 +6,29 @@ Fitting Manager - 拟合管理器
 """
 
 import numpy as np
+from matplotlib.text import Text
+from matplotlib.transforms import Affine2D
 from gui.plot_interaction import AnalysisRectangleSelector
 from scipy.optimize import curve_fit
 from PyQt6.QtCore import QTimer, QObject, pyqtSignal
 from .plot_utils import ColorManager, DataHasher
+
+
+class _FitLabel(Text):
+    """Keep the label box within the axes at every display and export DPI."""
+
+    def draw(self, renderer):
+        if not self.get_visible():
+            return
+        axes = self.axes
+        self.set_transform(axes.transData)
+        bounds = self.get_window_extent(renderer)
+        pad = renderer.points_to_pixels(5)
+        frame = axes.bbox
+        dx = max(frame.x0 + pad - bounds.x0, min(0, frame.x1 - pad - bounds.x1))
+        dy = max(frame.y0 + pad - bounds.y0, min(0, frame.y1 - pad - bounds.y1))
+        self.set_transform(axes.transData + Affine2D().translate(dx, dy))
+        super().draw(renderer)
 
 
 class FitDataManager:
@@ -103,6 +122,8 @@ class FittingManager(QObject):
         if not hasattr(self.plot_canvas, 'ax'):
             return
             
+        if hasattr(self, 'rect_selector'):
+            self.rect_selector.disconnect_events()
         # 创建矩形选择器
         self.rect_selector = AnalysisRectangleSelector(
             self.plot_canvas.ax,
@@ -144,9 +165,6 @@ class FittingManager(QObject):
         # 发送区域选择信号
         self.region_selected.emit(x_min, x_max)
         
-        # 高亮选择区域
-        self.highlight_selected_region(x_min, x_max)
-        
         # 进行高斯拟合
         self.fit_gaussian_to_selected_region(x_min, x_max)
         
@@ -158,6 +176,13 @@ class FittingManager(QObject):
         region = self.plot_canvas.ax.axvspan(x_min, x_max, alpha=0.08, color='green', zorder=0)
         self.fit_regions.append((x_min, x_max, region))
     
+    def _add_label(self, mu, amp, text, color):
+        label = _FitLabel(mu, amp * 1.05, text, ha='center', va='bottom', fontsize=9,
+                          bbox=dict(facecolor='white', alpha=0.9, edgecolor=color, boxstyle='round'),
+                          color=color, zorder=20)
+        label.set_in_layout(False)
+        return self.plot_canvas.ax.add_artist(label)
+
     def fit_gaussian_to_selected_region(self, x_min, x_max):
         """对选择的区域进行高斯拟合"""
         try:
@@ -210,38 +235,14 @@ class FittingManager(QObject):
                 except Exception:
                     mu_se = None
                 
-                # 选择拟合曲线颜色
-                fit_color = ColorManager.get_color_by_index(len(self.gaussian_fits), 'fit')
-                
-                # 创建拟合曲线
-                x_fit = np.linspace(x_min, x_max, 150)
-                y_fit = gaussian(x_fit, *popt)
-                line, = self.plot_canvas.ax.plot(x_fit, y_fit, '-', linewidth=1.0, color=fit_color, zorder=15)
-                
-                # 创建文本标签
-                amp, mu, sigma = popt
+                # Reuse the same renderer when adding, restoring and editing.
                 fit_num = len(self.gaussian_fits) + 1
-                text = self.fit_label(fit_num, mu, sigma, mu_se)
-                
-                text_obj = self.plot_canvas.ax.text(mu, amp*1.05, text, ha='center', va='bottom', fontsize=9,
-                    bbox=dict(facecolor='white', alpha=0.8, edgecolor=fit_color, boxstyle='round'),
-                    color=fit_color, zorder=20)
-                
-                # 如果当前标签不可见，隐藏文本
-                if not self.labels_visible:
-                    text_obj.set_visible(False)
-                
-                # 将拟合参数添加到列表
-                fit_data = {
-                    'popt': popt,
-                    'mu_se': mu_se,
-                    'x_range': (x_min, x_max),
-                    'line': line,
-                    'text': text_obj,
-                    'color': fit_color
-                }
-                self.gaussian_fits.append(fit_data)
-                
+                used = {fit['color'] for fit in self.gaussian_fits}
+                fit_color = next((color for color in ColorManager.get_fit_colors() if color not in used),
+                                 ColorManager.get_color_by_index(fit_num - 1, 'fit'))
+                self._draw_fit_curve(popt, (x_min, x_max), fit_color, fit_num, mu_se)
+                amp, mu, sigma = popt
+
                 # 添加到拟合信息面板
                 if (hasattr(self.plot_canvas, 'parent_dialog') and 
                     self.plot_canvas.parent_dialog and 
@@ -271,6 +272,8 @@ class FittingManager(QObject):
     def clear_fits(self):
         """清除所有高斯拟合"""
         try:
+            self.rect_select_timer.stop()
+            self.pending_rect_coords = None
             # 保存清空状态到共享数据
             if self.shared_fit_data is not None:
                 self.shared_fit_data.clear_fits()
@@ -329,6 +332,19 @@ class FittingManager(QObject):
             import traceback
             traceback.print_exc()
     
+    def update_specific_fit(self, fit_index, params):
+        """Rebuild both views with the manual values, discarding the old fit error."""
+        if not 1 <= fit_index <= len(self.gaussian_fits):
+            return False
+        fits = self.gaussian_fits.copy()
+        popt = np.array([params['amp'], params['mu'], params['sigma']])
+        fits[fit_index - 1] = dict(fits[fit_index - 1], popt=popt, mu_se=None)
+        self.apply_fits_to_plot(fits, self.fit_regions)
+        self.save_current_fits()
+        self.immediate_sync_to_main_view()
+        self.plot_canvas.draw_idle()
+        return True
+
     def delete_specific_fit(self, fit_index):
         """删除特定的拟合"""
         try:
@@ -559,24 +575,12 @@ class FittingManager(QObject):
             traceback.print_exc()
     
     def immediate_sync_to_main_view(self):
-        """立即同步拟合结果到主视图的subplot3"""
-        try:
-            if (hasattr(self.plot_canvas, 'parent_dialog') and 
-                self.plot_canvas.parent_dialog and 
-                hasattr(self.plot_canvas.parent_dialog, 'plot_canvas')):
-                
-                main_canvas = self.plot_canvas.parent_dialog.plot_canvas
-                
-                if not hasattr(main_canvas, '_ax3_fit_lines'):
-                    main_canvas._ax3_fit_lines = []
-                
-                if hasattr(main_canvas, 'update_highlighted_plots'):
-                    main_canvas.update_highlighted_plots()
-                    main_canvas.draw()
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-    
+        dialog = getattr(self.plot_canvas, 'parent_dialog', None)
+        main = getattr(dialog, 'plot_canvas', None)
+        if main is not None:
+            main._update_ax3_fit_display()
+            main.draw_idle()
+
     def restore_fits_from_shared_data(self):
         """从共享数据恢复拟合结果"""
         if self.shared_fit_data is None or not self.shared_fit_data.has_fits():
@@ -662,10 +666,7 @@ class FittingManager(QObject):
             # 创建文本标签
             amp, mu, sigma = popt
             text = self.fit_label(fit_num, mu, sigma, mu_se)
-            text_obj = self.plot_canvas.ax.text(mu, amp*1.05, text, ha='center', va='bottom', fontsize=9,
-                bbox=dict(facecolor='white', alpha=0.8, edgecolor=color, boxstyle='round'),
-                color=color, zorder=20)
-            
+            text_obj = self._add_label(mu, amp, text, color)
             # 检查标签可见性
             if hasattr(self, 'labels_visible'):
                 text_obj.set_visible(self.labels_visible)
@@ -682,8 +683,7 @@ class FittingManager(QObject):
             self.gaussian_fits.append(fit_data)
             
             # 添加区域高亮
-            region = self.plot_canvas.ax.axvspan(x_range[0], x_range[1], alpha=0.08, color='green', zorder=0)
-            self.fit_regions.append((x_range[0], x_range[1], region))
+            self.highlight_selected_region(*x_range)
                 
         except Exception as e:
             import traceback

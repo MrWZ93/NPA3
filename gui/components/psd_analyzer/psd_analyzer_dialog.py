@@ -13,10 +13,11 @@ from gui.export_tools import choose_export_file
 import os
 import numpy as np
 
+from gui.styles import ANALYSIS_CSS
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QComboBox,
     QPushButton, QWidget, QSplitter, QMessageBox, QCheckBox, QFrame,
-    QDoubleSpinBox, QListWidget, QListWidgetItem, QFileDialog
+    QDoubleSpinBox, QListWidget, QListWidgetItem
 )
 from PyQt6.QtCore import Qt, QSize, QTimer
 from PyQt6.QtGui import QColor
@@ -27,7 +28,6 @@ from matplotlib.figure import Figure
 from gui.plot_interaction import bind_navigation
 from gui.analysis_window import AnalysisSourceTitle
 
-from core.data_processor import FileDataProcessor
 from core.plot_decimation import plot_line
 from utils.config_manager import ConfigManager
 from gui.styles import UI, MAIN_PLOT_GRID_COLOR, COMPARE_PALETTE, trace_color, dialog_style, GESTURE_HINT_STYLE
@@ -59,6 +59,19 @@ def _format_hz(value):
     if value >= 1000:
         return f"{value / 1000:.4g} kHz"
     return f"{value:.4g} Hz"
+
+
+class _SpectrumCanvas(FigureCanvas):
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Agg truncates fractional pixels. 937 / 100 * 100 is 936.999…,
+        # leaving the last Qt column unpainted. Correct only roundoff.
+        inches = self.figure.get_size_inches()
+        pixels = inches * self.figure.dpi
+        short = (pixels < np.rint(pixels)) & (np.rint(pixels) - pixels < 1e-8)
+        if short.any():
+            inches[short] = np.nextafter(inches[short], np.inf)
+            self.figure.set_size_inches(inches, forward=False)
 
 
 class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
@@ -139,21 +152,12 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         lay.setSpacing(6)
 
         # ---- 数据 ----
-        header = QHBoxLayout()
-        header.addWidget(self._section("DATA"))
-        header.addStretch(1)
-        open_btn = QPushButton("Open File…")
-        open_btn.setProperty("variant", "tool")
-        open_btn.setAutoDefault(False)
-        open_btn.clicked.connect(self.open_data_file)
-        header.addWidget(open_btn)
-        lay.addLayout(header)
-
+        lay.addWidget(self._section("DATA"))
         card = self._card()
         form = QFormLayout(card)
         form.setContentsMargins(12, 10, 12, 10)
         form.setSpacing(6)
-        self._source_lbl = QLabel("No data")
+        self._source_lbl = QLabel("Load data in the main window, then reopen PSD.")
         self._source_lbl.setProperty("role", "hint")
         self._source_lbl.setWordWrap(True)
         form.addRow(self._source_lbl)
@@ -235,11 +239,19 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
 
         # ---- 对比 ----
         lay.addWidget(self._section("COMPARISON"))
+        card = self._card()
+        comparison = QVBoxLayout(card)
+        comparison.setContentsMargins(10, 8, 10, 10)
+        self._empty_comparison = QLabel("Keep a curve to compare it with the next spectrum.")
+        self._empty_comparison.setProperty("role", "hint")
+        self._empty_comparison.setWordWrap(True)
+        self._empty_comparison.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        comparison.addWidget(self._empty_comparison, 1)
         self._kept_list = QListWidget()
         self._kept_list.setToolTip("Kept spectra are drawn on the same axes in absolute units.\n"
                                    "Untick a curve to hide it.")
         self._kept_list.itemChanged.connect(lambda _: self._redraw_psd())
-        lay.addWidget(self._kept_list, 1)
+        comparison.addWidget(self._kept_list, 1)
 
         row = QHBoxLayout()
         row.setSpacing(6)
@@ -257,7 +269,9 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
             row.addWidget(btn)
         self._keep_btn.setEnabled(False)
         self._export_btn.setEnabled(False)
-        lay.addLayout(row)
+        comparison.addLayout(row)
+        lay.addWidget(card, 1)
+        self._sync_comparison()
 
         # 信号
         self._channel_combo.currentIndexChanged.connect(lambda _: self._on_channel_changed())
@@ -295,7 +309,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         self._trace_fig = Figure(figsize=(8, 1.8), dpi=100)
         self._trace_fig.patch.set_facecolor(UI["surface"])
         self._trace_ax = self._trace_fig.add_subplot(111)
-        self._trace_canvas = FigureCanvas(self._trace_fig)
+        self._trace_canvas = _SpectrumCanvas(self._trace_fig)
         self._trace_canvas.setMinimumHeight(130)
         self._trace_canvas.setMaximumHeight(190)
         tl.addWidget(self._trace_canvas)
@@ -314,10 +328,10 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         self._psd_fig = Figure(figsize=(8, 5), dpi=100)
         self._psd_fig.patch.set_facecolor(UI["surface"])
         self._psd_ax = self._psd_fig.add_subplot(111)
-        self._psd_canvas = FigureCanvas(self._psd_fig)
+        self._psd_canvas = _SpectrumCanvas(self._psd_fig)
         self._toolbar = NavigationToolbar(self._psd_canvas, self)
         self._toolbar.setIconSize(QSize(16, 16))
-        self._toolbar.setStyleSheet(f"QToolBar {{ background-color: {UI['surface']}; }}")
+        self._toolbar.setStyleSheet(ANALYSIS_CSS["toolbar"])
         head = QHBoxLayout()
         head.addWidget(self._toolbar, 1)
         self._status_lbl = QLabel("")
@@ -338,7 +352,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         return right
 
     def _draw_empty(self):
-        for ax, text in ((self._trace_ax, ""), (self._psd_ax, "No data")):
+        for ax, text in ((self._trace_ax, ""), (self._psd_ax, "Load data in the main window, then reopen PSD.")):
             ax.clear()
             _style_axes(ax)
             if text:
@@ -392,34 +406,6 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         self._source_lbl.setText(source_name)
         self.set_source_name(source_name)
         self._on_channel_changed()
-        return True
-
-    def open_data_file(self):
-        file_path, _ = QFileDialog.getOpenFileName(
-            self, "Open Data File", self._folder,
-            "Data Files (*.tdms *.h5 *.hdf5 *.abf *.csv);;All Files (*)")
-        if file_path:
-            self.load_file(file_path)
-
-    def load_file(self, file_path):
-        """载入数据文件（TDMS / H5 / ABF / CSV）"""
-        processor = FileDataProcessor()
-        ok, data, info = processor.load_file(file_path)
-        if not ok:
-            QMessageBox.warning(self, "Load Error", info.get("Error", "Unknown error"))
-            return False
-        self._folder = os.path.dirname(file_path)
-        rate = None
-        for key, value in info.items():
-            if "Sampling Rate" in key:
-                try:
-                    rate = float(str(value).split()[0])
-                except (ValueError, IndexError):
-                    pass
-                break
-        if not self.set_data(data, rate, os.path.basename(file_path)):
-            QMessageBox.warning(self, "Load Error", "No numeric one-dimensional channels in this file.")
-            return False
         return True
 
     def _channel(self):
@@ -520,10 +506,10 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         plot_line(ax, data, sampling_rate=fs, linewidth=0.7, color=self._curve_color())
         ax.set_xlim(0, len(data) / fs)
         ax.margins(y=0.05)
-        ax.set_xlabel("Time (s)  —  Shift+drag to analyze only part of the trace", fontsize=9, color=UI["muted"])
+        ax.set_xlabel("Time (s)", fontsize=9, color=UI["muted"])
         unit = self._unit()
         ax.set_ylabel(unit or "Amplitude", fontsize=9, color=UI["muted"])
-        self._trace_fig.subplots_adjust(left=0.07, right=0.99, top=0.97, bottom=0.30)
+        self._trace_fig.subplots_adjust(left=0.08, right=0.96, top=0.95, bottom=0.30)
         self._range_patch = None
         self._show_time_range()
 
@@ -761,6 +747,12 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
     # ------------------------------------------------------------------
     # Comparison / export
     # ------------------------------------------------------------------
+    def _sync_comparison(self):
+        present = bool(self._kept)
+        self._empty_comparison.setVisible(not present)
+        self._kept_list.setVisible(present)
+        self._remove_btn.setEnabled(present)
+
     def _keep_current(self):
         r = self._result
         if r is None:
@@ -786,6 +778,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         item.setCheckState(Qt.CheckState.Checked)
         self._kept_list.addItem(item)
         self._kept_list.blockSignals(False)
+        self._sync_comparison()
         self._redraw_psd()
 
     def _remove_selected(self):
@@ -797,6 +790,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
             curve = item.data(Qt.ItemDataRole.UserRole)
             if curve in self._kept:
                 self._kept.remove(curve)
+        self._sync_comparison()
         self._redraw_psd()
 
     def export_psd(self):

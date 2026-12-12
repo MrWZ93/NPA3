@@ -55,7 +55,8 @@ def test_saved_metadata(tmp_path, write_lda, is_lda):
         assert h.attrs["sampling_rate"] == 2000
         assert set(h) == set(units)
         for name, unit in units.items():
-            assert dict(h[name].attrs) == ({"unit_string": unit} if is_lda else {})
+            assert dict(h[name].attrs) == ({"unit_string": unit} if is_lda else
+                                           {"unit_string": unit, "unit_source": "file"})
             np.testing.assert_array_equal(h[name][:], processed[name])
 
 

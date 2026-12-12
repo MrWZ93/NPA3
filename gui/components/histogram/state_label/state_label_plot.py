@@ -61,7 +61,7 @@ class StateLabelPlot(FigureCanvas):
         self.ax2.set_title("Histogram", fontsize=11, pad=6, fontweight='bold')
         
         self.ax1.set_xlabel("Time (s)", fontsize=10, labelpad=4)
-        self.ax1.set_ylabel("Amplitude", fontsize=10, labelpad=4, rotation=90)
+        self.ax1.set_ylabel(getattr(self.source_plot_ref, "amplitude_label", "Amplitude"), fontsize=10, labelpad=4, rotation=90)
         self.ax2.set_xlabel("Count", fontsize=10, labelpad=4)
         
         self.ax1.tick_params(labelsize=9, pad=2)

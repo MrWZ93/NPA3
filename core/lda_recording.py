@@ -57,24 +57,29 @@ class LdaRecording(dict):
         signals["Time"][first:] -= duration
         return LdaRecording(signals, elapsed, {k: v[keep] for k, v in self.positions.items()})
 
+    def h5_root_attrs(self):
+        return {"npa_schema": H5_SCHEMA, "signal_order": json.dumps(list(self), ensure_ascii=False)}
+
     def write_h5(self, h5):
-        h5.attrs["npa_schema"] = H5_SCHEMA
-        h5.attrs["signal_order"] = json.dumps(list(self), ensure_ascii=False)
-        for name, values in self.items():
-            dataset = h5.create_dataset(name, data=values)
-            dataset.attrs["unit_string"] = "s" if name == "Time" else channel_unit(name)
+        h5.attrs.update(self.h5_root_attrs())
+        datasets = {name: (values, {"unit_string": "s" if name == "Time" else channel_unit(name)})
+                    for name, values in self.items()}
         if self.positions:
-            stage = h5.create_group("XE Stage")
-            stage.create_dataset("Elapsed", data=self.elapsed).attrs["unit_string"] = "s"
+            datasets["XE Stage/Elapsed"] = (self.elapsed, {"unit_string": "s"})
             for source, name in STAGE_NAMES.items():
                 if name in self.positions:
-                    stage.create_dataset(source, data=self.positions[name]).attrs["unit_string"] = "µm"
+                    datasets[f"XE Stage/{source}"] = (self.positions[name], {"unit_string": "µm"})
+        for name, (values, attrs) in datasets.items():
+            h5.create_dataset(name, data=values).attrs.update(attrs)
+        return datasets
 
     @classmethod
-    def from_h5(cls, h5, limit):
+    def from_h5(cls, h5, limit, *, unloaded=None):
         order = json.loads(h5.attrs["signal_order"])
         names = [name for name in order if name != "Time"]
         selected = names[:limit]
+        if unloaded is not None:
+            unloaded.extend(names[len(selected):])
         signals = {name: h5[name][:] for name in [*selected, "Time"]}
         stage = h5.get("XE Stage")
         elapsed, positions = _read_stage(stage)

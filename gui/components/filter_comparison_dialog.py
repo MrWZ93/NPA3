@@ -33,12 +33,13 @@ class FilterComparisonDialog(QDialog):
     # Emitted when user clicks Apply
     apply_requested = pyqtSignal()
     
-    def __init__(self, original_data, filtered_data, sampling_rate=1000.0, time_axis=None, parent=None):
+    def __init__(self, original_data, filtered_data, sampling_rate=1000.0, time_axis=None, parent=None, *, channels=None):
         super().__init__(parent)
         self.setWindowTitle("Filter Comparison & Preview - NPA")
         self.resize(1100, 780)
         self.setMinimumSize(850, 600)
         
+        self.channels = channels or {}
         self.original_data = original_data
         self.filtered_data = filtered_data
         self.sampling_rate = float(sampling_rate) if sampling_rate and sampling_rate > 0 else 1000.0
@@ -284,6 +285,9 @@ class FilterComparisonDialog(QDialog):
         if y_orig is None or y_filt is None or len(y_orig) == 0:
             return
             
+        info = self.channels.get(self.current_channel)
+        self.unit = info.unit if info else ""
+        suffix = f" {self.unit}" if self.unit else ""
         std_orig = float(np.std(y_orig))
         std_filt = float(np.std(y_filt))
         
@@ -294,10 +298,10 @@ class FilterComparisonDialog(QDialog):
         mean_filt = float(np.mean(y_filt))
         delta_mean = mean_filt - mean_orig
         
-        self._set_card_value(self.card_orig_sigma, f"{std_orig:.5f}")
-        self._set_card_value(self.card_filt_sigma, f"{std_filt:.5f}")
+        self._set_card_value(self.card_orig_sigma, f"{std_orig:.5f}{suffix}")
+        self._set_card_value(self.card_filt_sigma, f"{std_filt:.5f}{suffix}")
         self._set_card_value(self.card_reduction, f"{ratio:.2f}\u00d7  ({db:+.1f} dB)", highlight=(ratio > 1.2))
-        self._set_card_value(self.card_baseline, f"{delta_mean:+.4e}")
+        self._set_card_value(self.card_baseline, f"{delta_mean:+.4e}{suffix}")
 
     def _plot(self):
         self.fig.clear()
@@ -349,7 +353,8 @@ class FilterComparisonDialog(QDialog):
             ax_main.plot(t, y_filt, color=trace_color(self.current_channel), linewidth=1.2, label="Filtered")
             ax_main.legend(loc="upper right", framealpha=0.85)
             
-        channel_name = self.current_channel or "Signal"
+        info = self.channels.get(self.current_channel)
+        channel_name = info.label(self.current_channel) if info else self.current_channel or "Signal"
         ax_main.set_ylabel(f"{channel_name}", fontweight="bold", fontsize=10)
         ax_main.set_title(f"Time Domain Comparison: {channel_name}", fontweight="bold", fontsize=11, color=COLORS["primary"])
         
@@ -360,7 +365,7 @@ class FilterComparisonDialog(QDialog):
             ax_diff.grid(True, linestyle="--", alpha=0.6)
             ax_diff.plot(t, diff, color=COMPARE_PALETTE[1], linewidth=0.9, label="Difference (Residual: Noise Removed)")
             ax_diff.legend(loc="upper right", framealpha=0.85)
-            ax_diff.set_ylabel("Residual", fontweight="bold", fontsize=10)
+            ax_diff.set_ylabel(f"Residual ({self.unit})" if self.unit else "Residual", fontweight="bold", fontsize=10)
             ax_diff.set_xlabel("Time (s)", fontweight="bold", fontsize=10)
             ax_main.tick_params(labelbottom=False)
         else:
@@ -402,10 +407,11 @@ class FilterComparisonDialog(QDialog):
         if 10000.0 < nyquist:
             ax.axvline(10000.0, color="#27ae60", linestyle="--", alpha=0.7, label="10 kHz Cutoff")
             
-        channel_name = self.current_channel or "Signal"
+        info = self.channels.get(self.current_channel)
+        channel_name = info.label(self.current_channel) if info else self.current_channel or "Signal"
         ax.set_title(f"Power Spectral Density (PSD) Comparison: {channel_name}", fontweight="bold", fontsize=11, color=COLORS["primary"])
         ax.set_xlabel("Frequency (Hz)", fontweight="bold", fontsize=10)
-        ax.set_ylabel("Power Density (V\u00b2/Hz or A\u00b2/Hz)", fontweight="bold", fontsize=10)
+        ax.set_ylabel(f"Power Density ({self.unit or 'unit'}²/Hz)", fontweight="bold", fontsize=10)
         ax.set_xlim(left=0, right=min(nyquist, max(25000.0, nyquist)))
         ax.legend(loc="upper right", framealpha=0.9)
         

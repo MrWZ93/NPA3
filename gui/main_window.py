@@ -22,6 +22,7 @@ from gui.styles import (app_style, main_window_style, STATUS_BAR_STYLE,
                         PREVIEW_VERSION_STYLE, UI, GAP, empty_state)
 from gui import APP_VERSION, APP_STAGE
 from PyQt6.QtCore import Qt, QDir, QSize, QFileInfo, QTimer, QPointF, pyqtSignal, QEvent
+from gui.channel_units import ChannelUnitsDialog
 from gui.background_job import BackgroundJob
 
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
@@ -387,6 +388,9 @@ class FileExplorerApp(QMainWindow):
         )
         self.center_stack.addWidget(self.empty_state)
         self.center_stack.setCurrentWidget(self.empty_state)
+        self.unit_banner = QPushButton()
+        self.unit_banner.clicked.connect(self.edit_channel_units)
+        plot_card_layout.addWidget(self.unit_banner)
         plot_card_layout.addWidget(self.center_stack, 1)
         
         # Retain the hidden title for existing integrations.
@@ -403,6 +407,7 @@ class FileExplorerApp(QMainWindow):
         self._view_mode = "timeseries"
         self._current_is_processed = False
         self._source_data = None
+        self._local_units = {}
         self.processing_steps = []
 
     def _build_right_panel(self):
@@ -539,6 +544,22 @@ class FileExplorerApp(QMainWindow):
             entry.setToolTip('Available for time-series data files' if is_image else tooltip)
         for action in self._timeseries_menu_actions:
             action.setEnabled(not is_image)
+        channels = self.visualizer.channel_infos if not is_image and self.visualizer.data is not None else {}
+        self.units_action.setEnabled(bool(channels))
+        conflicts = [f"{name} · H5 says {info.conflict}" for name, info in channels.items()
+                     if info.conflict and not info.unit]
+        missing = [name for name, info in channels.items()
+                   if not info.unit and not info.custom_label and not info.conflict]
+        prompt = "Some channels have no units. Set units…"
+        if conflicts:
+            prompt = "Channel units conflict. Set units…"
+        elif missing and any(info.custom_label for info in channels.values()):
+            names = ", ".join(missing)
+            if len(names) <= 48:
+                prompt = f"No units for {names}. Set units…"
+        self.unit_banner.setText(prompt)
+        self.unit_banner.setToolTip("\n".join(conflicts + missing))
+        self.unit_banner.setVisible(bool(conflicts or missing))
         can_save = self.processed_data is not None and not is_image
         self.save_processed_action.setEnabled(can_save)
         self.processing_tab.save_button.setEnabled(can_save)
@@ -1095,7 +1116,7 @@ class FileExplorerApp(QMainWindow):
         self.viz_controls_tab.view_window_requested.connect(self.visualizer.controller.set_view_window)
         
         # 连接可视化器的通道更新信号到控制面板
-        self.visualizer.channels_updated.connect(self.viz_controls_tab.update_available_channels)
+        self.visualizer.channels_updated.connect(self._display_channels)
     
     def on_sampling_rate_changed(self, value):
         """处理采样率变更"""
@@ -1314,6 +1335,7 @@ class FileExplorerApp(QMainWindow):
 
     def _reset_processing(self, source):
         self._source_data = source
+        self._local_units = {}
         self.processing_steps = []
         self.processing_tab.set_steps([])
         self.processing_tab.filename_input.clear()
@@ -1445,7 +1467,8 @@ class FileExplorerApp(QMainWindow):
                 from gui.components.filter_comparison_dialog import FilterComparisonDialog
                 dialog = FilterComparisonDialog(
                     original_data=current, filtered_data=data,
-                    sampling_rate=rate, time_axis=axis, parent=self)
+                    sampling_rate=rate, time_axis=axis, parent=self,
+                    channels=self.analysis_context().channels)
                 self.statusBar.showMessage("Preview ready")
                 try:
                     accepted = dialog.exec()
@@ -1532,13 +1555,24 @@ class FileExplorerApp(QMainWindow):
 
         save_path = os.path.join(save_dir, filename + ".h5")
 
-        # 如果文件已存在，询问是否覆盖
+        # The H5 loader recorded skipped channels before applying the View limit.
+        skipped = self.data_processor.unloaded_channels
+        warn_loss = False
         if os.path.exists(save_path):
-            reply = QMessageBox.question(
-                self, "File Exists",
-                f'"{filename}.h5" already exists in the selected folder.\nOverwrite it?',
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-            )
+            prompt = f'"{filename}.h5" already exists in the selected folder.\nOverwrite it?'
+            source = self.current_file_path
+            warn_loss = bool(skipped and source and os.path.exists(source) and os.path.samefile(source, save_path))
+            if warn_loss:
+                names = ", ".join(skipped[:5])
+                if len(skipped) > 5:
+                    names += f" … ({len(skipped)} total)"
+                prompt += (f"\n\nUnloaded channels will be removed from this file:\n{names}"
+                           "\nSave to a new file to keep them.")
+            buttons = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            if warn_loss:
+                reply = QMessageBox.question(self, "File Exists", prompt, buttons, QMessageBox.StandardButton.No)
+            else:
+                reply = QMessageBox.question(self, "File Exists", prompt, buttons)
             if reply != QMessageBox.StandardButton.Yes:
                 return
 
@@ -1546,9 +1580,12 @@ class FileExplorerApp(QMainWindow):
         self.data_processor.sampling_rate = self.viz_controls_tab.sampling_rate_input.value()
 
         success, message = self.data_processor.save_processed_data(
-            self.processed_data, save_path)
+            self.processed_data, save_path, user_units=self._user_units(),
+            local_units=self._local_units)
 
         if success:
+            if warn_loss:
+                self.data_processor.unloaded_channels = ()
             # 添加到处理后文件列表
             self.processed_files_widget.add_file(save_path)
 
@@ -1667,7 +1704,7 @@ class FileExplorerApp(QMainWindow):
             combo.setCurrentText(previous)
         
         # 通道变了：Conductance 的电流/电压下拉框需要按新数据重建
-        self.processing_tab.set_channel_data(data)
+        self.processing_tab.set_channel_data(data, self.visualizer.channel_infos)
         self.processing_tab.refresh_channel_dependent_params()
     
     def _visibility_key(self, data, name):
@@ -1698,10 +1735,53 @@ class FileExplorerApp(QMainWindow):
                           f"{len(selected_channels)} channels"
             self.statusBar.showMessage(f"Displaying channels: {channel_str}", 3000)
 
+    def _user_units(self):
+        units = self.config_manager.config.get("channel_units")
+        return units if isinstance(units, dict) else {}
+
+    def _display_channels(self, names):
+        channels = self.analysis_context().channels
+        self.visualizer.channel_infos = channels
+        if isinstance(self.visualizer.data, np.ndarray) and self.visualizer.data.ndim == 1:
+            channels = {"Data": channels["Channel 1"]}
+        self.viz_controls_tab.update_available_channels(names, channels)
+
+    def edit_channel_units(self):
+        if self._busy() or self.visualizer.data is None:
+            return
+        dialog = ChannelUnitsDialog(self.analysis_context().channels, self)
+        if dialog.exec():
+            self.set_channel_units(dialog.values())
+        dialog.deleteLater()
+
+    def set_channel_units(self, changes):
+        units = self._user_units().copy()
+        local = self._local_units.copy()
+        for name, info in self.analysis_context().channels.items():
+            if info.file_unit or name not in changes:
+                continue
+            target = local if info.file_only else units
+            if changes[name]:
+                target[name] = changes[name]
+            else:
+                target.pop(name, None)
+        if units == self._user_units() and local == self._local_units:
+            return
+        self._local_units = local
+        if units != self._user_units():
+            self.config_manager.update_config("channel_units", units)
+            if not self.config_manager.last_save_succeeded:
+                QMessageBox.warning(self, "Channel Units", "Could not save units for the next session.")
+        self._display_channels(self.viz_controls_tab.available_channels)
+        self.visualizer.refresh_unit_labels()
+        self.update_channel_selector(self.visualizer.data, keep_selection=True)
+        self._update_data_ui(data_replaced=True)
+
     def analysis_context(self):
         return DataContext(self.visualizer.data, self.viz_controls_tab.sampling_rate_input.value(),
                            self.current_file_path, visible=self.visualizer.visible_channels,
-                           source=self._source_data)
+                           source=self._source_data, user_units=self._user_units(),
+                           local_units=self._local_units)
 
     def open_curve_fitter(self):
         """打开曲线拟合工具"""

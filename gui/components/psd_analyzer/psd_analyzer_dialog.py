@@ -17,7 +17,7 @@ from gui.styles import ANALYSIS_CSS
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QComboBox,
     QPushButton, QWidget, QSplitter, QMessageBox, QCheckBox, QFrame,
-    QListWidget, QListWidgetItem
+    QListWidget, QListWidgetItem, QMenu
 )
 from PyQt6.QtCore import Qt, QSize, QTimer
 from PyQt6.QtGui import QColor
@@ -28,7 +28,7 @@ from matplotlib.figure import Figure
 from gui.plot_interaction import bind_navigation
 from gui.analysis_window import AnalysisSourceTitle
 
-from core.figure_exporter import QUANTITY_SPECS, normalize_unit
+from core.units import UNIT_SCALES, normalize_unit
 from core.plot_decimation import plot_line
 from utils.config_manager import ConfigManager
 from gui.styles import UI, MAIN_PLOT_GRID_COLOR, COMPARE_PALETTE, trace_color, dialog_style, GESTURE_HINT_STYLE
@@ -45,17 +45,17 @@ SPAN_COLOR = "#f2b84b"
 _SETTINGS_KEY = "psd_settings"
 
 
-# Use the figure unit conventions without adding PSD-only units to its menus.
 _PSD_UNITS = {unit: (quantity, scale)
-              for quantity, spec in QUANTITY_SPECS.items()
-              for unit, scale in spec["units"].items()}
-_PSD_UNITS["fA"] = ("current", 1e-15)
+              for quantity, scales in UNIT_SCALES.items()
+              for unit, scale in scales.items()}
 
 
-def _psd_factor(source, target):
+def _psd_factor(source, target, *, custom=False):
     """Scale power density, or return None when absolute levels cannot be compared."""
     if source == target:  # Includes the legacy case of two unlabelled signals.
         return 1.0
+    if custom:  # A suffix outside the physical unit list is an exact-match label.
+        return None
     src = _PSD_UNITS.get(normalize_unit(source))
     dst = _PSD_UNITS.get(normalize_unit(target))
     if src is None or dst is None or src[0] != dst[0]:
@@ -260,7 +260,9 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         comparison.addWidget(self._empty_comparison, 1)
         self._kept_list = QListWidget()
         self._kept_list.setToolTip("Compatible spectra use the current axis units.\n"
-                                   "Untick a curve to hide it.")
+                                   "Untick a curve to hide it. Right-click to export.")
+        self._kept_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._kept_list.customContextMenuRequested.connect(self._kept_menu)
         self._kept_list.itemChanged.connect(lambda _: self._redraw_psd())
         comparison.addWidget(self._kept_list, 1)
 
@@ -348,7 +350,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         self._status_lbl.setProperty("role", "hint")
         head.addWidget(self._status_lbl)
         pl.addLayout(head)
-        self._unit_hint = QLabel("Some spectra are hidden due to incompatible units. Use Normalize to peak to compare shapes.")
+        self._unit_hint = QLabel()
         self._unit_hint.setProperty("role", "hint")
         self._unit_hint.setWordWrap(True)
         self._unit_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -429,7 +431,8 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         return trace_color(self._channel_combo.currentText())
 
     def _unit(self):
-        return self.context.channels[self._channel_combo.currentText()].unit
+        info = self.context.channels[self._channel_combo.currentText()]
+        return info.unit or info.custom_label
 
     def _analysis_slice(self):
         """当前要分析的数据（整段或所选时间段），返回 (数据, 起始下标, 结束下标)"""
@@ -595,6 +598,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         job = {
             "channel": self._channel_combo.currentText(),
             "unit": self._unit(),
+            "custom": bool(self.context.channels[self._channel_combo.currentText()].custom_label),
             "fs": fs,
             "nperseg": int(nperseg),
             "window": self._window_combo.currentText(),
@@ -670,15 +674,16 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
 
     def _comparison_curves(self):
         """Use the first checked spectrum as the reference while a new job is pending."""
-        unit = self._result["unit"] if self._result is not None else None
+        reference = self._result
         entries = []
         for row in range(self._kept_list.count()):
             item = self._kept_list.item(row)
             curve = item.data(Qt.ItemDataRole.UserRole)
             checked = item.checkState() == Qt.CheckState.Checked
-            if unit is None and checked:  # An empty unit is itself a valid reference.
-                unit = curve["unit"]
+            if reference is None and checked:  # An empty unit is itself a valid reference.
+                reference = curve
             entries.append((item, curve, checked))
+        unit = reference["unit"] if reference is not None else None
         normalized = self._normalize_check.isChecked()
         curves = []
         hidden = False
@@ -687,7 +692,9 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         try:
             for item, curve, show in entries:
                 source = curve["unit"]
-                factor = 1.0 if normalized or unit is None else _psd_factor(source, unit)
+                factor = 1.0
+                if not normalized and reference is not None:
+                    factor = _psd_factor(source, unit, custom=curve.get("custom") or reference.get("custom"))
                 tooltip = curve["name"]
                 if factor is None:
                     hidden = hidden or show
@@ -695,11 +702,19 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
                                 f"{unit or 'unspecified units'}. Use Normalize to peak to compare shapes.")
                 elif show:
                     curves.append((curve, factor))
+                if not normalized and not source and unit == "":
+                    tooltip += "\nunspecified units"
                 item.setForeground(QColor(UI["muted"] if factor is None else curve["color"]))
                 item.setToolTip(tooltip)
         finally:
             self._kept_list.blockSignals(blocked)
-        self._unit_hint.setVisible(hidden)
+        hints = []
+        if hidden:
+            hints.append("Some spectra are hidden due to incompatible units. Use Normalize to peak to compare shapes.")
+        if not normalized and unit == "" and len(curves) + int(self._result is not None) >= 2:
+            hints.append("Units unspecified on both spectra; absolute levels may not be comparable.")
+        self._unit_hint.setText(" ".join(hints))
+        self._unit_hint.setVisible(bool(hints))
         return unit, curves
 
     def _redraw_psd(self, keep_message=False):
@@ -810,7 +825,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
             name = f"{base} ({n})"
             n += 1
         color = KEPT_COLORS[len(self._kept) % len(KEPT_COLORS)]
-        curve = {"name": name, "f": r["f"], "psd": r["psd"], "unit": r["unit"], "color": color}
+        curve = {**r, "name": name, "color": color}
         self._kept.append(curve)
         item = QListWidgetItem(name)
         item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
@@ -836,10 +851,20 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         self._sync_comparison()
         self._redraw_psd()
 
+    def _kept_menu(self, point):
+        item = self._kept_list.itemAt(point)
+        if item:
+            menu = QMenu(self)
+            export = menu.addAction("Export kept spectrum…")
+            if menu.exec(self._kept_list.viewport().mapToGlobal(point)) == export:
+                self._export_spectrum(item.data(Qt.ItemDataRole.UserRole))
+            menu.deleteLater()
+
     def export_psd(self):
-        r = self._result
-        if r is None:
-            return
+        if self._result is not None:
+            self._export_spectrum(self._result)
+
+    def _export_spectrum(self, r):
         base = os.path.splitext(r["source"])[0].replace(" ", "_") or "psd"
         file_path, selected = choose_export_file(
             self, "Export PSD", os.path.join(self._folder, f"{base}_psd.csv"),

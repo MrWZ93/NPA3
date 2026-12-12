@@ -3,14 +3,14 @@
 """持有当前记录，调度加载和处理，保存处理结果。"""
 
 import os
-from datetime import datetime
 from itertools import islice
 
-import h5py
 import numpy as np
 import pandas as pd
 from scipy import signal
 
+from core.data_context import H5Signals
+from core.h5_save import save_error_reason, save_verified_h5
 from core.lda_recording import H5_SCHEMA, SCHEMA, LdaRecording, read_lda_tdms
 from core.processing_ops import ProcessingOp
 from core.processing.base import DataProcessorBase
@@ -51,6 +51,7 @@ class FileDataProcessor:
         self.replace_data(None)
         self.file_info = {}
         self.file_path = None
+        self.unloaded_channels = ()
         self.file_type = None
         self.sampling_rate = 1000.0  # Default sampling rate
         self.max_data_channels = 2
@@ -103,7 +104,7 @@ class FileDataProcessor:
         # references for rollback, including the rate a header may have set.
         previous, info, rate = self.current_data, self.file_info, self.sampling_rate
         try:
-            reader(file_path, max_data_channels=limit)
+            unloaded = reader(file_path, max_data_channels=limit)
             if not any(not _is_time_channel(name) and values.size and values.dtype.kind in "iuf"
                        for name, values in self.current_data.items()):
                 raise _LoadError("No numeric waveform samples found.")
@@ -123,6 +124,7 @@ class FileDataProcessor:
             return False, None, {"Error": f"Cannot read {suffix[1:].upper()} file. {reason}"}
 
         self.file_path = file_path
+        self.unloaded_channels = unloaded or ()
         self.file_type = suffix
         return True, self.current_data, self.file_info
 
@@ -193,6 +195,8 @@ class FileDataProcessor:
                 processed_data = self.current_data.with_signals(processed_data)
             else:
                 processed_data = self._post_process_data(processed_data)
+                if isinstance(self.current_data, H5Signals):
+                    processed_data = self.current_data.with_signals(processed_data)
             
             # 构建返回信息
             success_msg = self._build_success_message(operation, params, processed_data)
@@ -255,28 +259,11 @@ class FileDataProcessor:
         
         return "Processing successful"
     
-    def save_processed_data(self, data, save_path):
+    def save_processed_data(self, data, save_path, *, user_units=None, local_units=None):
         """保存处理后的数据为H5格式"""
         try:
-            with h5py.File(save_path, 'w') as h5file:
-                # 添加元数据
-                h5file.attrs['source_file'] = self.file_path
-                h5file.attrs['source_type'] = self.file_type
-                h5file.attrs['processed_date'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-                h5file.attrs['sampling_rate'] = self.sampling_rate
-                
-                # 存储数据
-                if isinstance(data, LdaRecording):
-                    data.write_h5(h5file)
-                elif isinstance(data, dict):
-                    for channel, values in data.items():
-                        if isinstance(values, np.ndarray):
-                            h5file.create_dataset(channel, data=values)
-                        
-                elif isinstance(data, np.ndarray):
-                    h5file.create_dataset('data', data=data)
-                
-                return True, "Data saved successfully"
-                
+            save_verified_h5(data, save_path, self.file_path, self.file_type, self.sampling_rate,
+                             user_units=user_units, local_units=local_units)
+            return True, "Data saved successfully"
         except Exception as e:
-            return False, f"Save error: {str(e)}"
+            return False, f"Save error: {save_error_reason(e)}"

@@ -67,9 +67,10 @@ def _fmt_factor(val: float) -> str:
 class ChannelUnitEditor(QGroupBox):
     """单通道导出设置：显示开关、物理量、数据单位 → 显示单位、额外倍数、轴标签、相对高度。"""
 
-    def __init__(self, raw_name: str, on_change, parent=None):
+    def __init__(self, raw_name: str, on_change, parent=None, *, data_unit=None):
         super().__init__(clean_channel_label(raw_name), parent)
         self.raw_name = raw_name
+        self.data_unit = data_unit
         self._on_change = on_change
         self._loading = False
         self.setCheckable(True)
@@ -169,7 +170,7 @@ class ChannelUnitEditor(QGroupBox):
 
     def load(self, ov: ChannelOverride | None) -> None:
         self._loading = True
-        res = resolve_channel(self.raw_name, ov)
+        res = resolve_channel(self.raw_name, ov, self.data_unit)
         self.setChecked(True if ov is None else bool(ov.visible))
         self.quantity_combo.blockSignals(True)
         self.quantity_combo.setCurrentIndex(max(0, self.quantity_combo.findData(res.quantity)))
@@ -191,6 +192,7 @@ class ChannelUnitEditor(QGroupBox):
 
     def get_override(self) -> ChannelOverride:
         return ChannelOverride(
+            override_input_units=True,
             visible=self.isChecked(),
             label=self.label_edit.text().strip(),
             scale_factor=self.gain(),
@@ -212,7 +214,7 @@ class ChannelUnitEditor(QGroupBox):
 
     def _update_summary(self) -> None:
         ov = self.get_override()
-        res = resolve_channel(self.raw_name, ov)
+        res = resolve_channel(self.raw_name, ov, self.data_unit)
         conv = unit_conversion_factor(res.quantity, res.data_unit, res.display_unit)
         parts = []
         if res.data_unit and res.display_unit and res.data_unit != res.display_unit:
@@ -441,7 +443,7 @@ class CopyFigureDialog(QDialog):
         channels_title.setStyleSheet("font-weight: 600;")
         left_layout.addWidget(channels_title)
         for sl in self._slices:
-            editor = ChannelUnitEditor(sl.raw_name, self._schedule_preview)
+            editor = ChannelUnitEditor(sl.raw_name, self._schedule_preview, data_unit=sl.data_unit)
             left_layout.addWidget(editor)
             self._channel_editors[sl.raw_name] = editor
 

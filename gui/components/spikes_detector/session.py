@@ -18,6 +18,8 @@ from core.analysis.lda_file import TimeBase
 LANE_COLORS = ("#00876f", "#6a4ce2", "#d0457f", "#a8861c", "#a9423f", "#5b6770", "#0f7ea8", "#8a5a2b")
 ARRAY_COLORS = {"baseline": "#1c7d57", "cleaned_trace": "#7b8794"}
 DEFAULT_ARRAY_COLOR = "#7b8794"
+# 过长的下拉列表难以使用；在 macOS 真屏上接入辅助功能客户端后，逐项添加还可能耗尽内存。
+MAX_LISTED_EPOCHS = 500
 MAX_DEFAULT_FEATURE_COLUMNS = 6
 # 事件表默认显示的特征列：先取这些常用量里有的，再按顺序补其他数值列；编号类的列不默认显示
 PREFERRED_COLUMNS = ("peak_pA", "mean_pA", "peak_pS", "mean_pS", "charge_fC", "voltage_mV", "depth", "max_dev", "snr")
@@ -25,6 +27,19 @@ BOOKKEEPING_COLUMNS = frozenset({"epoch", "event", "seg", "sub", "id", "dur_ms",
 CORRECTED, ORIGINAL = "corrected", "original"          # 显示"算法结果 + 修正"还是只显示算法结果
 SOURCE_CODES = {corrections.ALGORITHM: 0, corrections.RELABELLED: 1, corrections.CORRECTED: 2}
 STATUSES = ("edited", "uncertain", "removed", "needs ruling", "confirmed")
+
+
+def whole_recording_only_reason(epochs):
+    """Explain why epoch ranges are hidden, or return an empty string if they can be listed."""
+    count = len(epochs)
+    if not count:
+        return ""
+    lengths = np.fromiter((end - start for start, end, _ in epochs), dtype=np.int64, count=count)
+    if np.median(lengths, overwrite_input=True) <= 2:
+        return "The command voltage changes continuously (sweep), so voltage epochs are not listed."
+    if count > MAX_LISTED_EPOCHS:
+        return f"{count} voltage epochs are too many to list; only the whole recording is shown."
+    return ""
 
 
 class EditFailed(Exception):
@@ -264,10 +279,26 @@ class Session:
         self.channel_key, self.values = channel_key, values
         self.time_base = TimeBase.from_dict(dataset.time_base, dataset.n_samples)
         self.epochs = list(epochs)
+        self._build_ranges(settles)
+        if not same:
+            self.range_index = 0
+            self._layers, self.runs = {}, []
+            self.active_id, self.selected = None, None
+            self.label_filter, self.sort_column, self.sort_descending, self._order = None, None, False, None
+        self.refresh_runs()
+
+    def _build_ranges(self, settles):
+        duration = float(self.time_of(self.n_samples))
+        whole = Range(f"Whole recording · {duration:.1f} s", 0, self.n_samples, "whole",
+                      note="Everything in the file, including the transients after voltage steps.")
+        self.ranges = [whole]
+        reason = whole_recording_only_reason(self.epochs)
+        if reason:
+            whole.note = reason
+            self.range_index = 0
+            return
+
         settles = list(settles) if settles is not None else [0] * len(self.epochs)
-        duration = float(self.time_of(dataset.n_samples))
-        self.ranges = [Range(f"Whole recording · {duration:.1f} s", 0, dataset.n_samples, "whole",
-                             note="Everything in the file, including the transients after voltage steps.")]
         for k, (start, end, level) in enumerate(self.epochs, start=1):
             skipped = int(min(max(settles[k - 1], 0), (int(end) - int(start)) // 2))
             first = int(start) + skipped
@@ -278,12 +309,6 @@ class Session:
                         "transient is left out. Choose Whole recording to see it.")
             self.ranges.append(Range(f"Epoch {k} · {level:+.0f} mV · {t0:.1f}–{t1:.1f} s", first, int(end), "epoch",
                                      skipped, note))
-        if not same:
-            self.range_index = 0
-            self._layers, self.runs = {}, []
-            self.active_id, self.selected = None, None
-            self.label_filter, self.sort_column, self.sort_descending, self._order = None, None, False, None
-        self.refresh_runs()
 
     def set_channel(self, channel_key, values):
         self.channel_key, self.values = channel_key, values

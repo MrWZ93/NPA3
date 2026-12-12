@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import time
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -14,9 +15,10 @@ import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 
+from core.analysis import settle
 from gui.components.spikes_detector.layer_artists import (LaneCollection, lane_band, lane_rectangles,
                                                           lanes_fraction)
-from gui.components.spikes_detector.window import GUIDE, SpikesWorkbench
+from gui.components.spikes_detector.window import GUIDE, SpikesWorkbench, load_dataset
 
 I_KEY, V_KEY = "Raw/Membrane Current", "Raw/Membrane Voltage"
 
@@ -49,6 +51,69 @@ def loaded(window, lda, app):
     window.open_file(lda["path"], wait=True)
     app.processEvents()
     return window
+
+
+def write_command(tmp_path, write_lda, count, width):
+    from nptdms import ChannelObject, RootObject, TdmsFile, TdmsWriter
+
+    source = TdmsFile.read(write_lda(tmp_path / "source.tdms", n=count * width)["path"])
+    path = str(tmp_path / "protocol.tdms")
+    command = np.repeat(np.linspace(-1, 1, count), width)
+    channels = []
+    for group in source.groups():
+        for channel in group.channels():
+            values = command if group.name == "Command" else channel[:]
+            channels.append(ChannelObject(group.name, channel.name, values, properties=channel.properties))
+    with TdmsWriter(path) as writer:
+        writer.write_segment([RootObject(source.properties), *channels])
+
+    return path
+
+
+@pytest.mark.parametrize("count, width, expected_ranges, tip", [
+    (400, 1, 1, "sweep"),
+    (5000, 1, 1, "sweep"),
+    (200000, 1, 1, "sweep"),
+    (500, 8, 501, "Everything in the file"),
+    (501, 8, 1, "too many"),
+])
+def test_epoch_loading(window, tmp_path, write_lda, count, width, expected_ranges, tip):
+    path = write_command(tmp_path, write_lda, count, width)
+    with patch.object(settle, "epoch_settles", wraps=settle.epoch_settles) as compute:
+        data = load_dataset(window.library, path)
+    assert len(data["epochs"]) == count
+    if expected_ranges == 1:
+        compute.assert_not_called()
+        assert data["settles"] is None
+    else:
+        compute.assert_called_once()
+        assert len(data["settles"]) == count
+    window._on_loaded(data)
+    combo = window.top.range_combo
+    assert len(window.session.epochs) == count
+    assert combo.count() == len(window.session.ranges) == expected_ranges
+    assert combo.currentText().startswith("Whole recording")
+    assert tip in combo.itemData(0, Qt.ItemDataRole.ToolTipRole)
+    assert not window.top.prev_btn.isEnabled()
+    assert window.top.next_btn.isEnabled() == (expected_ranges > 1)
+
+
+def test_switch_sweep_and_steps(window, tmp_path, write_lda, lda):
+    sweep = write_command(tmp_path, write_lda, 400, 1)
+    session = window.session
+    combo = window.top.range_combo
+    for path, expected, end, tip in [(sweep, 1, 400, "sweep"), (lda["path"], 5, 4000, "Everything in the file"),
+                                     (sweep, 1, 400, "sweep")]:
+        window.open_file(path, wait=True)
+        assert window.session is session
+        assert combo.count() == len(session.ranges) == expected
+        assert combo.currentIndex() == session.range_index == 0
+        assert (session.range.start, session.range.end) == (0, end)
+        assert tip in combo.itemData(0, Qt.ItemDataRole.ToolTipRole)
+        if path == lda["path"]:
+            window.top.next_btn.click()
+            assert combo.currentIndex() == session.range_index == 1
+            assert (session.range.start, session.range.end) == (0, 1000)
 
 
 def tree_item(window, layer_id):

@@ -10,7 +10,7 @@ from gui.styles import button_css
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QListWidget, 
                             QListWidgetItem, QPushButton, QLabel, QDoubleSpinBox,
                             QMessageBox)
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
 
 from .error_handler import safe_exc_info
@@ -36,6 +36,9 @@ class CursorInfoPanel(QWidget):
         self.selected_cursor_id = None
         # None preserves the single retry on the first empty forced refresh.
         self._delayed_refresh_attempted = None
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.timeout.connect(self._delayed_refresh)
         self._updating_data = False
         self._skip_updates_during_tab_change = False  # 用于控制tab切换时是否跳过更新
         
@@ -102,6 +105,9 @@ class CursorInfoPanel(QWidget):
         """设置是否跳过更新"""
         self._skip_updates_during_tab_change = skip
     
+    def cancel_pending_refresh(self):
+        self._refresh_timer.stop()
+
     def _delayed_refresh(self):
         """延迟刷新cursor列表"""
         try:
@@ -122,8 +128,7 @@ class CursorInfoPanel(QWidget):
         # Clear immediately, then recheck the active canvas once in case a tab is still syncing.
         if force_update and not cursor_info_list and self._delayed_refresh_attempted is None:
             self._delayed_refresh_attempted = True
-            from PyQt6.QtCore import QTimer
-            QTimer.singleShot(100, self._delayed_refresh)
+            self._refresh_timer.start(100)
             
         try:
             self._updating_data = True

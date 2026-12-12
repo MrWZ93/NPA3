@@ -10,8 +10,8 @@ import numpy as np
 import pandas as pd
 import h5py
 from datetime import datetime
+from itertools import islice
 from scipy import signal
-import traceback
 from core.processing_ops import ProcessingOp
 from core.lda_recording import H5_SCHEMA, SCHEMA, LdaRecording, read_lda_tdms
 
@@ -1183,6 +1183,10 @@ def _limit_loaded_channels(data_dict, max_data_channels, time_keys=None):
     return limited, kept_data, total_data
 
 
+class _LoadError(ValueError):
+    """A user-facing reason without raw file paths or third-party diagnostics."""
+
+
 class FileDataProcessor:
     """文件数据处理类 - 重构版本"""
     def __init__(self):
@@ -1221,30 +1225,49 @@ class FileDataProcessor:
             processor.sampling_rate = self.sampling_rate
     
     def load_file(self, file_path, max_data_channels=_UNSET):
-        """加载文件"""
-        self.file_path = file_path
-        self.file_type = os.path.splitext(file_path)[1].lower()
+        """Publish a recording only when the reader returned actual samples."""
+        suffix = os.path.splitext(file_path)[1].lower()
+        readers = {
+            ".tdms": self._load_tdms if TDMS_SUPPORT else None,
+            ".h5": self._load_h5,
+            ".abf": self._load_abf if ABF_SUPPORT else None,
+            ".csv": self._load_csv if CSV_SUPPORT else None,
+        }
+        reader = readers.get(suffix)
+        if reader is None:
+            return False, None, {"Error": "Unsupported file type or reader unavailable."}
+
         limit = self.max_data_channels if max_data_channels is _UNSET else max_data_channels
         if limit is not None and limit <= 0:
             limit = None
-        
+
+        # Readers replace (never mutate) the previous map and metadata. Keep
+        # references for rollback, including the rate a header may have set.
+        previous, info, rate = self.current_data, self.file_info, self.sampling_rate
         try:
-            if self.file_type == '.tdms' and TDMS_SUPPORT:
-                self._load_tdms(file_path, max_data_channels=limit)
-            elif self.file_type == '.h5':
-                self._load_h5(file_path, max_data_channels=limit)
-            elif self.file_type == '.abf' and ABF_SUPPORT:
-                self._load_abf(file_path, max_data_channels=limit)
-            elif self.file_type == '.csv' and CSV_SUPPORT:
-                self._load_csv(file_path, max_data_channels=limit)
+            reader(file_path, max_data_channels=limit)
+            if not any(not _is_time_channel(name) and values.size and values.dtype.kind in "iuf"
+                       for name, values in self.current_data.items()):
+                raise _LoadError("No numeric waveform samples found.")
+        except Exception as exc:
+            self.replace_data(previous)
+            self.file_info = info
+            self.sampling_rate = rate
+            self._update_processors_sampling_rate()
+            if isinstance(exc, _LoadError):
+                reason = str(exc)
+            elif isinstance(exc, FileNotFoundError):
+                reason = "File not found."
+            elif isinstance(exc, PermissionError):
+                reason = "Permission denied."
             else:
-                raise ValueError(f"Unsupported file type: {self.file_type}")
-            
-            return True, self.current_data, self.file_info
-            
-        except Exception as e:
-            return False, None, {"Error": str(e)}
-    
+                reason = "Check the file format and integrity."
+            return False, None, {"Error": f"Cannot read {suffix[1:].upper()} file. {reason}"}
+
+        self.file_path = file_path
+        self.file_type = suffix
+        return True, self.current_data, self.file_info
+
     def _load_tdms(self, file_path, max_data_channels=None):
         """加载TDMS文件（默认仅读取 Time 与前 max_data_channels 个数据通道）"""
         self.replace_data({})
@@ -1348,21 +1371,17 @@ class FileDataProcessor:
                 nonlocal total_data_channels, loaded_data_channels
                 if isinstance(obj, h5py.Dataset):
                     # 只加载数值型数据集
-                    if obj.dtype.kind in 'iuf':  # 整数, 无符号整数, 浮点数
+                    if obj.shape and obj.size and obj.dtype.kind in 'iuf':
                         is_time = _is_time_channel(name)
                         if not is_time:
                             total_data_channels += 1
                             if max_data_channels is not None and loaded_data_channels >= max_data_channels:
                                 return
-                        try:
-                            self.current_data[name] = obj[:]
-                            if not is_time:
-                                loaded_data_channels += 1
-                        except Exception as e:
-                            import logging
-                            logging.warning(f"Could not load dataset {name}: {str(e)}")
-                            self.current_data[name] = "Dataset too large or incompatible format"
-            
+                        # A failed selected dataset invalidates the whole load.
+                        self.current_data[name] = obj[:]
+                        if not is_time:
+                            loaded_data_channels += 1
+
             h5file.visititems(extract_datasets)
             if loaded_data_channels < total_data_channels:
                 self.file_info["Loaded Channels"] = (
@@ -1406,7 +1425,7 @@ class FileDataProcessor:
         
         try:
             import logging
-            logging.info(f"Loading CSV file: {file_path}")
+            logging.info("Loading CSV file")
             
             # 检查文件路径是否存在
             if not os.path.exists(file_path):
@@ -1419,43 +1438,27 @@ class FileDataProcessor:
             except Exception as thread_exc:
                 logging.warning(f"Failed to set thread count: {str(thread_exc)}")
             
-            # 首先尝试使用示波器CSV加载器
+            # Once scope metadata identifies the format, do not reinterpret
+            # header numbers (e.g. HResolution) as ordinary CSV measurements.
             if OSCILLOSCOPE_CSV_SUPPORT:
-                try:
-                    # 判断是否可能是示波器CSV格式
-                    is_oscilloscope = False
-                    with open(file_path, 'r', errors='replace') as f:
-                        for i in range(10):  # 检查前10行
-                            line = f.readline()
-                            if not line:
-                                break
-                            if any(keyword in line for keyword in ["Model", "BlockNumber", "TraceName", "Xviewer", "HResolution"]):
-                                is_oscilloscope = True
-                                break
-                    
-                    if is_oscilloscope:
-                        logging.info("Detected possible oscilloscope CSV format, using specialized loader")
-                        # 调用示波器CSV加载器，设置force_time_from_zero=True使时间轴从0开始
-                        data_dict, file_info, sampling_rate = load_oscilloscope_csv(file_path, force_time_from_zero=True)
-                        if data_dict is not None and file_info is not None:
-                            # 示波器CSV文件成功加载
-                            limited_data, kept_data, total_data = _limit_loaded_channels(
-                                data_dict, max_data_channels
-                            )
-                            self.replace_data(limited_data)
-                            self.file_info = file_info
-                            if kept_data < total_data:
-                                self.file_info["Loaded Channels"] = (
-                                    f"{kept_data} of {total_data} data channels"
-                                )
-                            if sampling_rate is not None and sampling_rate > 0:
-                                self.sampling_rate = sampling_rate
-                                self._update_processors_sampling_rate()
-                            return
-                except Exception as osc_error:
-                    logging.warning(f"Oscilloscope CSV loader failed: {str(osc_error)}")
-                    traceback.print_exc()
-            
+                with open(file_path, "r", errors="replace", encoding="utf-8-sig") as f:
+                    keys = {line.split(",", 1)[0].strip().strip('"') for line in islice(f, 10) if line.strip()}
+                # One marker may just be a column name in an ordinary table.
+                markers = keys & {"Model", "BlockNumber", "TraceName", "Xviewer", "HResolution", "HUnit"}
+                if len(markers) >= 2 or (markers and "" in keys):
+                    data_dict, file_info, rate = load_oscilloscope_csv(file_path, force_time_from_zero=True)
+                    if data_dict is None or file_info is None:
+                        raise _LoadError("No readable oscilloscope waveforms found.")
+                    limited_data, kept, total = _limit_loaded_channels(data_dict, max_data_channels)
+                    self.replace_data(limited_data)
+                    self.file_info = file_info
+                    if kept < total:
+                        self.file_info["Loaded Channels"] = f"{kept} of {total} data channels"
+                    if rate is not None and rate > 0:
+                        self.sampling_rate = rate
+                        self._update_processors_sampling_rate()
+                    return
+
             # 如果不是示波器格式或示波器加载器不可用，继续使用标准CSV加载
             # 先读取文件内容来分析文件结构
             with open(file_path, 'r', errors='replace', encoding='utf-8-sig') as f:
@@ -1558,11 +1561,11 @@ class FileDataProcessor:
                     
                 except Exception as e:
                     logging.error(f"Manual CSV parsing also failed: {str(e)}")
-                    raise ValueError(f"Cannot parse CSV file: {str(e)}")
+                    raise _LoadError("Empty file or invalid CSV rows.") from e
             
             # 如果df仍然为空，抛出错误
             if df is None or df.empty:
-                raise ValueError("No valid data found in CSV file")
+                raise _LoadError("No data rows found.")
             
             # 尝试将所有可能的列转换为数值
             for col in df.columns:
@@ -1642,7 +1645,7 @@ class FileDataProcessor:
             
             # 检查是否有有效数据
             if data_channels_count == 0:
-                raise ValueError("Cannot find any valid numeric data columns in CSV file")
+                raise _LoadError("No numeric data columns found.")
             
             logging.info(f"Successfully loaded {data_channels_count} data channels from CSV file")
             if time_column_used:
@@ -1655,21 +1658,6 @@ class FileDataProcessor:
                 else data_channels_count
             )
                 
-        except Exception as e:
-            self.file_info = {
-                "File Type": "CSV",
-                "File Path": file_path,
-                "File Size": f"{os.path.getsize(file_path) / (1024*1024):.2f} MB",
-                "Modified Time": datetime.fromtimestamp(os.path.getmtime(file_path)).strftime('%Y-%m-%d %H:%M:%S'),
-                "Error": f"Error reading CSV file: {str(e)}"
-            }
-            
-            # 错误情况下的示例数据
-            self.replace_data({"Error": np.zeros(100)})
-            
-            # 打印堆栈跟踪信息以便调试
-            traceback.print_exc()
-            
         finally:
             # 恢复原始pandas设置
             if old_thread_count is not None:

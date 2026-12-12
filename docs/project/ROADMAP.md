@@ -1,6 +1,6 @@
 # NPA 路线图与进度(两条开发线)
 
-更新:2026-12-12 夜。状态口径:已验收 = 用户真屏验收通过;已提交 = 在 arch-ux/npa4 上有提交;合入 = 进入 stable 日常版(目前全部未合入)。
+更新:2026-12-13。状态口径:已验收 = 用户真屏验收通过;已提交 = 在 arch-ux/npa4 上有提交;合入 = 进入 stable 日常版(目前全部未合入)。
 
 ## B 线:架构与 UX(分支 arch-ux,设计文档 docs/superpowers/specs/2026-12-11-arch-ux-design.md)
 
@@ -16,8 +16,11 @@
 | B4 | 导航与引导(菜单栏、Help 重写、动态 Spikes 入口、非模态 PSD/CurveFit+stale 标记、空状态、死文件清理) | 237b2d4 | 800/5 | 已验收已提交 |
 | B5 | 视觉精修与功能盘点(四批,见下) | dc548e0 | 888/5 | 已完成 |
 | B3 | 数据流统一(DataContext 快照、单一写入点 replace_data、数据变化提示条与 Refresh、通道选择、ProcessingOp 枚举);修复:Refresh 保留 PSD/Curve Fit 对比曲线、对比曲线同量纲自动换算异量纲隐藏;APP_STAGE="B3" | e177dbf | 934/5 | 已提交,待真屏验收 |
-| B6 | 代码健康(不改行为的结构整理):B6.1 Histogram 异常与 hasattr 清理;Histogram 三项缺陷修复(选区到文件末尾、删游标后编号重复、删空面板残留);B6.2 data_processor 拆为 core/processing 与 core/loaders;B6.3 Histogram 删兼容转发层、合并 ax2/ax3 游标绘制;B6.4 主窗口与处理面板长函数拆分;B6.5 Histogram 信号连接层并入 Dialog。旧版 Spikes 不做 | 5e9a30f、b7287d5、7fdbfd6、c77ae51、e640b3e、5af332f | 995/5/1 | 已提交;Histogram 角色合并第 2、3 步未做,待用户定去留(Issue #9) |
-| B7 | 验证与发布:B7.1 已知答案与溯源测试(滤波、PSD、高斯/电导拟合、孔径公式与注释一致、HMM 边界 xfail)、加载失败不再伪造通道、测试脚本 scripts/run_tests.sh;B7.2 README、CHANGELOG 4.0.0(未发布)、ARCHITECTURE、ACCEPTANCE、KNOWN_LIMITATIONS、RELEASE、LOGGING(提案) | 5dcc7ae、0325f52 及后续文档提交 | 995/5/1;真实数据 1005/5/1 | 已提交;科学依据、H5 单位与溯源、发布事项待用户决定(Issue #10) |
+| B6 | 代码健康(不改行为的结构整理):B6.1 Histogram 异常与 hasattr 清理;Histogram 三项缺陷修复(选区到文件末尾、删游标后编号重复、删空面板残留);B6.2 data_processor 拆为 core/processing 与 core/loaders;B6.3 Histogram 删兼容转发层、合并 ax2/ax3 游标绘制;B6.4 主窗口与处理面板长函数拆分;B6.5 Histogram 信号连接层并入 Dialog。旧版 Spikes 不做 | 5e9a30f、b7287d5、7fdbfd6、c77ae51、e640b3e、5af332f | 995/5/1 | 已提交;用户 2026-12-13 决定 B6 遗留全部解决,结构整改转入 B8 分批进行(Issue #9) |
+| B7 | 验证与发布:B7.1 已知答案与溯源测试(滤波、PSD、高斯/电导拟合、孔径公式与注释一致、HMM 边界 xfail)、加载失败不再伪造通道、测试脚本 scripts/run_tests.sh;B7.2 README、CHANGELOG 4.0.0(未发布)、ARCHITECTURE、ACCEPTANCE、KNOWN_LIMITATIONS、RELEASE、LOGGING(提案) | 5dcc7ae、0325f52 及后续文档提交 | 995/5/1;真实数据 1005/5/1 | 已提交 |
+| B7.3 | 通道单位:无单位通道补单位并按通道名记忆(通用通道名只对当前文件生效)、补的单位参与全部换算、H5 保存与读回单位、确认后覆盖当前文件(列出将删除的未载入通道)、所有 H5 保存先写临时文件并读回核对再替换 | 953839a,合并 d1d3570,冲突标记修正 d757ed7 | 第四轮独立审查时 1098/5/1;审查后日志与文档小修的分支结果 1102/5/1;整合 d757ed7 为 1116/5/1,另跑真实数据 10 passed | 已提交,待真屏验收;孔径公式、H5 处理溯源(B7.4)待做(Issue #10) |
+| B8.0a | 工程:安装脚本按 requirements.txt 固定版本安装且不再覆盖该文件,依赖表零改动;测试脚本支持多个路径;取消跟踪 .DS_Store | b43ada1,合并 3d6391e | 整合 3d6391e 为 1009/5/1,真实数据 10 passed | 已提交;Windows 脚本未在 Windows 上验证 |
+| B8 | 结构整改(B6 遗留):第 0 波 8.0b 日志、8.0c 死代码、8.0d 纯算法移入 core;第 1 波 Histogram 游标与拟合模型、通道与单位收敛、统一设置;第 2 波工具注册表、拆分主窗口职责、读取函数纯化、处理操作注册表、分层整理;依赖升级 8.U 单列 | — | — | 计划中,待用户确认分批与几项行为口径(Issue #9) |
 
 ### B5 分批(清单 V1-V12/F1-F16 已获用户 2026-12-12 全部批准,逐项内容见 Issues)
 
@@ -47,5 +50,5 @@
 - Processed Files 重命名提示仍依赖 activeWindow(B5.1 记录)→ B5.4。
 - 预存 tight_layout UserWarning 清理:候选,未立项。
 - CSV 边界情况(用户决定暂不深入,见 DECISIONS):后续需要时再开发。
-- B6/B7 遗留小问题(初始化更早阶段失败后关窗报错、scripts/run_tests.sh 第二个相对路径报错且 0 项运行、关窗后延时面板同步的 RuntimeError 日志)见 Issue #9。
+- B6/B7 遗留小问题:scripts/run_tests.sh 多路径已在 B8.0a 修复;初始化更早阶段失败后关窗报错、关窗后延时面板同步的 RuntimeError 日志待修(用户已批准),见 Issue #9。
 - 批处理(文件多选套预设):等测试流程标准化后再议。

@@ -8,6 +8,7 @@ import os
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 import numpy as np
+from core.processing_ops import ProcessingOp
 from PyQt6.QtWidgets import QApplication
 from gui.main_window import FileExplorerApp
 from gui.components.filter_comparison_dialog import FilterComparisonDialog
@@ -37,8 +38,6 @@ def test_gui_combo_filter_flow(isolated_user_data):
     
     window.current_file_path = "/fake/path/test_recording.abf"
     window.data_processor.current_data = mock_data
-    window.visualizer.data = mock_data
-    window.visualizer.original_data = mock_data
     window.viz_controls_tab.sampling_rate_input.setValue(fs)
     
     # 2. Select Combo Filter operation in UI
@@ -96,7 +95,7 @@ def test_gui_combo_filter_flow(isolated_user_data):
     dialog._plot()
     
     # 6. Test Applying result to window
-    window._apply_processed_result([dict(operation="Combo_Filter", params=params)], processed_data, msg)
+    window._apply_processed_result([dict(operation=ProcessingOp.COMBO, params=params)], processed_data, msg)
     assert window.processed_data is processed_data
     assert window.data_processor.current_data is processed_data
     

@@ -9,7 +9,7 @@ PSD 计算核心（不依赖界面，可单独测试）
 不对数据做任何额外加窗或加权。
 """
 
-import re
+from core.data_context import unit_from_channel_name
 import numpy as np
 from scipy import signal
 
@@ -121,9 +121,3 @@ def band_rms(frequencies, psd, f_low=None, f_high=None):
         return 0.0
     df = frequencies[1] - frequencies[0]
     return float(np.sqrt(np.sum(psd[mask]) * df))
-
-
-def unit_from_channel_name(name):
-    """从 "Dev1/Current (nA)" 这类通道名里取出单位；取不到时返回空字符串"""
-    match = re.search(r"[\(\[]\s*([^\)\]]{1,8})\s*[\)\]]\s*$", str(name))
-    return match.group(1).strip() if match else ""

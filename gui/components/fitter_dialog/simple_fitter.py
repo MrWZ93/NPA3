@@ -96,12 +96,12 @@ class IVPlotCanvas(FigureCanvas):
         self.show_curves(None, [])
 
     @staticmethod
-    def _fit_line(data):
+    def _fit_line(data, axis_data):
         """由拟合结果生成用于显示的拟合直线（显示单位）。"""
         v_fit = data["v_fit"]
         fit_v = np.array([v_fit.min(), v_fit.max()])
         G_nS, offset_nA = data["popt"]
-        return fit_v / data["v_scale"], (G_nS * fit_v + offset_nA) / data["i_scale"]
+        return fit_v / axis_data["v_scale"], (G_nS * fit_v + offset_nA) / axis_data["i_scale"]
 
     def show_curves(self, current, pinned):
         """
@@ -110,25 +110,26 @@ class IVPlotCanvas(FigureCanvas):
         """
         self.ax.clear()
         _style_axes(self.ax)
-        v_unit, i_unit = "V", "nA"
+        # All saved fits use V and nA internally. A single pair of display scales
+        # must apply to the live fit, every dashed line, and the axis labels.
+        reference = current or (pinned[0] if pinned else None)
+        axis_data = reference["data"] if reference else None
+        v_unit = axis_data["v_unit"] if axis_data else "V"
+        i_unit = axis_data["i_unit"] if axis_data else "nA"
 
         if current is not None:
             data = current["data"]
-            v_unit, i_unit = data["v_unit"], data["i_unit"]
             idx = _thin(len(data["v_fit"]))
             self.ax.plot(data["v_fit"][idx] / data["v_scale"],
                          data["i_fit"][idx] / data["i_scale"],
                          linestyle="", marker="o", markersize=2.5,
                          markeredgecolor="none", color=DATA_POINT_COLOR,
                          alpha=0.55, label="Data")
-            fv, fi = self._fit_line(data)
+            fv, fi = self._fit_line(data, axis_data)
             self.ax.plot(fv, fi, color=FIT_COLOR, linewidth=1.8, label="Fit", zorder=5)
 
         for k, curve in enumerate(pinned):
-            data = curve["data"]
-            if current is None:
-                v_unit, i_unit = data["v_unit"], data["i_unit"]
-            fv, fi = self._fit_line(data)
+            fv, fi = self._fit_line(curve["data"], axis_data)
             self.ax.plot(fv, fi, color=PINNED_COLORS[k % len(PINNED_COLORS)],
                          linewidth=1.4, linestyle="--", label=curve["name"][:22], zorder=4)
 
@@ -247,7 +248,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
     # UI
     # ------------------------------------------------------------------
     def _build_ui(self):
-        root = QHBoxLayout(self)
+        root = QVBoxLayout(self)
         root.setContentsMargins(10, 10, 10, 10)
         root.setSpacing(0)
 
@@ -312,6 +313,9 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         row.addWidget(self._inv_v)
         row.addWidget(self._inv_i)
         lay.addWidget(setup)
+        self.channel_hint = QLabel()
+        self.channel_hint.setProperty("role", "hint")
+        lay.addWidget(self.channel_hint)
 
         for combo in (self._v_combo, self._i_combo, self._v_unit, self._i_unit):
             combo.currentIndexChanged.connect(lambda _: self._on_setup_changed())
@@ -464,6 +468,8 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         self._export_btn = QPushButton("Export CSV…")
         self._export_btn.setToolTip("Export the data points of the selected curves")
         self._export_btn.clicked.connect(self._export_data)
+        self._remove_btn.setEnabled(False)
+        self._export_btn.setEnabled(False)
         cmp_row.addWidget(self._remove_btn)
         cmp_row.addWidget(self._export_btn)
         lay.addLayout(cmp_row)
@@ -472,10 +478,22 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
     # ------------------------------------------------------------------
     # Data loading
     # ------------------------------------------------------------------
-    def set_data(self, data):
-        """Called by main window on open."""
-        self._raw_data = data
-        self._populate_combos(data)
+    def set_data(self, context):
+        if self._raw_data is not None:
+            self._voltage_data = self._current_data = None
+            self._selected_imin = self._selected_imax = None
+            self._reset_results()
+            self._range_lbl.clear()
+            self._full_btn.setEnabled(False)
+            # Keep comparison selections even if the new data cannot be fitted.
+            self._refresh_iv_plot()
+            self._canvas.ax_v.clear()
+            self._canvas.ax_i.clear()
+            self._canvas.draw_idle()
+        self.context = context
+        self.set_source_name(context.source_name)
+        self._raw_data = context.data
+        self._populate_combos(context.data)
         self._auto_plot()
 
     def _populate_combos(self, data):
@@ -484,43 +502,31 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         self._v_combo.clear()
         self._i_combo.clear()
 
-        if data is None:
-            self._v_combo.blockSignals(False)
-            self._i_combo.blockSignals(False)
-            return
-
-        if isinstance(data, dict):
-            # "Time" 是时间轴，不是电压/电流通道
-            channels = [k for k in data.keys() if str(k).lower() != "time"] or list(data.keys())
-        else:
-            channels = [f"Channel {i+1}"
-                        for i in range(data.shape[1] if
-                                       isinstance(data, np.ndarray) and
-                                       data.ndim > 1 else 1)]
-
         calibrated = isinstance(data, LdaRecording)
-        if calibrated:
-            self._v_combo.addItems([c for c in channels if channel_unit(c) in self.V_UNITS])
-            self._i_combo.addItems([c for c in channels if channel_unit(c) in self.I_UNITS])
-        else:
-            self._v_combo.addItems(channels)
-            self._i_combo.addItems(channels)
-
-        # 默认按通道名猜测，否则按顺序取前两个
-        lowered = [str(c).lower() for c in channels]
-        v_guess = next((i for i, c in enumerate(lowered) if "volt" in c), 0)
-        i_guess = next((i for i, c in enumerate(lowered) if "curr" in c),
-                       1 if len(channels) >= 2 and v_guess == 0 else 0)
-        self._v_combo.setCurrentIndex(0 if calibrated else v_guess)
-        self._i_combo.setCurrentIndex(0 if calibrated else i_guess)
-
-        # 上次保存的通道选择优先
         s = self._config.config.get(self._SETTINGS_KEY, {})
-        if s.get("v_channel") in channels:
-            self._v_combo.setCurrentText(s["v_channel"])
-        if s.get("i_channel") in channels:
-            self._i_combo.setCurrentText(s["i_channel"])
-
+        visible = self.context.defaults(data)
+        voltage = next((c for c in visible if "volt" in c.lower()), visible[0]) if visible else None
+        fallback = 1 if len(visible) > 1 and voltage == visible[0] else 0
+        current = next((c for c in visible if "curr" in c.lower()), visible[fallback]) if visible else None
+        for combo, units, guess, key in (
+            (self._v_combo, self.V_UNITS, voltage, "v_channel"),
+            (self._i_combo, self.I_UNITS, current, "i_channel"),
+        ):
+            combo.addItems(list(data))
+            eligible = []
+            for index, name in enumerate(data):
+                if calibrated and channel_unit(name) not in units:
+                    combo.model().item(index).setEnabled(False)
+                else:
+                    eligible.append(name)
+            choices = self.context.defaults(eligible)
+            if s.get(key) in choices:
+                guess = s[key]
+            if choices:
+                combo.setCurrentText(guess if guess in choices else choices[0])
+            else:
+                combo.setCurrentIndex(-1)
+        self.describe_channels(self._v_combo, self._i_combo)
         self._v_combo.blockSignals(False)
         self._i_combo.blockSignals(False)
         self._loading = True
@@ -817,12 +823,16 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         current = None
         if self._last_fit_data:
             current = {"name": self._current_title, "data": self._last_fit_data}
-        self._iv_canvas.show_curves(current, self._selected_pinned())
+        selected = self._selected_pinned()
+        self._remove_btn.setEnabled(bool(selected))
+        self._export_btn.setEnabled(bool(selected))
+        self._iv_canvas.show_curves(current, selected)
 
     def _pin_iv_curve(self):
         if not self._last_fit_data:
             return
-        base_name = os.path.splitext(self._current_title)[0]
+        source = self.context.source_name if self.context.source_path else self._current_title
+        base_name = os.path.splitext(source)[0]
         existing = {c["name"] for c in self._pinned_curves}
         idx = 1
         while f"{base_name}_{idx}" in existing:
@@ -833,7 +843,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
                  "data": dict(self._last_fit_data)}
         self._pinned_curves.append(curve)
         item = QListWidgetItem(f"{curve['name']}   ·   {G_nS:.4g} nS")
-        item.setToolTip(curve["text"])
+        item.setToolTip(f"{self.context.source_path or source}\n{curve['text']}")
         item.setData(Qt.ItemDataRole.UserRole, curve)
         self._list.addItem(item)
         item.setSelected(True)

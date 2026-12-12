@@ -26,6 +26,8 @@ from gui.background_job import BackgroundJob
 
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
+from core.processing_ops import ProcessingOp
+from core.data_context import DataContext
 from core.data_processor import FileDataProcessor
 from core.processing_chain import run_chain
 from core.lda_recording import LdaRecording
@@ -138,19 +140,13 @@ class FileExplorerApp(QMainWindow):
             gc.collect()  # 强制进行垃圾回收
             
             # 清理资源
-            if hasattr(self, 'data_processor'):
-                self.data_processor.current_data = None
-                self._source_data = None
-            
-            if hasattr(self, 'visualizer'):
-                self.visualizer.current_data = None
-                self.visualizer.data = None
-                self.visualizer.original_data = None
+            self.data_processor.replace_data(None)
+            self._source_data = None
+            self.visualizer.current_time_axis = None
 
             if hasattr(self, 'image_viewer'):
                 self.image_viewer.clear()
             self.current_file_path = None
-            self.processed_data = None
             self._update_data_ui()
             
             # 检查是否有活动的线程
@@ -336,7 +332,9 @@ class FileExplorerApp(QMainWindow):
         plot_card_layout.setSpacing(0)
         
         # 创建数据可视化组件与图像预览组件
-        self.visualizer = DataVisualizer(self.plot_card)
+        self.data_processor = FileDataProcessor()
+        self.visualizer = DataVisualizer(
+            self.plot_card, data_source=lambda: self.data_processor.current_data)
         self.image_viewer = ImageViewerWidget(self.plot_card)
         
         # 创建导航工具栏
@@ -429,8 +427,7 @@ class FileExplorerApp(QMainWindow):
         # 将分割器添加到主布局
         self.main_layout.addWidget(self.splitter)
         
-        # 创建数据处理器
-        self.data_processor = FileDataProcessor()
+        # 设置文件读取通道上限
         limit_two = bool(self.config_manager.config.get('limit_two_channels', True))
         self.data_processor.max_data_channels = 2 if limit_two else None
         
@@ -468,7 +465,6 @@ class FileExplorerApp(QMainWindow):
         
         # 当前选中的文件路径
         self.current_file_path = None
-        self.processed_data = None
 
         rate_input = self.viz_controls_tab.sampling_rate_input
         rate = self.config_manager.config.get('sampling_rate')
@@ -527,8 +523,17 @@ class FileExplorerApp(QMainWindow):
             else "Configure figure style, units and export PNG/SVG/PDF"
         )
         if data_replaced:
-            for dialog in self._analysis_windows.values():
-                dialog.mark_data_stale()
+            self._notify_analysis_windows()
+
+    def _notify_analysis_windows(self):
+        for dialog in self._analysis_windows.values():
+            dialog.mark_data_stale(self.visualizer.data is not None)
+
+    def _refresh_analysis(self, dialog):
+        if self._busy() or self.visualizer.data is None:
+            return
+        if dialog.set_data(self.analysis_context()) is False:
+            QMessageBox.warning(self, "Error", "The current data has no channel that can be analyzed")
 
     def _raise_analysis_window(self, kind):
         dialog = self._analysis_windows.get(kind)
@@ -544,6 +549,7 @@ class FileExplorerApp(QMainWindow):
 
     def _show_analysis_window(self, kind, dialog):
         self._analysis_windows[kind] = dialog
+        dialog.install_change_banner(lambda: self._refresh_analysis(dialog))
         dialog.setWindowModality(Qt.WindowModality.NonModal)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
@@ -1072,6 +1078,7 @@ class FileExplorerApp(QMainWindow):
         if hasattr(self, 'visualizer'):
             self.visualizer.set_sampling_rate(value)
             self._update_file_summary()
+            self._notify_analysis_windows()
     
     def on_file_selected(self, item):
         """文件选中处理"""
@@ -1194,12 +1201,9 @@ class FileExplorerApp(QMainWindow):
 
     def _apply_image(self, file_path, image_data, info):
         self.current_file_path = file_path
-        self.processed_data = None
-        self.data_processor.current_data = None
+        self.data_processor.replace_data(None)
         self._reset_processing(None)
         self.processing_tab.set_channel_data(None)
-        self.visualizer.data = None
-        self.visualizer.original_data = None
         self.visualizer.current_time_axis = None
         self._set_view_mode("image")
         self.image_viewer.set_image(image_data, title=os.path.basename(file_path))
@@ -1216,9 +1220,9 @@ class FileExplorerApp(QMainWindow):
     def _apply_timeseries(self, file_path, data, info, is_processed):
         self.current_file_path = file_path
         self._current_is_processed = bool(is_processed)
+        self.data_processor.replace_data(data)
         self._reset_processing(data)
         self._set_view_mode("timeseries")
-        self.processed_data = data if is_processed else None
 
         self.details_tab.update_info(info)
 
@@ -1279,6 +1283,12 @@ class FileExplorerApp(QMainWindow):
         if file_path:
             self._load_timeseries_file(file_path, is_processed=True)
     
+    @property
+    def processed_data(self):
+        if self.processing_steps or self._current_is_processed:
+            return self.data_processor.current_data
+        return None
+
     def _reset_processing(self, source):
         self._source_data = source
         self.processing_steps = []
@@ -1330,6 +1340,7 @@ class FileExplorerApp(QMainWindow):
         # Sampling rate belongs to the recording. Rebind it on the target file.
         steps = deepcopy(self.processing_steps)
         for step in steps:
+            step["operation"] = step["operation"].v1_key
             step["params"].pop("sampling_rate", None)
         presets[name] = {"version": 1, "steps": steps}
         self._store_presets(presets)
@@ -1349,13 +1360,19 @@ class FileExplorerApp(QMainWindow):
             QMessageBox.warning(self, "Error", f'Unsupported preset "{name}".')
             return False
         steps = deepcopy(preset.get("steps"))
-        if not isinstance(steps, list) or not steps or not all(
-                isinstance(s, dict) and s.get("operation") in self.processing_tab.operation_mappings.values()
-                and isinstance(s.get("params"), dict) for s in steps):
+        try:
+            if not isinstance(steps, list) or not steps:
+                raise ValueError
+            for step in steps:
+                operation = ProcessingOp(step["operation"])
+                if (operation not in self.processing_tab.operation_mappings.values()
+                        or not isinstance(step["params"], dict)):
+                    raise ValueError
+                step["operation"] = operation
+                step["params"]["sampling_rate"] = self.viz_controls_tab.sampling_rate_input.value()
+        except (KeyError, TypeError, ValueError):
             QMessageBox.warning(self, "Error", f'Invalid preset "{name}".')
             return False
-        for step in steps:
-            step["params"]["sampling_rate"] = self.viz_controls_tab.sampling_rate_input.value()
         return self._replay(steps)
 
     def process_data(self):
@@ -1433,8 +1450,7 @@ class FileExplorerApp(QMainWindow):
 
         self.processing_steps = steps
         self.processing_tab.set_steps(steps)
-        self.processed_data = processed_data if steps or self._current_is_processed else None
-        self.data_processor.current_data = processed_data
+        self.data_processor.replace_data(processed_data)
         title = os.path.basename(self.current_file_path)
         if steps:
             operation = steps[-1]["operation"]
@@ -1443,7 +1459,7 @@ class FileExplorerApp(QMainWindow):
             suffix = display.lower().replace(" ", "_").replace("-", "_")
             self.processing_tab.set_default_filename(f"{os.path.splitext(title)[0]}_{suffix}")
             title += f" (After {display})"
-            if operation != "Conductance":
+            if operation != ProcessingOp.CONDUCTANCE:
                 message = f"Processing complete: {display}"
         else:
             if self._current_is_processed:
@@ -1546,18 +1562,11 @@ class FileExplorerApp(QMainWindow):
             return
         if self._raise_analysis_window('psd'):
             return
-        sampling_rate = self.viz_controls_tab.sampling_rate_input.value()
-        
-        if self.visualizer.data is not None:
-            # 使用主界面当前的数据（已包含处理结果）
-            name = os.path.basename(self.current_file_path) if self.current_file_path else "Current data"
-            dialog = PSDAnalyzerDialog(self, title=f"PSD Analyzer - {name}")
-            if not dialog.set_data(self._analysis_data(), sampling_rate, name):
-                QMessageBox.warning(self, "Error", "The current data has no channel that can be analyzed")
-                dialog.deleteLater()
-                return
-        else:
-            dialog = PSDAnalyzerDialog(self)
+        dialog = PSDAnalyzerDialog(self)
+        if self.visualizer.data is not None and not dialog.set_data(self.analysis_context()):
+            QMessageBox.warning(self, "Error", "The current data has no channel that can be analyzed")
+            dialog.deleteLater()
+            return
         
         self._show_analysis_window('psd', dialog)
 
@@ -1668,19 +1677,11 @@ class FileExplorerApp(QMainWindow):
                               f"{len(selected_channels)} channels"
                 self.statusBar.showMessage(f"Displaying channels: {channel_str}", 3000)
 
-    def _analysis_data(self):
-        """传给各分析对话框的数据：去掉 "Time" 时间轴通道，只保留真正的数据通道"""
-        data = self.visualizer.data
-        original = self.visualizer.original_data
-        if isinstance(original, LdaRecording):
-            signals = {k: v for k, v in data.items() if k in original and k != "Time"}
-            return original.with_signals(signals)
-        if isinstance(data, dict):
-            channels = {k: v for k, v in data.items() if str(k).lower() != "time"}
-            if channels:
-                return channels
-        return data
-    
+    def analysis_context(self):
+        return DataContext(self.visualizer.data, self.viz_controls_tab.sampling_rate_input.value(),
+                           self.current_file_path, visible=self.visualizer.visible_channels,
+                           source=self._source_data)
+
     def open_curve_fitter(self):
         """打开曲线拟合工具"""
         if self._busy():
@@ -1691,8 +1692,7 @@ class FileExplorerApp(QMainWindow):
         
         # 如果主窗口已有数据，自动传入
         if hasattr(self.visualizer, 'data') and self.visualizer.data is not None:
-            dialog.set_data(self._analysis_data())
-            dialog.set_source_name(os.path.basename(self.current_file_path) if self.current_file_path else 'Current data')
+            dialog.set_data(self.analysis_context())
         
         # 显示对话框
         self._show_analysis_window('curve_fit', dialog)
@@ -1730,31 +1730,24 @@ class FileExplorerApp(QMainWindow):
         # 导入峰值检测器组件
         from gui.components.spikes_detector import SpikesDetectorDialog
         
-        # 如果对话框已存在，则显示并激活它，同时更新数据
-        if hasattr(self, 'spikes_detector_dialog') and self.spikes_detector_dialog is not None:
-            # 更新数据（以防用户加载了新文件）并传递文件路径
-            self.spikes_detector_dialog.set_data(
-                self._analysis_data(), 
-                self.visualizer.sampling_rate,
-                source_file_path=self.current_file_path
-            )
-            self.spikes_detector_dialog.show()
-            self.spikes_detector_dialog.raise_()
-            self.spikes_detector_dialog.activateWindow()
-        else:
-            # 创建新的峰值检测器对话框
+        if getattr(self, "spikes_detector_dialog", None) is None:
             self.spikes_detector_dialog = SpikesDetectorDialog(self)
-            
-            # 设置数据、采样率和文件路径
-            self.spikes_detector_dialog.set_data(
-                self._analysis_data(), 
-                self.visualizer.sampling_rate,
-                source_file_path=self.current_file_path
-            )
-            
-            # 显示为非模态对话框（允许与其他窗口交互）
-            self.spikes_detector_dialog.show()
-    
+        dialog = self.spikes_detector_dialog
+        self._push_classic_snapshot(dialog, self.analysis_context())
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    @staticmethod
+    def _push_classic_snapshot(dialog, context):
+        data = context.visible_data
+        if context.array_shape:
+            if len(context.array_shape) == 1:
+                data = data["Channel 1"]
+            else:
+                data = np.column_stack(list(data.values()))
+        dialog.set_data(data, context.sampling_rate, source_file_path=context.source_path)
+
     def open_histogram(self):
         """打开直方图分析工具"""
         if self._busy():
@@ -1765,9 +1758,7 @@ class FileExplorerApp(QMainWindow):
             QMessageBox.warning(self, "Histogram", "Load time-series data in the main window first.")
             return
         dialog = HistogramDialog(self)
-        dialog.set_source_name(os.path.basename(self.current_file_path) if self.current_file_path else 'Current data')
-        dialog.data_manager.file_path = self.current_file_path
-        dialog.set_data(self._analysis_data(), self.viz_controls_tab.sampling_rate_input.value())
+        dialog.set_data(self.analysis_context())
         self._show_analysis_window('histogram', dialog)
 
     def show_help(self):

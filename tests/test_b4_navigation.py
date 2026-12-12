@@ -3,6 +3,8 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
+from core.processing_ops import ProcessingOp
+from core.data_context import DataContext
 import pytest
 from PyQt6 import sip
 from PyQt6.QtCore import QCoreApplication, QEvent, Qt, QTimer
@@ -34,7 +36,6 @@ def data(offset=0):
 
 def load(window, path='/synthetic/first.csv', processed=False, offset=0):
     values = data(offset)
-    window.data_processor.current_data = values
     window._apply_timeseries(path, values, {}, processed)
     return values
 
@@ -96,7 +97,7 @@ def test_replacement_marks_stale_without_refresh(window, monkeypatch, tmp_path, 
         assert ok
         window._apply_image(str(path), image_data, info)
     elif replacement == 'apply':
-        window._apply_processed_result([dict(operation='低通滤波', params={})], data(10), '')
+        window._apply_processed_result([dict(operation=ProcessingOp.LOW_PASS, params={})], data(10), '')
     else:
         load(window, '/synthetic/first.csv' if replacement == 'reload' else '/other.h5',
              processed=replacement == 'processed_file', offset=10)
@@ -194,7 +195,7 @@ def test_menu_structure_shortcuts_and_idempotence(window):
     assert entries['Save Results'].isEnabled()
     load(window)
     assert not entries['Save Results'].isEnabled()
-    window._apply_processed_result([dict(operation='低通滤波', params={})], data(1), '')
+    window._apply_processed_result([dict(operation=ProcessingOp.LOW_PASS, params={})], data(1), '')
     assert entries['Save Results'].isEnabled()
 
 
@@ -217,7 +218,7 @@ def test_spikes_three_states_synchronized(window, monkeypatch):
             load(window, path)
         else:
             window.current_file_path = None
-            window.visualizer.data = None
+            window.data_processor.replace_data(None)
             window._update_data_ui()
         assert window.spikes_button.text() == expected
         assert window.spikes_action.text() == expected
@@ -240,7 +241,7 @@ def test_empty_state_and_process_copy(window):
     load(window)
     assert window.center_stack.currentWidget() is window.visualizer
     window.current_file_path = None
-    window.visualizer.data = None
+    window.data_processor.replace_data(None)
     window._update_data_ui()
     assert window.center_stack.currentWidget() is window.empty_state
 
@@ -309,7 +310,7 @@ def test_psd_close_waits_for_worker_without_blocking(window, monkeypatch, close_
     monkeypatch.setattr(PSDWorker, 'run', run)
     load(window)
     dialog = open_tool(window, monkeypatch, 'psd')
-    dialog.set_data({'Current': np.linspace(0, 1, 4096)}, 1000, 'first.csv')
+    dialog.set_data(DataContext({'Current': np.linspace(0, 1, 4096)}, 1000, 'first.csv'))
     dialog._compute_timer.stop()
     dialog._start_compute()
     assert entered.wait(2)
@@ -376,7 +377,7 @@ def test_menu_roles_and_sidebar_actions(window):
 
 def test_stage_contract():
     from gui import APP_STAGE
-    assert APP_STAGE == 'B5'
+    assert APP_STAGE == 'B3'
 
 
 @pytest.mark.parametrize('name', ['core/oscilloscope_loader.py', 'utils/file_system_model.py',
@@ -629,7 +630,7 @@ def test_narrow_window_keeps_navigation_accessible(window):
 def test_histogram_single_fit_plot_on_switch(window, monkeypatch):
     from gui.main_window import HistogramDialog
     d = HistogramDialog(window)
-    d.set_data(data(), 4200)
+    d.set_data(DataContext(data(), 4200))
     plot = Mock(wraps=d.subplot3_canvas.plot_subplot3_histogram)
     monkeypatch.setattr(d.subplot3_canvas, 'plot_subplot3_histogram', plot)
     d.tab_widget.setCurrentIndex(1)
@@ -640,24 +641,24 @@ def test_histogram_and_state_preferences(window, monkeypatch, tmp_path):
     from gui.main_window import HistogramDialog
     monkeypatch.setenv('NPA_CONFIG_DIR', str(tmp_path))
     first = HistogramDialog(window)
-    first.set_data({'Current': data(4)['Current']}, 12345)
+    first.set_data(DataContext({'Current': data(4)['Current']}, 12345))
     c = first.histogram_control
     c.set_bins(75)
     for box in (c.log_x_check, c.log_y_check, c.kde_check):
         box.setChecked(True)
     first.open_state_label_dialog()
     state = first.state_label_dialog
-    assert state.sr_spin.value() == 12345
+    assert state.context.sampling_rate == 12345
     settings = dict(expected_dwell=3, jump_decay=3, min_dwell=.5, max_sigma_frac=.8, num_states=4)
     for name, value in settings.items():
         getattr(state, name + '_spin').setValue(value)
     state.reject()
     first.reject()
     second = HistogramDialog(window)
-    second.set_data({'Current': data(4)['Current']}, 9876)
+    second.set_data(DataContext({'Current': data(4)['Current']}, 9876))
     second.open_state_label_dialog()
     fresh = second.state_label_dialog
-    assert fresh.sr_spin.value() == 9876
+    assert fresh.context.sampling_rate == 9876
     assert {k: getattr(fresh, k + '_spin').value() for k in settings} == settings
     assert fresh.params_table.rowCount() == 4
     c = second.histogram_control
@@ -676,7 +677,7 @@ def test_histogram_directory_shared_with_state(window, monkeypatch, tmp_path):
     from gui.export_tools import export_directory
     monkeypatch.setenv('NPA_CONFIG_DIR', str(tmp_path))
     d = HistogramDialog(window)
-    d.set_data(data(), 10000)
+    d.set_data(DataContext(data(), 10000))
     folder = tmp_path / 'analysis.v2'
     folder.mkdir()
     monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a: ('', ''))
@@ -712,11 +713,14 @@ def test_snapshot_rate_and_channel_flow(window, monkeypatch):
     psd = open_tool(window, monkeypatch, 'psd')
     hist.file_channel_control.set_selected_channel('Current')
     np.testing.assert_array_equal(hist.plot_canvas.data, data()['Current'])
-    assert hist.plot_canvas.sampling_rate == psd._rate_spin.value() == 23500
+    assert hist.plot_canvas.sampling_rate == psd.context.sampling_rate == 23500
     hist.open_state_label_dialog()
-    rate = hist.state_label_dialog.sr_spin
-    assert rate.value() == 23500 and not rate.isReadOnly()
-    rate.setValue(32000)
+    from PyQt6.QtWidgets import QLabel
+    for tool in (hist.state_label_dialog, psd):
+        assert isinstance(tool.rate_label, QLabel)
+        assert '23500 Hz' in tool.rate_label.text()
+    window.viz_controls_tab.sampling_rate_input.setValue(32000)
+    assert hist.state_label_dialog.context.sampling_rate == 23500
     assert hist.plot_canvas.sampling_rate == 23500
 
 

@@ -98,10 +98,16 @@ def show_navigation_help(window):
     <p>LDA TDMS opens Spikes Workbench; other files open the legacy detector.
     With no file, the entry reads Spikes Detector and asks you to load data first.</p>
     <p>Load a time series in the main window before opening PSD, Curve Fit or Histogram.
-    Each tool takes a snapshot. Opening it again brings the existing window to the front.
-    When its title says “Data changed - reopen to refresh”, close and reopen the tool.
-    Do the same after changing the main sampling rate. PSD and State Label start with
-    the snapshot rate and let you edit it locally.</p>
+    Each tool takes a snapshot. Its selectors list all loaded signals and default to
+    channels visible in View. Choose the State Label channel and region in Histogram.
+    Opening it again brings the existing window to the front.
+    When data changes, choose Refresh to replace the current analysis or Dismiss to
+    keep working on the old snapshot. Kept spectra and pinned I-V curves survive
+    Refresh and are cleared when you close the tool. Comparisons use the current
+    axis units. For spectra with incompatible units, choose Normalize to peak
+    to compare shapes. Exports keep the original units.
+    To correct the sampling rate, change it in View and refresh the tool.
+    Analysis tools use the sampling rate from the main window snapshot.</p>
     <p>Histogram remembers bins, log scales and KDE. Log X (amplitude) and Log Y
     (count) apply only to Histogram Analysis. The Main View distribution stays linear.
     State Label remembers the HMM

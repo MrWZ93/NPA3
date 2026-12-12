@@ -2,6 +2,7 @@
 from types import SimpleNamespace as NS
 
 import numpy as np
+from core.data_context import DataContext
 import pytest
 from matplotlib.backend_bases import MouseEvent
 from PyQt6.QtCore import QEvent, QPointF, Qt
@@ -18,7 +19,7 @@ def app():
 def dialog(app):
     from gui.components.histogram.histogram_dialog import HistogramDialog
     d = HistogramDialog()
-    d.set_data({'Current (nA)': np.linspace(1, 9, 1000)}, 100)
+    d.set_data(DataContext({'Current (nA)': np.linspace(1, 9, 1000)}, 100))
     d.plot_canvas.add_cursor(4)
     d.plot_canvas.ax2.set(xlim=(0, 10), ylim=(0, 10))
     d.plot_canvas.draw()

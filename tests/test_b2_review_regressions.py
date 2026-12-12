@@ -2,6 +2,7 @@
 import os
 
 import numpy as np
+from core.data_context import DataContext
 import pytest
 from matplotlib.backend_bases import MouseEvent
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT
@@ -38,7 +39,7 @@ def undo(canvas, ax):
 def histogram(app):
     from gui.components.histogram.histogram_dialog import HistogramDialog
     dialog = HistogramDialog()
-    dialog.set_data({'Current (nA)': np.linspace(1, 9, 1000)}, 100)
+    dialog.set_data(DataContext({'Current (nA)': np.linspace(1, 9, 1000)}, 100))
     dialog.plot_canvas.draw()
     yield dialog
     dialog.close()
@@ -49,7 +50,7 @@ def psd(app, monkeypatch):
     from gui.components.psd_analyzer.psd_analyzer_dialog import PSDAnalyzerDialog
     dialog = PSDAnalyzerDialog()
     monkeypatch.setattr(dialog, '_schedule_compute', lambda: None)
-    dialog.set_data({'Current (nA)': np.linspace(1, 9, 1000)}, 100)
+    dialog.set_data(DataContext({'Current (nA)': np.linspace(1, 9, 1000)}, 100))
     dialog._result = dict(f=np.arange(101.), psd=np.linspace(1, 2, 101),
                           unit='nA', channel='Current (nA)', n_segments=1, time_range=(0, 10))
     dialog._redraw_psd()

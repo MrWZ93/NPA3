@@ -1151,3 +1151,13 @@ th {{ color: {UI['accent_text']}; background-color: {UI['accent_soft']}; }}
 tr.alt td {{ background-color: {UI['bg']}; }}
 code {{ color: {UI['accent_text']}; background-color: {UI['accent_soft']}; font-family: monospace; }}
 """
+
+CHANGE_BANNER_STYLE = f"""
+QFrame#dataChangeBanner {{
+    background: {COLORS['background']};
+    border: 1px solid {COLORS['border']};
+    border-left: 3px solid {COLORS['accent']};
+    border-radius: 4px;
+}}
+QFrame#dataChangeBanner QLabel {{ color: {COLORS['text']}; background: transparent; }}
+"""

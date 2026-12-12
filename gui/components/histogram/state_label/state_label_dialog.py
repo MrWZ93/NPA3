@@ -5,6 +5,7 @@ State Label Dialog - 直方图 HMM 状态标记与分析窗口
 从 Histogram 窗口左侧按钮触发，支持高斯拟合自动提取、采样率与滤波配置、HMM 状态解码与可视化
 """
 
+from gui.analysis_window import AnalysisSourceTitle
 from gui.export_tools import export_directory, remember_export_directory
 import os
 from utils.config_manager import ConfigManager
@@ -25,7 +26,7 @@ from .hmm_engine import HMMStateAnalyzer
 from .exporter import StateLabelExporter
 
 
-class StateLabelDialog(QDialog):
+class StateLabelDialog(AnalysisSourceTitle, QDialog):
     """Histogram State Label 分析窗口 - 支持高斯拟合自动导入、低通滤波与 HMM 解码"""
     
     def __init__(self, parent=None):
@@ -43,6 +44,8 @@ class StateLabelDialog(QDialog):
         self.param_source_str = "Auto-Guessed"
         
         self._init_ui()
+        self._source_title = self.windowTitle()
+        self.install_change_banner(lambda: self.parent_dialog.refresh_button.click())
         self._parameters = {
             'expected_dwell': self.expected_dwell_spin,
             'jump_decay': self.jump_decay_spin,
@@ -102,18 +105,12 @@ class StateLabelDialog(QDialog):
         layout.setSpacing(8)
         
         # A. 采样率设置组 (Sampling Rate)
-        proc_group = QGroupBox("Sampling Rate Settings")
+        proc_group = QGroupBox("Sampling Rate")
         proc_form = QFormLayout(proc_group)
         proc_form.setSpacing(6)
         
-        self.sr_spin = QDoubleSpinBox()
-        self.sr_spin.setRange(0.1, 10000000.0)
-        self.sr_spin.setDecimals(1)
-        self.sr_spin.setSingleStep(100.0)
-        self.sr_spin.setValue(1000.0)
-        self.sr_spin.setSuffix(" Hz")
-        self.sr_spin.setToolTip("Active sampling rate used for time and dwell duration calculations")
-        proc_form.addRow("Sampling Rate (fs):", self.sr_spin)
+        self.rate_label = QLabel()
+        proc_form.addRow(self.rate_label)
         
         layout.addWidget(proc_group)
         
@@ -242,11 +239,11 @@ class StateLabelDialog(QDialog):
         header_layout.setContentsMargins(10, 6, 10, 6)
         
         self.info_label = QLabel("Data Source: Not synchronized")
+        self.info_label.setWordWrap(True)
         self.info_label.setFont(QFont("Arial", 10, QFont.Weight.Bold))
         self.info_label.setStyleSheet(ANALYSIS_CSS["text"])
         
         header_layout.addWidget(self.info_label)
-        header_layout.addStretch(1)
         
         layout.addWidget(header_group)
         
@@ -504,7 +501,7 @@ class StateLabelDialog(QDialog):
             return
             
         # 获取采样率与高级算法参数
-        sr = self.sr_spin.value()
+        sr = self.context.sampling_rate
         exp_dwell = self.expected_dwell_spin.value()
         j_decay = self.jump_decay_spin.value()
         m_dwell = self.min_dwell_spin.value()
@@ -618,25 +615,23 @@ class StateLabelDialog(QDialog):
             
         self.stats_display.setHtml(html)
 
-    def sync_with_main_view(self, main_plot):
-        """同步并更新来自 Main View 的数据"""
-        self.main_plot = main_plot
-        self.sync_from_parent()
-
     def sync_from_parent(self):
-        """重新拉取父窗口 Main View 的数据并重绘，自动同步采样率与高斯拟合"""
-        target_plot = self.main_plot
-        if target_plot is None and self.parent_dialog is not None:
-            if hasattr(self.parent_dialog, 'plot_canvas'):
-                target_plot = self.parent_dialog.plot_canvas
-                self.main_plot = target_plot
-                
+        if self.parent_dialog is not None:
+            self.set_data(self.parent_dialog.context)
+
+    def set_data(self, context):
+        if getattr(self, "context", None) is not context:
+            self.plot_canvas.hmm_result = None
+            self.plot_canvas.state_params = []
+            self.stats_display.clear()
+        self.context = context
+        self.main_plot = target_plot = self.parent_dialog.plot_canvas
         if target_plot is not None and hasattr(target_plot, 'data') and target_plot.data is not None:
             self.plot_canvas.sync_with_main_plot(target_plot)
             
             # 自动同步采样率
-            sr = float(getattr(target_plot, 'sampling_rate', 1000.0))
-            self.sr_spin.setValue(sr)
+            sr = context.sampling_rate
+            self.rate_label.setText(context.rate_text)
             
             # 如果存在高斯拟合，自动导入高斯拟合；否则自动估计
             fits = self.get_gaussian_fits_from_parent()
@@ -645,18 +640,16 @@ class StateLabelDialog(QDialog):
             else:
                 self.auto_guess_parameters()
             
-            # 更新 Header 信息
-            f_name = getattr(target_plot, 'file_name', 'Current Main View') or 'Current Main View'
-            pts = len(target_plot.data)
-            h_min = getattr(target_plot, 'highlight_min', 0)
-            h_max = getattr(target_plot, 'highlight_max', pts)
-            t_min = h_min / sr
-            t_max = h_max / sr
-            self.info_label.setText(
-                f"File: {f_name} | SR: {sr:.0f} Hz | Total: {pts} pts | Highlighted: {t_min:.3f}s - {t_max:.3f}s"
-            )
+            self.update_source_label(target_plot.highlight_min / sr, target_plot.highlight_max / sr)
         else:
             self.info_label.setText("Data Source: No active Main View data available")
+
+    def update_source_label(self, start, end):
+        manager = self.parent_dialog.data_manager
+        self.info_label.setText(
+            f"{manager.context.source_name} · {len(self.parent_dialog.plot_canvas.data):,} pts\n"
+            f"Histogram · {manager.selected_channel} · {start:.6g}–{end:.6g}\u00a0s")
+        self.info_label.setToolTip("Change the channel and highlighted region in Histogram, then sync.")
 
     def _get_default_export_info(self):
         """获取当前加载数据文件所在的文件夹目录以及建议的导出文件夹名称"""
@@ -713,7 +706,7 @@ class StateLabelDialog(QDialog):
             )
             return
             
-        sr = self.sr_spin.value()
+        sr = self.context.sampling_rate
         time_axis = np.arange(len(h_data)) / sr
         
         # 1. 提取当前数据文件默认所在路径与建议的导出文件夹名称

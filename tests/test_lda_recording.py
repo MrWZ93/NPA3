@@ -3,6 +3,7 @@ import json
 import os
 
 import numpy as np
+from core.data_context import DataContext
 import pytest
 from nptdms import ChannelObject, RootObject, TdmsWriter
 
@@ -134,10 +135,12 @@ def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolate
     assert fig.axes[1].lines[0].get_marker() == "."
     np.testing.assert_equal(fig.axes[1].lines[0].get_xdata(), [.036, .074])
     plt.close(fig)
-    assert set(window._analysis_data()) == {I}
+    context = window.analysis_context()
+    assert set(context.visible_data) == {I}
+    assert set(context.data) == {V, I}
 
     fitter = SimpleFitterDialog(initial_folder=str(tmp_path))
-    fitter.set_data(viz.original_data)
+    fitter.set_data(DataContext(viz.original_data, viz.sampling_rate))
     assert (fitter._v_unit.currentText(), fitter._i_unit.currentText(), fitter._v_gain.value()) == ("mV", "pA", 1)
     assert fitter._voltage_data[0] == pytest.approx(.001)
     assert fitter._current_data[0] == pytest.approx(-.003)
@@ -157,7 +160,7 @@ def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolate
     wait_for_background(window)
     assert viz.visible_channels == ["Untitled/Voltage", "Untitled/Current"]
     assert not isinstance(viz.original_data, LdaRecording)
-    fitter.set_data(viz.original_data)
+    fitter.set_data(DataContext(viz.original_data, viz.sampling_rate))
     assert fitter._v_gain.value() == 10
     assert pt.param_widgets["voltage_gain"].value() == 10
     no_xe = write_recording(tmp_path / "without_stage.tdms", axes=())

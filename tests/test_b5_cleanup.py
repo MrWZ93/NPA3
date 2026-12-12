@@ -2,6 +2,7 @@
 from unittest.mock import Mock
 
 import numpy as np
+from core.data_context import DataContext
 import pytest
 from PyQt6.QtCore import QMimeData, QUrl
 from PyQt6.QtTest import QTest
@@ -96,7 +97,7 @@ def test_histogram_fits_survive_tab_round_trip(window):
     dialog = HistogramDialog(window)
     try:
         dialog.show()
-        dialog.set_data({'Current (nA)': np.random.default_rng(21).normal(0, .1, 4000)}, 1000)
+        dialog.set_data(DataContext({'Current (nA)': np.random.default_rng(21).normal(0, .1, 4000)}, 1000))
         QApplication.processEvents()
         QTest.qWait(100)
         fit = {'popt': np.array([100., 0., .1]),

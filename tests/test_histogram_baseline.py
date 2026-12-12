@@ -10,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import numpy as np
+from core.data_context import DataContext
 import pytest
 from PyQt6.QtWidgets import QApplication
 
@@ -98,7 +99,7 @@ def dialog(app):
     d = HistogramDialog()
     d.resize(1400, 900)
     d.show()
-    d.set_data({"Current (nA)": lv + 0.01 * rng.standard_normal(n) + 0.003}, fs)
+    d.set_data(DataContext({"Current (nA)": lv + 0.01 * rng.standard_normal(n) + 0.003}, fs))
     _pump(app)
     d.fs, d.n = fs, n
     yield d
@@ -188,7 +189,7 @@ def test_invert_negates_fixed_baseline_and_new_data_resets(app, dialog):
     d.histogram_control.invert_data_check.setChecked(False)
     _pump(app, 0.5)
     assert d.baseline.value == pytest.approx(0.01)
-    d.set_data({"Current (nA)": np.zeros(1000)}, 1000)
+    d.set_data(DataContext({"Current (nA)": np.zeros(1000)}, 1000))
     _pump(app)
     assert d.baseline.mode == 'auto'
 
@@ -359,7 +360,7 @@ def test_full_data_is_decimated(app, dialog):
     """长记录在 Full Data 中用 min-max 降采样绘制（超过 5 万点时），缩放/平移流畅"""
     from core.plot_decimation import DecimatedLine
     d = dialog
-    d.set_data({"Current (nA)": np.random.default_rng(0).standard_normal(300000)}, 50000)
+    d.set_data(DataContext({"Current (nA)": np.random.default_rng(0).standard_normal(300000)}, 50000))
     _pump(app)
     assert any(isinstance(l, DecimatedLine) for l in d.plot_canvas.ax1.get_lines())
 

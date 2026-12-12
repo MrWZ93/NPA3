@@ -17,7 +17,7 @@ from gui.styles import ANALYSIS_CSS
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QComboBox,
     QPushButton, QWidget, QSplitter, QMessageBox, QCheckBox, QFrame,
-    QDoubleSpinBox, QListWidget, QListWidgetItem
+    QListWidget, QListWidgetItem
 )
 from PyQt6.QtCore import Qt, QSize, QTimer
 from PyQt6.QtGui import QColor
@@ -28,12 +28,12 @@ from matplotlib.figure import Figure
 from gui.plot_interaction import bind_navigation
 from gui.analysis_window import AnalysisSourceTitle
 
+from core.figure_exporter import QUANTITY_SPECS, normalize_unit
 from core.plot_decimation import plot_line
 from utils.config_manager import ConfigManager
 from gui.styles import UI, MAIN_PLOT_GRID_COLOR, COMPARE_PALETTE, trace_color, dialog_style, GESTURE_HINT_STYLE
 
-from .psd_core import (WINDOWS, band_rms, default_nperseg, segment_count,
-                       unit_from_channel_name)
+from .psd_core import (WINDOWS, band_rms, default_nperseg, segment_count)
 from .psd_worker import (PSDWorker, export_psd_to_csv, export_psd_to_json,
                          export_psd_to_npy)
 
@@ -43,6 +43,24 @@ NPERSEG_CHOICES = [2 ** k for k in range(10, 23)]     # 1024 … 4194304 点
 KEPT_COLORS = list(COMPARE_PALETTE)
 SPAN_COLOR = "#f2b84b"
 _SETTINGS_KEY = "psd_settings"
+
+
+# Use the figure unit conventions without adding PSD-only units to its menus.
+_PSD_UNITS = {unit: (quantity, scale)
+              for quantity, spec in QUANTITY_SPECS.items()
+              for unit, scale in spec["units"].items()}
+_PSD_UNITS["fA"] = ("current", 1e-15)
+
+
+def _psd_factor(source, target):
+    """Scale power density, or return None when absolute levels cannot be compared."""
+    if source == target:  # Includes the legacy case of two unlabelled signals.
+        return 1.0
+    src = _PSD_UNITS.get(normalize_unit(source))
+    dst = _PSD_UNITS.get(normalize_unit(target))
+    if src is None or dst is None or src[0] != dst[0]:
+        return None
+    return (src[1] / dst[1]) ** 2
 
 
 def _style_axes(ax):
@@ -79,7 +97,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
 
     analysis_title = 'PSD Analyzer'
 
-    def __init__(self, parent=None, data=None, sampling_rate=None, title=None):
+    def __init__(self, parent=None, title=None):
         super().__init__(parent)
         self.set_source_name('No file loaded')
         if title:
@@ -88,10 +106,6 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         self._closing = False
         self.resize(1280, 800)
         self.setStyleSheet(dialog_style())
-
-        # 兼容主窗口的调用方式：构造时传入数据，再调用 initialize_with_direct_data()
-        self.direct_data = data
-        self.direct_sampling_rate = sampling_rate
 
         self._data = {}                 # {通道名: 一维数组}，始终是完整的原始数据
         self._source_name = "Current data"
@@ -119,7 +133,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
     # UI
     # ------------------------------------------------------------------
     def _build_ui(self):
-        root = QHBoxLayout(self)
+        root = QVBoxLayout(self)
         root.setContentsMargins(10, 10, 10, 10)
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
         splitter.setHandleWidth(9)
@@ -163,14 +177,11 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         form.addRow(self._source_lbl)
         self._channel_combo = QComboBox()
         form.addRow("Channel", self._channel_combo)
-        self._rate_spin = QDoubleSpinBox()
-        self._rate_spin.setRange(0.1, 1e9)
-        self._rate_spin.setDecimals(1)
-        self._rate_spin.setSuffix(" Hz")
-        self._rate_spin.setValue(50000.0)
-        self._rate_spin.setToolTip("The frequency axis scales with this value.\n"
-                                   "If it is wrong, every frequency in the spectrum is wrong by the same factor.")
-        form.addRow("Sampling rate", self._rate_spin)
+        self.channel_hint = QLabel()
+        self.channel_hint.setProperty("role", "hint")
+        form.addRow(self.channel_hint)
+        self.rate_label = QLabel()
+        form.addRow(self.rate_label)
         lay.addWidget(card)
 
         # ---- 谱估计设置 ----
@@ -248,7 +259,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         self._empty_comparison.setAlignment(Qt.AlignmentFlag.AlignCenter)
         comparison.addWidget(self._empty_comparison, 1)
         self._kept_list = QListWidget()
-        self._kept_list.setToolTip("Kept spectra are drawn on the same axes in absolute units.\n"
+        self._kept_list.setToolTip("Compatible spectra use the current axis units.\n"
                                    "Untick a curve to hide it.")
         self._kept_list.itemChanged.connect(lambda _: self._redraw_psd())
         comparison.addWidget(self._kept_list, 1)
@@ -275,7 +286,6 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
 
         # 信号
         self._channel_combo.currentIndexChanged.connect(lambda _: self._on_channel_changed())
-        self._rate_spin.valueChanged.connect(lambda _: self._on_rate_changed())
         self._res_combo.activated.connect(lambda _: self._on_resolution_chosen())
         for combo in (self._window_combo, self._overlap_combo, self._detrend_combo):
             combo.currentIndexChanged.connect(lambda _: self._on_compute_setting_changed())
@@ -338,6 +348,12 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         self._status_lbl.setProperty("role", "hint")
         head.addWidget(self._status_lbl)
         pl.addLayout(head)
+        self._unit_hint = QLabel("Some spectra are hidden due to incompatible units. Use Normalize to peak to compare shapes.")
+        self._unit_hint.setProperty("role", "hint")
+        self._unit_hint.setWordWrap(True)
+        self._unit_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._unit_hint.hide()
+        pl.addWidget(self._unit_hint)
         pl.addWidget(self._psd_canvas, 1)
         hint = QLabel("Shift+drag: select band | Right-drag: zoom | Double-click: reset")
         hint.setObjectName("psd_gesture_hint")
@@ -366,41 +382,39 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
     # ------------------------------------------------------------------
     # Data
     # ------------------------------------------------------------------
-    def initialize_with_direct_data(self):
-        """使用构造时传入的数据（主窗口当前数据）初始化"""
-        if self.direct_data is None:
-            return False
-        return self.set_data(self.direct_data, self.direct_sampling_rate, "Current data from main window")
-
-    def set_data(self, data, sampling_rate=None, source_name="Current data"):
-        channels = {}
-        if isinstance(data, dict):
-            for name, values in data.items():
-                if (isinstance(values, np.ndarray) and values.ndim == 1
-                        and values.dtype.kind in "iuf" and str(name).lower() != "time"):
-                    channels[str(name)] = values
-        elif isinstance(data, np.ndarray):
-            if data.ndim == 1:
-                channels["Channel 1"] = data
-            elif data.ndim == 2:
-                for i in range(data.shape[1]):
-                    channels[f"Channel {i + 1}"] = data[:, i]
+    def set_data(self, context):
+        channels = {str(k): v for k, v in context.data.items()
+                    if isinstance(v, np.ndarray) and v.ndim == 1 and v.dtype.kind in "iuf"}
         if not channels:
             return False
 
+        if self._data:
+            if self._worker is not None:
+                self._worker.cancel()
+            # Kept spectra belong to the window. Only the live result expires.
+            self._result = None
+            self._info_lbl.setText("—")
+            self._band_lbl.clear()
+            self._sync_comparison()
+            self._keep_btn.setEnabled(False)
+            self._export_btn.setEnabled(False)
+            self._status_lbl.clear()
+            self._redraw_psd()
+        self.context = context
+        source_name = context.source_name
         self._data = channels
         self._source_name = source_name
         self._time_range = None
         self._band = None
 
         self._loading = True
-        if sampling_rate and sampling_rate > 0:
-            self._rate_spin.setValue(float(sampling_rate))
+        self.rate_label.setText(context.rate_text)
         self._channel_combo.clear()
         self._channel_combo.addItems(list(channels.keys()))
         # 默认选电流通道（如果能从名字判断）
-        guess = next((i for i, c in enumerate(channels) if "curr" in c.lower()), 0)
-        self._channel_combo.setCurrentIndex(guess)
+        self.describe_channels(self._channel_combo)
+        choices = context.defaults(channels)
+        self._channel_combo.setCurrentText(next((c for c in choices if "curr" in c.lower()), choices[0]))
         self._loading = False
 
         self._source_lbl.setText(source_name)
@@ -415,7 +429,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         return trace_color(self._channel_combo.currentText())
 
     def _unit(self):
-        return unit_from_channel_name(self._channel_combo.currentText())
+        return self.context.channels[self._channel_combo.currentText()].unit
 
     def _analysis_slice(self):
         """当前要分析的数据（整段或所选时间段），返回 (数据, 起始下标, 结束下标)"""
@@ -425,7 +439,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         n = len(data)
         if self._time_range is None:
             return data, 0, n
-        fs = self._rate_spin.value()
+        fs = self.context.sampling_rate
         i0 = max(0, int(np.floor(self._time_range[0] * fs)))
         i1 = min(n, int(np.ceil(self._time_range[1] * fs)))
         if i1 - i0 < NPERSEG_CHOICES[0]:
@@ -438,15 +452,6 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
     def _on_channel_changed(self):
         if self._loading:
             return
-        self._band = None
-        self._plot_trace()
-        self._refresh_resolution_choices()
-        self._schedule_compute()
-
-    def _on_rate_changed(self):
-        if self._loading:
-            return
-        self._time_range = None      # 时间段是按旧采样率换算的，采样率变了就不再有效
         self._band = None
         self._plot_trace()
         self._refresh_resolution_choices()
@@ -477,7 +482,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         self._res_combo.clear()
         if data is not None:
             n = len(data)
-            fs = self._rate_spin.value()
+            fs = self.context.sampling_rate
             overlap = self._overlap_combo.currentData()
             usable = [c for c in NPERSEG_CHOICES if c <= n]
             for c in usable:
@@ -502,7 +507,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
                 self._trace_canvas, ax, self._on_time_span, previous=self._trace_span, color=SPAN_COLOR)
             self._trace_canvas.draw_idle()
             return
-        fs = self._rate_spin.value()
+        fs = self.context.sampling_rate
         plot_line(ax, data, sampling_rate=fs, linewidth=0.7, color=self._curve_color())
         ax.set_xlim(0, len(data) / fs)
         ax.margins(y=0.05)
@@ -529,7 +534,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
             except Exception:
                 pass
             self._range_patch = None
-        fs = self._rate_spin.value()
+        fs = self.context.sampling_rate
         if self._time_range is None:
             self._range_lbl.setText(f"Analyzing: whole trace  ({len(data) / fs:.4g} s, {len(data):,} points)")
         else:
@@ -543,7 +548,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         data = self._channel()
         if data is None:
             return
-        fs = self._rate_spin.value()
+        fs = self.context.sampling_rate
         t0, t1 = max(0.0, min(t0, t1)), min(len(data) / fs, max(t0, t1))
         if (t1 - t0) * fs < NPERSEG_CHOICES[0]:
             self._status_lbl.setText(f"Selection too short (needs at least {NPERSEG_CHOICES[0]} points)")
@@ -586,7 +591,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
                     f"(needs at least {NPERSEG_CHOICES[0]}).</span>")
             self._redraw_psd(keep_message=data is not None)
             return
-        fs = self._rate_spin.value()
+        fs = self.context.sampling_rate
         job = {
             "channel": self._channel_combo.currentText(),
             "unit": self._unit(),
@@ -602,7 +607,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         self._status_lbl.setText("Computing…")
         self._worker = PSDWorker(data, fs, int(nperseg), WINDOWS[job["window"]],
                                  job["overlap"], self._detrend_combo.currentData(), job=job)
-        self._worker.progress.connect(lambda p: self._status_lbl.setText(f"Computing… {p}%"))
+        self._worker.progress.connect(self._on_progress)
         self._worker.finished_ok.connect(self._on_computed)
         self._worker.error.connect(self._on_error)
         self._worker.finished.connect(self._on_worker_done)
@@ -616,7 +621,17 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
             self._rerun = False
             self._schedule_compute()
 
+    def _current_job(self):
+        return self._worker is not None and self.sender() is self._worker and not self._worker._cancel
+
+    def _on_progress(self, progress):
+        if self._current_job():
+            self._status_lbl.setText(f"Computing… {progress}%")
+
     def _on_computed(self, result):
+        # A queued completion can arrive after a refresh cancelled the old job.
+        if not self._current_job():
+            return
         frequencies, psd, n_segments, job = result
         self._result = {"f": frequencies, "psd": psd, "n_segments": n_segments, **job}
         self._status_lbl.setText("")
@@ -625,6 +640,8 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         self._redraw_psd()
 
     def _on_error(self, message):
+        if not self._current_job():
+            return
         self._result = None
         self._status_lbl.setText("")
         self._info_lbl.setText(f"<span style='color:#b3372f'>Could not compute: {message}</span>")
@@ -651,20 +668,46 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
             return "PSD (dB re peak)" if normalized else f"PSD (dB re 1 {density})"
         return "PSD (normalized to peak)" if normalized else f"PSD ({density})"
 
-    def _visible_kept(self):
-        curves = []
+    def _comparison_curves(self):
+        """Use the first checked spectrum as the reference while a new job is pending."""
+        unit = self._result["unit"] if self._result is not None else None
+        entries = []
         for row in range(self._kept_list.count()):
             item = self._kept_list.item(row)
-            if item.checkState() == Qt.CheckState.Checked:
-                curves.append(item.data(Qt.ItemDataRole.UserRole))
-        return curves
+            curve = item.data(Qt.ItemDataRole.UserRole)
+            checked = item.checkState() == Qt.CheckState.Checked
+            if unit is None and checked:  # An empty unit is itself a valid reference.
+                unit = curve["unit"]
+            entries.append((item, curve, checked))
+        normalized = self._normalize_check.isChecked()
+        curves = []
+        hidden = False
+        # Changing the foreground or tooltip also emits itemChanged.
+        blocked = self._kept_list.blockSignals(True)
+        try:
+            for item, curve, show in entries:
+                source = curve["unit"]
+                factor = 1.0 if normalized or unit is None else _psd_factor(source, unit)
+                tooltip = curve["name"]
+                if factor is None:
+                    hidden = hidden or show
+                    tooltip += (f"\nCannot compare {source or 'unspecified units'} with "
+                                f"{unit or 'unspecified units'}. Use Normalize to peak to compare shapes.")
+                elif show:
+                    curves.append((curve, factor))
+                item.setForeground(QColor(UI["muted"] if factor is None else curve["color"]))
+                item.setToolTip(tooltip)
+        finally:
+            self._kept_list.blockSignals(blocked)
+        self._unit_hint.setVisible(hidden)
+        return unit, curves
 
     def _redraw_psd(self, keep_message=False):
         ax = self._psd_ax
         ax.clear()
         _style_axes(ax)
         result = self._result
-        kept = self._visible_kept()
+        unit, kept = self._comparison_curves()
 
         if result is None and not kept:
             ax.text(0.5, 0.5, "No spectrum", ha="center", va="center",
@@ -678,10 +721,10 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
 
         log_x = self._logx_check.isChecked()
 
-        unit = result["unit"] if result else (kept[0]["unit"] if kept else "")
-        for k, curve in enumerate(kept):
-            # 跳过 0 Hz（直流）点：去均值后没有意义，对数频率轴上也画不出来
-            ax.plot(curve["f"][1:], self._display_values(curve["psd"])[1:],
+        for curve, factor in kept:
+            # Convert before dB. Keep native power untouched for future axes and exports.
+            power = curve["psd"] if factor == 1.0 else curve["psd"] * factor
+            ax.plot(curve["f"][1:], self._display_values(power)[1:],
                     color=curve["color"], linewidth=0.9, alpha=0.9, label=curve["name"])
         if result is not None:
             ax.plot(result["f"][1:], self._display_values(result["psd"])[1:],

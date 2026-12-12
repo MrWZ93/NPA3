@@ -8,7 +8,7 @@ Histogram Dialog - 重构版直方图分析对话框
 import os
 from gui.analysis_window import AnalysisSourceTitle
 from utils.config_manager import ConfigManager
-from PyQt6.QtWidgets import QDialog, QVBoxLayout, QMessageBox
+from PyQt6.QtWidgets import QLabel, QDialog, QVBoxLayout, QMessageBox
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QIcon
 
@@ -63,7 +63,7 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
     def _initialize_components(self):
         """初始化核心组件"""
         # 数据管理
-        self.data_manager = HistogramDataManager(self)
+        self.data_manager = HistogramDataManager()
         self.shared_fit_data = FitDataManager()
         
         # 台阶分析的基线 I₀（拟合变化或基线设置变化时刷新 Δμ、标签和标记）
@@ -89,6 +89,10 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
         # 使用UI构建器创建界面
         self.ui_builder = HistogramUIBuilder(self)
         self.main_splitter = self.ui_builder.build_main_layout()
+        self.rate_label = QLabel()
+        self.channel_hint = QLabel()
+        self.file_channel_control.main_layout.addWidget(self.channel_hint)
+        self.file_channel_control.main_layout.addWidget(self.rate_label)
         
         
         # 设置画布的共享拟合数据
@@ -136,21 +140,43 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
     
     # ================ 核心业务方法 ================
     
-    def set_data(self, data, sampling_rate=None):
+    def mark_data_stale(self, can_refresh=True):
+        super().mark_data_stale(can_refresh)
+        state = getattr(self, "state_label_dialog", None)
+        if state is not None:
+            state.mark_data_stale(can_refresh)
+
+    def set_data(self, context):
         """设置数据（外部调用接口）"""
         self._reset_baseline()
         if self.shared_fit_data.has_fits():
             self._clear_shared_fits_on_data_change()
-        self.data_manager.set_data(data, sampling_rate)
+        refreshing = self.data_manager.context is not None
+        if refreshing:
+            self.clear_cursors()
+        self.context = context
+        self.set_source_name(context.source_name)
+        self.rate_label.setText(context.rate_text)
+        self.data_manager.set_data(context)
         
         channels = self.data_manager.get_channels()
         self.file_channel_control.blockSignals(True)
         self.file_channel_control.update_channels(channels)
-        self.file_channel_control.blockSignals(False)
-        
         if channels:
-            self.controller._update_plot(channels[0])
+            self.describe_channels(self.file_channel_control.channel_combo)
+            selected = context.defaults(channels)[0]
+            self.file_channel_control.set_selected_channel(selected)
+        self.file_channel_control.blockSignals(False)
+
+        if channels:
+            self.controller._update_plot(selected)
         
+        if refreshing:
+            self._update_subplot3_histogram()
+            state = getattr(self, "state_label_dialog", None)
+            if state is not None:
+                state.set_data(context)
+                state.clear_stale()
         self.status_bar.showMessage("Data loaded successfully")
     
     def get_current_canvas(self):
@@ -745,19 +771,14 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
 
     def open_state_label_dialog(self):
         """打开 State Label 分析窗口 - 聚焦 Highlighted Region 专区"""
-        if hasattr(self, 'state_label_dialog') and self.state_label_dialog is not None:
-            if hasattr(self, 'plot_canvas') and self.plot_canvas is not None:
-                self.state_label_dialog.sync_with_main_view(self.plot_canvas)
-            self.state_label_dialog.show()
-            self.state_label_dialog.raise_()
-            self.state_label_dialog.activateWindow()
-        else:
+        if getattr(self, "state_label_dialog", None) is None:
             self.state_label_dialog = StateLabelDialog(self)
-            if hasattr(self, 'plot_canvas') and self.plot_canvas is not None:
-                self.state_label_dialog.sync_with_main_view(self.plot_canvas)
-            self.state_label_dialog.show()
-            self.state_label_dialog.raise_()
-            self.state_label_dialog.activateWindow()
+            if self.stale:
+                self.state_label_dialog.mark_data_stale(self.refresh_button.isEnabled())
+        self.state_label_dialog.set_data(self.context)
+        self.state_label_dialog.show()
+        self.state_label_dialog.raise_()
+        self.state_label_dialog.activateWindow()
 
     # ================ 基线 I₀ ================
     
@@ -778,6 +799,9 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
         data = self.plot_canvas.data
         total = (len(data) - 1) / self.plot_canvas.sampling_rate if data is not None and len(data) else None
         self.histogram_control.set_region_times(t0, t1, total)
+        state = getattr(self, "state_label_dialog", None)
+        if state is not None:
+            state.update_source_label(t0, t1)
     
     def _schedule_baseline_refresh(self):
         if not self._baseline_refresh_pending:

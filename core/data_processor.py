@@ -12,6 +12,7 @@ import h5py
 from datetime import datetime
 from scipy import signal
 import traceback
+from core.processing_ops import ProcessingOp
 from core.lda_recording import H5_SCHEMA, SCHEMA, LdaRecording, read_lda_tdms
 
 # 导入示波器CSV文件加载模块
@@ -58,8 +59,13 @@ class DataProcessorBase:
         if sampling_rate <= 0:
             return False, "Invalid sampling rate"
         
+        try:
+            operation = ProcessingOp(operation)
+        except ValueError:
+            return False, f"Unknown operation: {operation}"
+
         # 验证具体操作的参数
-        if operation == "裁切":
+        if operation == ProcessingOp.TRIM:
             start_time = params.get("start_time", 0)
             end_time = params.get("end_time", 10)
             if start_time >= end_time:
@@ -67,7 +73,7 @@ class DataProcessorBase:
             if start_time < 0 or end_time < 0:
                 return False, "Time values must be non-negative"
         
-        elif operation in ["低通滤波", "高通滤波"]:
+        elif operation in (ProcessingOp.LOW_PASS, ProcessingOp.HIGH_PASS):
             cutoff_hz = params.get("cutoff_hz", 1000)
             nyquist = sampling_rate / 2
             if cutoff_hz <= 0:
@@ -75,7 +81,7 @@ class DataProcessorBase:
             if cutoff_hz >= nyquist:
                 return False, f"Cutoff frequency must be less than Nyquist frequency ({nyquist} Hz)"
         
-        elif operation in ["Combo_Filter", "组合滤波"]:
+        elif operation == ProcessingOp.COMBO:
             if params.get("apply_lowpass", True):
                 cutoff_hz = params.get("cutoff_hz", 10000)
                 nyquist = sampling_rate / 2
@@ -84,12 +90,12 @@ class DataProcessorBase:
                 if cutoff_hz >= nyquist:
                     return False, f"Cutoff frequency must be less than Nyquist frequency ({nyquist} Hz)"
         
-        elif operation in ["Harmonic_Fit", "工频谐波拟合"]:
+        elif operation == ProcessingOp.HARMONIC_FIT:
             base_freq = params.get("power_frequency", 60)
             if base_freq <= 0:
                 return False, "Power frequency must be positive"
         
-        elif operation == "基线校正":
+        elif operation == ProcessingOp.BASELINE:
             fit_start = params.get("fit_start_time", 0)
             fit_end = params.get("fit_end_time", 6)
             if fit_start >= fit_end:
@@ -1180,7 +1186,7 @@ def _limit_loaded_channels(data_dict, max_data_channels, time_keys=None):
 class FileDataProcessor:
     """文件数据处理类 - 重构版本"""
     def __init__(self):
-        self.current_data = None
+        self.replace_data(None)
         self.file_info = {}
         self.file_path = None
         self.file_type = None
@@ -1199,6 +1205,13 @@ class FileDataProcessor:
         # 设置采样率
         self._update_processors_sampling_rate()
     
+    def replace_data(self, data):
+        """Publish a recording or a completed replay. None clears the current recording."""
+        self._current_data = data
+
+    # Keep direct assignment compatible with standalone processor callers.
+    current_data = property(lambda self: self._current_data, replace_data)
+
     def _update_processors_sampling_rate(self):
         """更新所有处理器的采样率"""
         processors = [self.trim_processor, self.filter_processor, 
@@ -1234,7 +1247,7 @@ class FileDataProcessor:
     
     def _load_tdms(self, file_path, max_data_channels=None):
         """加载TDMS文件（默认仅读取 Time 与前 max_data_channels 个数据通道）"""
-        self.current_data = {}
+        self.replace_data({})
         increments = []
         total_channels = 0
         total_data_channels = 0
@@ -1244,7 +1257,7 @@ class FileDataProcessor:
         with nptdms.TdmsFile.open(file_path) as tdms_file:
             if tdms_file.properties.get("schema") == SCHEMA:
                 recording, rate, info = read_lda_tdms(tdms_file, max_data_channels)
-                self.current_data = recording
+                self.replace_data(recording)
                 self.sampling_rate = rate
                 self._update_processors_sampling_rate()
                 self.file_info = {
@@ -1320,13 +1333,14 @@ class FileDataProcessor:
                     self._update_processors_sampling_rate()
                     self.file_info["Sampling Rate"] = f"{rate:.10g} Hz"
             if h5file.attrs.get("npa_schema") == H5_SCHEMA:
-                self.current_data, total = LdaRecording.from_h5(h5file, max_data_channels)
+                recording, total = LdaRecording.from_h5(h5file, max_data_channels)
+                self.replace_data(recording)
                 self.file_info.update({"Schema": H5_SCHEMA, "Channels": total,
                                        "XE observations": len(self.current_data.elapsed)})
                 return
             
             # 加载主要数据集
-            self.current_data = {}
+            self.replace_data({})
             total_data_channels = 0
             loaded_data_channels = 0
             
@@ -1373,7 +1387,7 @@ class FileDataProcessor:
         }
         
         # 加载数据
-        self.current_data = {}
+        self.replace_data({})
         count = abf.channelCount if max_data_channels is None else min(abf.channelCount, max_data_channels)
         for i in range(count):
             abf.setSweep(sweepNumber=0, channel=i)
@@ -1428,7 +1442,7 @@ class FileDataProcessor:
                             limited_data, kept_data, total_data = _limit_loaded_channels(
                                 data_dict, max_data_channels
                             )
-                            self.current_data = limited_data
+                            self.replace_data(limited_data)
                             self.file_info = file_info
                             if kept_data < total_data:
                                 self.file_info["Loaded Channels"] = (
@@ -1588,7 +1602,7 @@ class FileDataProcessor:
                     time_cols.append(col)
             
             # 构建数据字典
-            self.current_data = {}
+            self.replace_data({})
             
             # 如果有时间相关列，尝试使用第一个作为时间轴
             time_column_used = None
@@ -1651,7 +1665,7 @@ class FileDataProcessor:
             }
             
             # 错误情况下的示例数据
-            self.current_data = {"Error": np.zeros(100)}
+            self.replace_data({"Error": np.zeros(100)})
             
             # 打印堆栈跟踪信息以便调试
             traceback.print_exc()
@@ -1680,8 +1694,9 @@ class FileDataProcessor:
             if not is_valid:
                 return False, None, error_msg
             
+            operation = ProcessingOp(operation)
             # 根据操作类型调用相应的处理器
-            if operation == "裁切":
+            if operation == ProcessingOp.TRIM:
                 if isinstance(self.current_data, LdaRecording):
                     if params.get("trim_mode", "positive") == "positive" or params.get("negative_strategy") == "delete_shift":
                         result = self.current_data.trim(params, params["sampling_rate"])
@@ -1690,28 +1705,28 @@ class FileDataProcessor:
                 processed_data = self.trim_processor.process(self.current_data, params, current_time_axis)
                 # 移除自动添加时间轴的逻辑，保持原有通道结构
             
-            elif operation == "低通滤波":
+            elif operation == ProcessingOp.LOW_PASS:
                 processed_data = self.filter_processor.process_lowpass(self.current_data, params, current_time_axis)
             
-            elif operation == "高通滤波":
+            elif operation == ProcessingOp.HIGH_PASS:
                 processed_data = self.filter_processor.process_highpass(self.current_data, params, current_time_axis)
             
-            elif operation in ["Combo_Filter", "组合滤波"]:
+            elif operation == ProcessingOp.COMBO:
                 processed_data = self.combo_processor.process(self.current_data, params, current_time_axis)
 
-            elif operation in ["Harmonic_Fit", "工频谐波拟合"]:
+            elif operation == ProcessingOp.HARMONIC_FIT:
                 processed_data = self.harmonic_processor.process_harmonic_fit(self.current_data, params, current_time_axis)
 
-            elif operation == "AC_Notch_Filter":
+            elif operation == ProcessingOp.AC_NOTCH:
                 processed_data = self.notch_processor.process_ac_notch(self.current_data, params, current_time_axis)
             
-            elif operation in ["陷波滤波", "交流电去噪"]:
+            elif operation == ProcessingOp.NOTCH:
                 processed_data = self.notch_processor.process_notch(self.current_data, params, current_time_axis)
             
-            elif operation == "基线校正":
+            elif operation == ProcessingOp.BASELINE:
                 processed_data = self.baseline_processor.process(self.current_data, params, current_time_axis)
             
-            elif operation == "Conductance":
+            elif operation == ProcessingOp.CONDUCTANCE:
                 processed_data = self.conductance_processor.process(self.current_data, params, current_time_axis)
             
             else:
@@ -1747,13 +1762,13 @@ class FileDataProcessor:
     
     def _build_success_message(self, operation, params, processed_data):
         """构建成功处理的消息"""
-        if operation == "Conductance":
+        if operation == ProcessingOp.CONDUCTANCE:
             return f"Conductance channel added: {getattr(self.conductance_processor, 'last_info', '')}"
-        if operation in ["Combo_Filter", "组合滤波"]:
+        if operation == ProcessingOp.COMBO:
             return "Combo filter applied successfully (Harmonic fit + Zero-phase low-pass)"
-        elif operation in ["Harmonic_Fit", "工频谐波拟合"]:
+        elif operation == ProcessingOp.HARMONIC_FIT:
             return "Harmonic fit hum removal applied successfully"
-        elif operation == "裁切":
+        elif operation == ProcessingOp.TRIM:
             trim_mode = params.get("trim_mode", "positive")
             
             # 计算处理后数据长度

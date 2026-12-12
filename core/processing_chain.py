@@ -1,8 +1,9 @@
-"""Replay JSON-compatible processing definitions with the existing DSP dispatcher."""
+"""Replay enum steps or legacy v1 definitions with the same DSP dispatcher."""
 from copy import copy
 
 import numpy as np
 
+from core.processing_ops import ProcessingOp
 from core.data_processor import FileDataProcessor
 
 
@@ -35,16 +36,16 @@ def run_chain(source, steps, sampling_rate):
     message = "Source restored"
     for index, step in enumerate(steps, 1):
         try:
-            operation = step["operation"]
+            operation = ProcessingOp(step["operation"])
             params = dict(step["params"])
             rate = params.setdefault("sampling_rate", sampling_rate)
             if "channel" in params:
                 _check_channel(data, params["channel"])
             # Conductance validates its own current and active voltage inputs.
-            processor.current_data = data
+            processor.replace_data(data)
             processor.sampling_rate = rate
             processor._update_processors_sampling_rate()
-            axis = _time_axis(data, rate) if operation in ("裁切", "基线校正") else None
+            axis = _time_axis(data, rate) if operation in (ProcessingOp.TRIM, ProcessingOp.BASELINE) else None
             ok, data, message = processor.process_data(operation, params, axis)
             if not ok:
                 raise ValueError(message)

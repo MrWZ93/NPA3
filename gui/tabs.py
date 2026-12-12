@@ -5,6 +5,7 @@
 """
 
 import numpy as np
+from core.processing_ops import ProcessingOp
 from core.lda_recording import LdaRecording, channel_unit
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, 
                             QPushButton, QLabel, QMessageBox, QGroupBox,
@@ -517,13 +518,13 @@ class ProcessingTab(QWidget):
         while self.params_layout.rowCount():
             self.params_layout.removeRow(0)
         self.param_widgets = {}
-        generic = self.current_operation != "Conductance"
+        generic = self.current_operation != ProcessingOp.CONDUCTANCE
         self.channel_label.setVisible(generic)
         self.channel_combo.setVisible(generic)
         self.preview_button.setEnabled(generic)
 
         # 根据操作类型添加相应参数控件
-        if self.current_operation == "裁切":  # Trim
+        if self.current_operation == ProcessingOp.TRIM:  # Trim
             # 添加时间范围说明标签
             time_range_label = QLabel("Keep and Delete & Shift apply to all channels.")
             time_range_label.setProperty("role", "hint")
@@ -597,7 +598,7 @@ class ProcessingTab(QWidget):
             end_spin.valueChanged.connect(self._update_trim_duration)
             self._update_trim_duration()  # Initialize display
             
-        elif self.current_operation in ["低通滤波", "高通滤波"]:  # Filters
+        elif self.current_operation in (ProcessingOp.LOW_PASS, ProcessingOp.HIGH_PASS):  # Filters
             cutoff_spin = QDoubleSpinBox()
             cutoff_spin.setRange(0.1, 100000)  # Wide range in Hz
             cutoff_spin.setValue(1000)  # Default to 1000 Hz
@@ -610,7 +611,7 @@ class ProcessingTab(QWidget):
             self.param_widgets["cutoff_hz"] = cutoff_spin
         
         # Add AC Notch Filter parameter setup
-        elif self.current_operation == "AC_Notch_Filter":  # AC Notch Filter
+        elif self.current_operation == ProcessingOp.AC_NOTCH:  # AC Notch Filter
             # Add description label
             ac_desc_label = QLabel("Remove AC power line interference and harmonics")
             ac_desc_label.setProperty("role", "hint")
@@ -654,10 +655,10 @@ class ProcessingTab(QWidget):
             self.param_widgets["max_harmonic"] = max_harmonic_spin
             
         # Add Combo Filter (60Hz Harmonics + 10kHz Low-pass) parameter setup
-        elif self.current_operation == "Conductance":
+        elif self.current_operation == ProcessingOp.CONDUCTANCE:
             self._build_conductance_params()
         
-        elif self.current_operation == "Combo_Filter":
+        elif self.current_operation == ProcessingOp.COMBO:
             # --- Harmonic Hum Removal Section ---
             apply_hum_check = QCheckBox("Fit harmonics")
             apply_hum_check.setChecked(True)
@@ -712,7 +713,7 @@ class ProcessingTab(QWidget):
             self.params_layout.addRow("Filter Order:", order_spin)
             self.param_widgets["filter_order"] = order_spin
             
-        elif self.current_operation == "基线校正":  # Baseline Correction
+        elif self.current_operation == ProcessingOp.BASELINE:  # Baseline Correction
             # 添加基线校正说明标签
             baseline_desc_label = QLabel("Select initial stable period for baseline fitting (relative time from start)")
             baseline_desc_label.setProperty("role", "hint")
@@ -882,7 +883,7 @@ class ProcessingTab(QWidget):
         数据的通道变了（打开了另一个文件、或处理后多了通道）时调用。
         只有 Conductance 的参数依赖通道列表，需要重建；保留用户当前的选择。
         """
-        if self.current_operation != "Conductance" or "current_channel" not in self.param_widgets:
+        if self.current_operation != ProcessingOp.CONDUCTANCE or "current_channel" not in self.param_widgets:
             return
         self._remember_conductance_settings()
         self.on_operation_changed(self.operation_selector.checkedId())
@@ -1149,7 +1150,7 @@ class ProcessingTab(QWidget):
             else:
                 params[key] = widget.value()
         
-        if self.current_operation == "Conductance":
+        if self.current_operation == ProcessingOp.CONDUCTANCE:
             return self._conductance_parameters(params)
         
         # 添加通道选择参数
@@ -1181,7 +1182,7 @@ class ProcessingTab(QWidget):
             return
         
         # 检查当前操作是否是 Trim
-        if self.current_operation != "裁切":
+        if self.current_operation != ProcessingOp.TRIM:
             QMessageBox.warning(
                 self, 
                 "Error", 

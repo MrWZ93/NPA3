@@ -26,7 +26,7 @@ class DataVisualizer(FigureCanvas):
     # 定义频道列表更新信号
     channels_updated = pyqtSignal(list)
     
-    def __init__(self, parent=None, width=8, height=6, dpi=100):
+    def __init__(self, parent=None, width=8, height=6, dpi=100, *, data_source=None):
         self.fig = Figure(figsize=(width, height), dpi=dpi)
         self.axes = []  # Will hold multiple axes for subplots
         
@@ -38,14 +38,13 @@ class DataVisualizer(FigureCanvas):
         self.fig.canvas.mpl_connect('button_release_event', self.on_button_release)
         
         self.fig.tight_layout()
-        self.data = None
-        self.processed_data = None
+        self._data_source = data_source
+        self._standalone_data = None
         self.subplot_heights = {}  # Store custom heights for subplots
         self.sampling_rate = 1.0  # Default sampling rate
         self.sync_mode = True  # Default to synchronized X-axis
         self.current_title = "Data"  # Store the current title
         self.visible_channels = []  # 存储需要显示的通道
-        self.original_data = None  # 存储原始数据，以便过滤显示通道
         self.current_time_axis = None  # 存储当前显示的时间轴，供trim操作使用
         # 大数据量时使用 min-max 降采样绘图（只影响显示，self.data 始终是完整数据）。
         # 设为 False 可恢复为全量绘制。
@@ -202,6 +201,40 @@ class DataVisualizer(FigureCanvas):
             if not self.auto_y_enabled and ylim is not None:
                 ax.set_ylim(ylim)
 
+    @property
+    def data(self):
+        """Current recording. Only standalone canvases keep a local reference."""
+        return self._data_source() if self._data_source is not None else self._standalone_data
+
+    original_data = data
+
+    @property
+    def visible_data(self):
+        """Projection for figure export and legacy tools, never the source of a replay."""
+        return self._project_channels(self.data)[0]
+
+    def _project_channels(self, data):
+        if not self.visible_channels:
+            return data, None
+        if isinstance(data, dict):
+            available = {**data, **data.positions} if isinstance(data, LdaRecording) else data
+            shown = {k: v for k, v in available.items()
+                     if k in self.visible_channels or k.lower() == "time"}
+            if data and all(k.lower() == "time" for k in shown):
+                first = next((k for k in data if k.lower() != "time"), next(iter(data)))
+                shown[first] = data[first]
+                if first not in self.visible_channels:
+                    self.visible_channels.append(first)
+            return shown, None
+        if isinstance(data, np.ndarray) and data.ndim == 2:
+            columns = {f"Channel {i+1}": i for i in range(data.shape[1])}
+            indices = [columns[ch] for ch in self.visible_channels if ch in columns]
+            if not indices and columns:
+                indices = [0]
+                self.visible_channels = ["Channel 1"]
+            return data[:, indices], indices
+        return data, None
+
     def plot_data(self, data, title="Data", xlabel="Time (s)", ylabel="Value", sampling_rate=None,
                   channels_to_plot=None, *, preserve_view=False):
         """绘制数据 - 使用美化样式"""
@@ -223,9 +256,8 @@ class DataVisualizer(FigureCanvas):
         plt.rcParams['axes.prop_cycle'] = plt.cycler(color=PLOT_COLORS)
         self.fig.patch.set_facecolor(UI["surface"])
         
-        # **重要修复**: 强制更新存储的数据为处理后的数据
-        self.data = data
-        self.original_data = data
+        if self._data_source is None:
+            self._standalone_data = data
         positions = data.positions if isinstance(data, LdaRecording) else {}
         if isinstance(data, LdaRecording):
             self.current_time_axis = data["Time"]
@@ -246,47 +278,7 @@ class DataVisualizer(FigureCanvas):
             elif isinstance(data, np.ndarray) and data.ndim == 1:
                 self.visible_channels = ["Data"]
         
-        # 根据选择的通道过滤数据
-        channel_indices = None
-        if isinstance(data, dict) and self.visible_channels:
-            available = {**data, **positions} if positions else data
-            filtered_data = {k: v for k, v in available.items() if k in self.visible_channels or k.lower() == "time"}
-            # 如果filtered_data为空(除了可能的Time通道)，至少保留一个通道
-            if all(k.lower() == "time" for k in filtered_data.keys()) and data:
-                # 如果只有Time通道，添加一个非Time通道
-                for key in data:
-                    if key.lower() != "time":
-                        filtered_data[key] = data[key]
-                        if key not in self.visible_channels:
-                            self.visible_channels.append(key)
-                        break
-            # 如果完全没有通道，添加第一个通道
-            if not filtered_data and data:
-                first_key = next(iter(data))
-                filtered_data = {first_key: data[first_key]}
-                self.visible_channels = [first_key]
-            # **重要修复**: 更新data为过滤后的数据
-            self.data = filtered_data
-        elif isinstance(data, np.ndarray) and data.ndim == 2 and self.visible_channels:
-            # 对于二维数组，根据通道名称筛选列
-            channel_indices = []
-            for ch in self.visible_channels:
-                if ch.startswith("Channel "):
-                    try:
-                        idx = int(ch.split(" ")[1]) - 1
-                        if 0 <= idx < data.shape[1]:
-                            channel_indices.append(idx)
-                    except ValueError:
-                        pass
-            
-            # 如果没有有效的通道索引，至少保留第一个通道
-            if not channel_indices and data.shape[1] > 0:
-                channel_indices = [0]
-                self.visible_channels = [f"Channel 1"]
-            
-            # **重要修复**: 更新data为过滤后的数据
-            self.data = data[:, channel_indices] if channel_indices else data[:, :1]
-        
+        display, channel_indices = self._project_channels(data)
         self.current_title = title  # Store the title
         self.fig.clear()
         self.axes = []
@@ -303,10 +295,10 @@ class DataVisualizer(FigureCanvas):
         if sampling_rate is not None and sampling_rate > 0:
             self.sampling_rate = sampling_rate
         
-        if self.data is not None:
-            if isinstance(self.data, dict):
+        if display is not None:
+            if isinstance(display, dict):
                 # 处理多通道数据 - Create a subplot for each channel
-                channels = list(self.data.keys())
+                channels = list(display.keys())
                 
                 # 如果有Time通道，将其作为X轴数据而不是独立的通道
                 time_data = None
@@ -315,7 +307,7 @@ class DataVisualizer(FigureCanvas):
                 for ch in channels:
                     if ch.lower() == "time":
                         # 提取时间数据
-                        time_data = self.data[ch]
+                        time_data = display[ch]
                     else:
                         plot_channels.append(ch)
                 
@@ -327,7 +319,7 @@ class DataVisualizer(FigureCanvas):
                 num_channels = len(plot_channels)
                 
                 # 发出通道更新信号
-                if isinstance(self.original_data, dict):
+                if isinstance(data, dict):
                     all_channels = [*data, *positions]
                     if isinstance(data, LdaRecording):
                         all_channels.remove("Time")
@@ -351,7 +343,7 @@ class DataVisualizer(FigureCanvas):
                 
                 prev_ax = None
                 for i, channel in enumerate(plot_channels):
-                    values = self.data[channel]
+                    values = display[channel]
                     
                     # 检查通道数据是否有效
                     if not isinstance(values, np.ndarray) or (len(values) == 0 and channel not in positions):
@@ -427,8 +419,8 @@ class DataVisualizer(FigureCanvas):
                     for i in range(len(self.axes)-1):
                         plt.setp(self.axes[i].get_xticklabels(), visible=False)
                 
-            elif isinstance(self.data, np.ndarray):
-                if self.data.ndim == 1:
+            elif isinstance(display, np.ndarray):
+                if display.ndim == 1:
                     # 发出通道更新信号 - 单通道数据
                     self.channels_updated.emit(["Data"])
                     # Single channel data
@@ -436,12 +428,12 @@ class DataVisualizer(FigureCanvas):
                     self.axes = [ax]
                     
                     # Generate time axis
-                    _, time_axis = plot_line(ax, self.data,
+                    _, time_axis = plot_line(ax, display,
                                              sampling_rate=self.sampling_rate,
                                              enabled=self.decimation_enabled,
                                              linewidth=MAIN_PLOT_LINEWIDTH, color=MAIN_TRACE_PALETTE[0])
                     if time_axis is None:
-                        time_axis = np.arange(len(self.data)) / self.sampling_rate
+                        time_axis = np.arange(len(display)) / self.sampling_rate
                     
                     # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                     self.current_time_axis = time_axis
@@ -453,13 +445,13 @@ class DataVisualizer(FigureCanvas):
                     ax.spines['top'].set_visible(False)
                     ax.spines['right'].set_visible(False)
                     
-                elif self.data.ndim == 2:
+                elif display.ndim == 2:
                     # Multiple channels in columns
-                    num_channels = self.data.shape[1]
+                    num_channels = display.shape[1]
                     
                     # 发出通道更新信号
-                    if isinstance(self.original_data, np.ndarray) and self.original_data.ndim == 2:
-                        all_channels = [f"Channel {i+1}" for i in range(self.original_data.shape[1])]
+                    if isinstance(data, np.ndarray) and data.ndim == 2:
+                        all_channels = [f"Channel {i+1}" for i in range(data.shape[1])]
                         self.channels_updated.emit(all_channels)
                     
                     # Keep the source column's identity when other channels are hidden.
@@ -480,7 +472,7 @@ class DataVisualizer(FigureCanvas):
                         self.axes_channels[ax] = channel
                         
                         # Generate time axis
-                        _, time_axis = plot_line(ax, self.data[:, i],
+                        _, time_axis = plot_line(ax, display[:, i],
                                                  sampling_rate=self.sampling_rate,
                                                  enabled=self.decimation_enabled,
                                                  linewidth=MAIN_PLOT_LINEWIDTH,
@@ -489,7 +481,7 @@ class DataVisualizer(FigureCanvas):
                         # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                         if i == 0:  # 只在第一个通道时存储时间轴
                             if time_axis is None:
-                                time_axis = np.arange(self.data.shape[0]) / self.sampling_rate
+                                time_axis = np.arange(display.shape[0]) / self.sampling_rate
                             self.current_time_axis = time_axis
                         
                         # 美化轴标签

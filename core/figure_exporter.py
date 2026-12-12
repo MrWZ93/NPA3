@@ -576,7 +576,7 @@ def extract_visible_slices(
     visualizer, target_width_px: int = 2400
 ) -> list[ChannelViewSlice]:
     """从 DataVisualizer 提取当前可见通道与缩放窗口内的真实数据切片。"""
-    data = getattr(visualizer, "data", None)
+    data = getattr(visualizer, "visible_data", getattr(visualizer, "data", None))
     axes = getattr(visualizer, "axes", None) or []
     if data is None or not axes:
         return []

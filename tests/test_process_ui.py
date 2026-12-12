@@ -387,7 +387,8 @@ def test_channel_apply_keeps_independent_view_by_name(window, monkeypatch):
 def test_array_channel_apply_keeps_original_column_view(window):
     viz = window.visualizer
     viz.set_auto_y(False)
-    viz.plot_data(np.arange(200).reshape(100, 2), channels_to_plot=[], sampling_rate=100)
+    window.data_processor.replace_data(np.arange(200).reshape(100, 2))
+    viz.plot_data(viz.data, channels_to_plot=[], sampling_rate=100)
     viz.axes[0].set(xlim=(.3, .4), ylim=(1, 3))
     viz.axes[1].set_ylim(50, 80)
     viz.set_visible_channels(["Channel 2"])

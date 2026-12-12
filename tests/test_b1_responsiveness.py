@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+from core.processing_ops import ProcessingOp
 import pytest
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtTest import QTest
@@ -148,7 +149,7 @@ def test_processing_runs_off_gui_rejects_overlap_and_applies_on_main(window, mon
     gui_thread = threading.get_ident()
     window.current_file_path = '/synthetic/source.csv'
     window.data_processor.current_data = {'Current': np.arange(8.)}
-    window.processing_tab.current_operation = '低通滤波'
+    window.processing_tab.current_operation = ProcessingOp.LOW_PASS
     monkeypatch.setattr(window.processing_tab, 'get_parameters', lambda: {'cutoff': 100})
     monkeypatch.setattr(QMessageBox, 'information', lambda *a: pytest.fail('Success must be nonmodal'))
     monkeypatch.setattr(FilterComparisonDialog, 'exec', lambda self: 1)
@@ -194,7 +195,7 @@ def test_processing_errors_are_visible_and_reset_busy(window, monkeypatch, previ
     window.current_file_path = '/synthetic/source.csv'
     old = {'Current': np.arange(8.)}
     window.data_processor.current_data = old
-    window.processing_tab.current_operation = '低通滤波'
+    window.processing_tab.current_operation = ProcessingOp.LOW_PASS
     monkeypatch.setattr(window.processing_tab, 'get_parameters', lambda: {})
 
     def fail(*args):
@@ -222,7 +223,7 @@ def test_save_empty_name_completes_once_without_success_dialog(window, monkeypat
     window.current_file_path = str(tmp_path / 'source.csv')
     window.data_processor.file_path = window.current_file_path
     window.data_processor.file_type = '.csv'
-    window.processed_data = {'Current': np.arange(8.)}
+    window._apply_timeseries(window.current_file_path, {'Current': np.arange(8.)}, {}, True)
     window.processing_tab.filename_input.clear()
     monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *a: str(tmp_path))
     monkeypatch.setattr(QMessageBox, 'information', lambda *a: pytest.fail('Save must complete without OK'))
@@ -366,7 +367,7 @@ def test_real_processing_matches_existing_algorithm(window, monkeypatch, tmp_pat
     window._load_timeseries_file(str(path))
     wait_until(lambda: window._job is None)
     window.viz_controls_tab.sampling_rate_input.setValue(1000)
-    window.processing_tab.current_operation = '低通滤波'
+    window.processing_tab.current_operation = ProcessingOp.LOW_PASS
     monkeypatch.setattr(window.processing_tab, 'get_parameters', lambda: params.copy())
     window.process_data()
     wait_until(lambda: window._job is None)
@@ -465,12 +466,12 @@ def test_preview_cancel_preserves_processed_and_canvas_data(window, monkeypatch)
     original = {'Current': np.arange(8.)}
     window.current_file_path = '/original.csv'
     window.data_processor.current_data = original
-    window.processed_data = original
+    window._current_is_processed = True
     window.visualizer.plot_data(original, title='original', sampling_rate=1000)
     canvas_data = window.visualizer.data
     canvas_original = window.visualizer.original_data
     before = [line.get_ydata().copy() for ax in window.visualizer.axes for line in ax.lines]
-    window.processing_tab.current_operation = '低通滤波'
+    window.processing_tab.current_operation = ProcessingOp.LOW_PASS
     monkeypatch.setattr(window.processing_tab, 'get_parameters', lambda: {'cutoff_hz': 50})
     monkeypatch.setattr(FileDataProcessor, 'process_data', lambda *args: (True, {'Current': np.ones(8)}, 'done'))
     monkeypatch.setattr(FilterComparisonDialog, 'exec', lambda self: 0)

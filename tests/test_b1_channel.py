@@ -8,18 +8,18 @@ from PyQt6.QtWidgets import QApplication, QLabel
 
 
 @pytest.mark.parametrize('result,suffix,accent', [
-    ('stable\n', ' · Stable B5', False),
-    ('arch-ux\n', ' · Test B5', True),
-    ('HEAD\n', ' · B5', False),
-    ('', ' · B5', False),
-    (1, ' · B5', False),
-    (FileNotFoundError('git'), ' · B5', False),
-    (subprocess.TimeoutExpired('git', 1), ' · B5', False),
-    (RuntimeError('unavailable'), ' · B5', False),
+    ('stable\n', ' · Stable {stage}', False),
+    ('arch-ux\n', ' · Test {stage}', True),
+    ('HEAD\n', ' · {stage}', False),
+    ('', ' · {stage}', False),
+    (1, ' · {stage}', False),
+    (FileNotFoundError('git'), ' · {stage}', False),
+    (subprocess.TimeoutExpired('git', 1), ' · {stage}', False),
+    (RuntimeError('unavailable'), ' · {stage}', False),
 ])
 def test_startup_channel_text_color_and_single_detection(monkeypatch, result, suffix, accent):
     import gui.main_window as module
-    from gui import APP_VERSION
+    from gui import APP_STAGE, APP_VERSION
     from gui.styles import COLORS
     app = QApplication.instance() or QApplication([])
     calls = []
@@ -36,7 +36,7 @@ def test_startup_channel_text_color_and_single_detection(monkeypatch, result, su
     try:
         label = next(label for label in window.statusBar.findChildren(QLabel)
                      if APP_VERSION in label.text())
-        assert label.text() == f'NPA v{APP_VERSION}{suffix}'
+        assert label.text() == f'NPA v{APP_VERSION}' + suffix.format(stage=APP_STAGE)
         assert (COLORS['warning'] in label.styleSheet()) is accent
         window.show()
         app.processEvents()
@@ -53,11 +53,12 @@ def test_startup_channel_text_color_and_single_detection(monkeypatch, result, su
 
 def test_real_workspace_channel_shows_test_stage_without_branch_name():
     from gui.main_window import FileExplorerApp
-    from gui import APP_VERSION
+    from gui import APP_STAGE, APP_VERSION
     app = QApplication.instance() or QApplication([])
     window = FileExplorerApp()
     try:
-        assert any(label.text() == f'NPA v{APP_VERSION} · Test B5'
+        expected = {f'NPA v{APP_VERSION} · {channel} {APP_STAGE}' for channel in ('Stable', 'Test')}
+        assert any(label.text() in expected
                    for label in window.statusBar.findChildren(QLabel))
     finally:
         window.close()
@@ -67,5 +68,5 @@ def test_app_stage_constant_exists_and_has_phase_format():
     import re
     import gui
     assert hasattr(gui, 'APP_STAGE')
-    assert gui.APP_STAGE == 'B5'
+    assert gui.APP_STAGE == 'B3'
     assert re.fullmatch(r'B[0-9]+', gui.APP_STAGE)

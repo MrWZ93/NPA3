@@ -1,5 +1,6 @@
 """Real canvas event dispatch: navigation and analysis selection must not compete."""
 import numpy as np
+from core.data_context import DataContext
 import pytest
 from matplotlib.backend_bases import MouseEvent
 from PyQt6.QtCore import QPoint, QPointF, Qt
@@ -60,12 +61,12 @@ def plot(request, app):
     if kind == 'histogram':
         from gui.components.histogram.histogram_dialog import HistogramDialog
         owner = HistogramDialog()
-        owner.set_data({'Current (nA)': np.linspace(1, 9, 1000)}, 100)
+        owner.set_data(DataContext({'Current (nA)': np.linspace(1, 9, 1000)}, 100))
         canvas, ax = owner.plot_canvas, owner.plot_canvas.ax1
     elif kind.startswith('psd'):
         from gui.components.psd_analyzer.psd_analyzer_dialog import PSDAnalyzerDialog
         owner = PSDAnalyzerDialog()
-        owner.set_data({'Current (nA)': np.linspace(1, 9, 1000)}, 100)
+        owner.set_data(DataContext({'Current (nA)': np.linspace(1, 9, 1000)}, 100))
         canvas, ax = ((owner._trace_canvas, owner._trace_ax) if kind == 'psd_trace'
                       else (owner._psd_canvas, owner._psd_ax))
     else:
@@ -144,7 +145,7 @@ def test_histogram_cursor_priority(app, gesture):
     from PyQt6.QtCore import Qt
     from gui.components.histogram.histogram_dialog import HistogramDialog
     dialog = HistogramDialog()
-    dialog.set_data({'Current (nA)': np.linspace(1, 9, 1000)}, 100)
+    dialog.set_data(DataContext({'Current (nA)': np.linspace(1, 9, 1000)}, 100))
     canvas = dialog.plot_canvas
     ax = canvas.ax2
     canvas.add_cursor(4)
@@ -183,7 +184,7 @@ def test_histogram_cursor_priority(app, gesture):
 def test_histogram_fit_selection_requires_shift(app, key, selects):
     from gui.components.histogram.histogram_dialog import HistogramDialog
     dialog = HistogramDialog()
-    dialog.set_data({'Current (nA)': np.linspace(1, 9, 1000)}, 100)
+    dialog.set_data(DataContext({'Current (nA)': np.linspace(1, 9, 1000)}, 100))
     dialog.tab_widget.setCurrentIndex(1)
     canvas = dialog.subplot3_canvas
     ax = canvas.ax
@@ -203,7 +204,7 @@ def test_psd_shift_selects_analysis_range_without_navigation(app, monkeypatch, w
     from gui.components.psd_analyzer.psd_analyzer_dialog import PSDAnalyzerDialog
     dialog = PSDAnalyzerDialog()
     monkeypatch.setattr(dialog, '_schedule_compute', lambda: None)
-    dialog.set_data({'Current (nA)': np.arange(10000.)}, 1000)
+    dialog.set_data(DataContext({'Current (nA)': np.arange(10000.)}, 1000))
     if which == 'trace':
         canvas, ax = dialog._trace_canvas, dialog._trace_ax
     else:
@@ -245,7 +246,7 @@ def offset_main(app):
     values = np.random.default_rng(11).normal(3150, 7, 100000)
     values[3000:6000] += 40
     values[20000:] = -100  # Outside the selected first second.
-    dialog.set_data({'Current (pA)': values}, 10000)
+    dialog.set_data(DataContext({'Current (pA)': values}, 10000))
     app.processEvents()
     dialog.plot_canvas.draw()
     yield dialog, values[:10000]

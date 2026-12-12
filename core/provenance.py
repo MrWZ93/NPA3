@@ -11,6 +11,7 @@ import re
 import numpy as np
 
 from core import APP_STAGE, APP_VERSION
+from core.calibration import calibration, uses_legacy_voltage_gain
 from core.loaders.common import _is_time_channel
 from core.processing_ops import ProcessingOp
 
@@ -110,7 +111,13 @@ def _processing(steps, parent):
     errors = []
     for step in steps:
         try:
-            processing["steps"].append(_step(step, errors))
+            encoded = _step(step, errors)
+            params = encoded["params"]
+            # Drop inert legacy defaults on write only. A historical operation
+            # that actually divided by gain must remain exactly replayable.
+            if "voltage_gain" in params and not uses_legacy_voltage_gain(params):
+                del params["voltage_gain"]
+            processing["steps"].append(encoded)
         except (TypeError, ValueError, KeyError, AttributeError, RecursionError) as exc:
             errors.append(type(exc).__name__)
     if errors:
@@ -149,6 +156,11 @@ def read_provenance(attrs):
                 raise ValueError
             parent = processing["parent"]
             flags = {}
+            if "calibration" in processing:
+                flags["calibration"] = {
+                    name: calibration(entry["gain"], entry["unit"], entry["raw_unit"])
+                    for name, entry in processing["calibration"].items()
+                }
             for field in ("source_sha256_error", "serialization_error"):
                 error = processing.get(field)
                 if error and (error in (SOURCE_CHANGED, CANCELLED_WAIT, LOADED_TOO_LARGE)
@@ -169,9 +181,11 @@ def read_provenance(attrs):
         return None
 
 
-def provenance_attrs(source, fingerprint_result, data, steps, parent):
+def provenance_attrs(source, fingerprint_result, data, steps, parent, records=None):
     digest, error = fingerprint_result
     processing = _processing(steps, parent)
+    if records:
+        processing["calibration"] = records
     if error:
         processing["source_sha256_error"] = error
     if isinstance(data, dict):

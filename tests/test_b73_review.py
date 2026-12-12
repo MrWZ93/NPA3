@@ -92,7 +92,7 @@ def test_non_unit_suffix_can_be_annotated(window, tmp_path, tag):
     assert ctx.channels[name].custom_label == tag
     window.set_channel_units({name: "pA"})
     assert window.analysis_context().channels[name].label(name) == f"{name} (pA)"
-    ctx = load(window, tmp_path / "known.h5", {name: (x, "nA")})
+    ctx = load(window, tmp_path / "known.h5", {name: (x, "nA")}, npa=True)
     assert ctx.channels[name].unit == "nA" and not ctx.channels[name].conflict
     assert "Unit conflicts" not in window.data_processor.file_info
     for alias in ("µA", "μA", "uA"):

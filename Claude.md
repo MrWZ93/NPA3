@@ -144,7 +144,7 @@ docs/                          # 架构、验收、已知局限、交接与路�
 - **Trim 作用范围**：改变数据长度的裁切（Positive Trim、Delete & Shift）始终作用于所有通道，避免通道长度不一致。
 - **曲线颜色**：主界面和 Histogram 的曲线改为 `MAIN_PLOT_COLOR = #2181a8`（`gui/styles.py`，配套色板 `MAIN_PLOT_PALETTE`）。
 - **Conductance**：Process 标签页新增操作 `Conductance`（G = I / V，`ConductanceProcessor`）。电压可选恒定值 / 通道均值 / 通道逐点；结果作为新通道加入，可用 Save Results 保存。测试：`tests/test_conductance.py`。
-- **电压倍数因子 (Voltage Gain)**：实际电压 = 记录值 ÷ 因子（Axopatch 200B 的 10 Vm 输出填 10）。Conductance 的电压通道模式和 Curve Fit 共用同一个设置（配置项 `voltage_gain`，`utils/config_manager.py`），默认 1；Conductance 的恒定值模式直接填实际电压，不使用该因子。
+- **通道标定**。View → Channel Calibration… 设置物理值 = 原始值 × gain，gain = 1 等同只标单位。Conductance、Curve Fit 和 Copy Figure 都使用统一标定后的数据，保留单位换算。旧 10 倍膜电压监视输出在单位相同时设置 0.1。旧全局键 `voltage_gain` 留给旧版本读取，新版仅在发现未确认的非 1 值时提示。旧预设的有效电压除数非 1 时整组拒绝，历史重放仍按旧顺序除以该值。
 - **自动 Y 轴范围 (Auto Y)**：主界面每个子图的 Y 范围在每次重绘前贴合当前 X 可见区间内的数据（`DataVisualizer._apply_auto_y`）。Shift+滚轮或右键框选会把该子图的 Y 设为手动（`controller.manual_y_axes`），双击恢复自动；右键撤销会一并恢复当时的手动/自动状态。View 标签页的 `Auto-fit Y axis to visible data` 可整体关闭（配置项 `auto_y`）。自动状态下左键拖拽只平移 X。
 - **Conductance 通道选择**：打开另一个文件（或处理后通道变化）时，电流/电压下拉框随数据重建（`ProcessingTab.refresh_channel_dependent_params`，由 `main_window.update_channel_selector` 调用）。默认通道依次按：上次用的通道名 → 通道名关键字（新格式）→ 上次所选通道的位置（旧格式没有可识别的名字）→ 固定位置。下拉框中每个通道附带均值和标准差，便于分辨未命名的通道。测试：`tests/test_conductance_channels.py`。
 - **Histogram 对话框**：改用与主界面一致的样式（`gui.styles.dialog_style()`），布局和功能不变。
@@ -339,7 +339,7 @@ docs/                          # 架构、验收、已知局限、交接与路�
 - **NPA4（分支 `npa4`，版本 `4.0.0a1`）**：第 1 期和第 2 期的代码写完。AI 在 NPA 之外写算法，把结果作为图层推进来；用户在新的 Spikes Detector 里浏览、对比、修改、标审核范围；修改存成断言，新一版结果推进来时自动与它比对。逐项内容见 `CHANGELOG.md`，设计和每一步的结果见 `docs/superpowers/specs/` 下的三份 NPA4 文档。第 1、2 期都已提交（最后一个代码提交 `3c253ea`），界面效果和验收循环等用户验收。
 
 ### 2026年11月更新
-- **v3.2–v3.6（待合并到 main）**: 大数据 min-max 降采样绘图、主界面样式与布局精简、Auto Y / Voltage Gain / Curve Fit 重做 / Conductance 换算、全应用统一样式、PSD Analyzer 修正与单窗口重做（详见上方 `版本计划` 与各版本说明）。
+- **v3.2–v3.6（待合并到 main）**: 大数据 min-max 降采样绘图、主界面样式与布局精简、Auto Y / 通道标定（B7.6 统一） / Curve Fit 重做 / Conductance 换算、全应用统一样式、PSD Analyzer 修正与单窗口重做（详见上方 `版本计划` 与各版本说明）。
 - **分支 `event_detection`**:
   - Spikes Detector 自动检测重做为事件检测（双阈值 / CUSUM，含安静时段噪声与两遍分位数基线修正及中英文参数说明窗口），并新增第 4 个标签页 `Levels` 做多电平高斯混合拟合与理想化分析。
   - 主窗口新增显微镜图像预览：`core/image_loader.py`（单帧/OME-TIFF 元数据解析与无损亮度/对比度映射）+ `gui/components/image_viewer.py`（`QGraphicsView` 缩放/平移、`Fit`/`1:1`、`Auto`/亮度/对比度/复位、悬停像素读数），通过 `header_stack` / `center_stack` 与时序模式隔离切换，测试见 `tests/test_image_loader.py`、`tests/test_image_preview_ui.py`。

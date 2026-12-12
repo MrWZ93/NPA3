@@ -50,7 +50,15 @@ def save_error_reason(exc):
     return "Could not save the H5 file."
 
 
-def _unit_attrs(info):
+def _unit_attrs(info, record=None):
+    if record:
+        attrs = {"unit_string": record["unit"], "unit_source": "user"}
+        if record["gain"] != 1:
+            attrs.update(calibration_gain=record["gain"], raw_unit=record["raw_unit"])
+        return attrs
+    if info.lock_reason and info.gain not in (None, 1):
+        return {"unit_string": info.unit, "unit_source": info.unit_source,
+                "calibration_gain": info.gain, "raw_unit": info.raw_unit}
     if info.unit:
         return {"unit_string": info.unit, "unit_source": info.unit_source}
     if info.conflict:
@@ -59,7 +67,7 @@ def _unit_attrs(info):
     return {}
 
 
-def _write_datasets(h5, data, user_units, local_units):
+def _write_datasets(h5, data, user_units, local_units, calibration):
     """Retain references to the original arrays and expected unit attributes."""
     if isinstance(data, LdaRecording):
         return data.write_h5(h5)
@@ -69,11 +77,12 @@ def _write_datasets(h5, data, user_units, local_units):
             if isinstance(values, np.ndarray):
                 saved = None if name.lower() == "time" else user_units
                 info = channel_info(data, name, saved, local_units)
-                datasets[name] = (values, _unit_attrs(info))
+                datasets[name] = (values, _unit_attrs(info, calibration.get(name)))
     elif isinstance(data, np.ndarray):
         attrs = {}
         if data.ndim == 1:
-            attrs = _unit_attrs(channel_info(data, "Channel 1", user_units, local_units))
+            attrs = _unit_attrs(channel_info(data, "Channel 1", user_units, local_units),
+                                calibration.get("Channel 1"))
         datasets["data"] = (data, attrs)
     if not datasets:
         raise _SaveError("No data to save")
@@ -121,7 +130,7 @@ def verify_replay_arrays(h5, data):
 
 
 def save_verified_h5(data, destination, source, source_type, sampling_rate, *,
-                     user_units, local_units, steps, parent, fingerprint_result):
+                     user_units, local_units, steps, parent, fingerprint_result, calibration=None):
     with _save_stage("permission_check"):
         destination = Path(os.path.realpath(destination))
         existing = destination.exists()
@@ -142,14 +151,14 @@ def save_verified_h5(data, destination, source, source_type, sampling_rate, *,
             default_mode = stat.S_IMODE(temporary.stat().st_mode)
             temporary.chmod(0o600)
             attrs = {
-                **provenance_attrs(source, fingerprint_result, data, steps, parent),
+                **provenance_attrs(source, fingerprint_result, data, steps, parent, calibration),
                 "source_type": source_type,
                 "processed_date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "sampling_rate": sampling_rate,
             }
             with h5py.File(temporary, "w") as h5:
                 h5.attrs.update(attrs)
-                expected = _write_datasets(h5, data, user_units, local_units)
+                expected = _write_datasets(h5, data, user_units, local_units, calibration or {})
             if isinstance(data, LdaRecording):
                 attrs.update(data.h5_root_attrs())
         with _save_stage("readback"):

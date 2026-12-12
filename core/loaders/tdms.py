@@ -4,6 +4,8 @@ from datetime import datetime
 
 import numpy as np
 
+from core.data_context import AcquisitionSignals
+from core.units import unit_quantity
 from core.lda_recording import SCHEMA, read_lda_tdms
 from .common import _is_time_channel
 
@@ -19,7 +21,7 @@ except ImportError:
 
 def _load_tdms(self, file_path, max_data_channels=None, *, stream=None):
     """加载TDMS文件（默认仅读取 Time 与前 max_data_channels 个数据通道）"""
-    self.replace_data({})
+    self.replace_data(AcquisitionSignals())
     increments = []
     total_channels = 0
     total_data_channels = 0
@@ -59,6 +61,9 @@ def _load_tdms(self, file_path, max_data_channels=None, *, stream=None):
 
                 if is_time or max_data_channels is None or loaded_data_channels < max_data_channels:
                     self.current_data[channel_name] = channel[:]
+                    unit = channel.properties.get("unit_string")
+                    if isinstance(unit, str) and unit_quantity(unit) == "voltage":
+                        self.current_data.raw_units[channel_name] = unit.strip()
                     if not is_time:
                         loaded_data_channels += 1
 

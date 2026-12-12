@@ -18,6 +18,25 @@ def config_directory(directory=None):
         directory or os.environ.get('NPA_CONFIG_DIR') or os.path.join('~', '.npa')))
 
 
+def _retain_legacy_scales(previous, settings):
+    """Daily still uses the on-disk multipliers, including for hidden channels."""
+    if not isinstance(previous, dict) or not isinstance(settings, dict):
+        return settings
+    old = previous.get("channel_overrides")
+    new = settings.get("channel_overrides", {})
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return settings
+    channels = new.copy()
+    for name, override in old.items():
+        if isinstance(override, dict) and "scale_factor" in override:
+            current = channels.get(name)
+            if isinstance(current, dict):
+                channels[name] = {**current, "scale_factor": override["scale_factor"]}
+            else:
+                channels[name] = override
+    return {**settings, "channel_overrides": channels}
+
+
 # Match the existing UI defaults (the old unused persisted rate was 1000 Hz).
 DEFAULT_CONFIG = {
     'recent_folders': [],
@@ -120,6 +139,8 @@ class ConfigManager:
     def update_config(self, key, value):
         """更新单个配置项"""
         latest_config = self.load_config()
+        if key == "figure_export":
+            value = _retain_legacy_scales(latest_config.get(key), value)
         latest_config[key] = value
         self.config = latest_config
         return self.save_config()
@@ -147,28 +168,3 @@ class ConfigManager:
         if not isinstance(folders, list):
             return []
         return [folder for folder in folders if isinstance(folder, str) and folder]
-
-
-# ---------------------------------------------------------------------------
-# 电压倍数因子（全局共用）
-# 放大器输出的电压通道可能是实际电压的若干倍（例如 Axopatch 200B 的 10 Vm 输出为 10 倍）。
-# 实际电压 = 记录值 ÷ 倍数因子。Conductance 换算和 Curve Fit 共用同一个设置。
-# ---------------------------------------------------------------------------
-VOLTAGE_GAIN_KEY = "voltage_gain"
-
-
-def get_voltage_gain(default=1.0):
-    try:
-        gain = float(ConfigManager().config.get(VOLTAGE_GAIN_KEY, default))
-        return gain if gain > 0 else default
-    except Exception:
-        return default
-
-
-def set_voltage_gain(gain):
-    try:
-        gain = float(gain)
-        if gain > 0:
-            ConfigManager().update_config(VOLTAGE_GAIN_KEY, gain)
-    except Exception:
-        pass

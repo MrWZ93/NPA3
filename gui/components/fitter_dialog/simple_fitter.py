@@ -30,7 +30,7 @@ from matplotlib.figure import Figure
 from gui.plot_interaction import bind_navigation
 from gui.analysis_window import AnalysisSourceTitle
 
-from utils.config_manager import ConfigManager, get_voltage_gain, set_voltage_gain
+from utils.config_manager import ConfigManager
 from core.lda_recording import LdaRecording
 from core.units import UNIT_SCALES, normalize_unit
 from gui.channel_units import UnitChoice
@@ -376,19 +376,6 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         self._i_hint.hide()
         row.addWidget(self._i_hint)
         separator()
-        # 电压倍数因子：实际电压 = 记录值 ÷ 因子（与 Conductance 换算共用同一个设置）
-        gain_lbl = QLabel("Gain ÷")
-        gain_lbl.setToolTip("Voltage gain")
-        row.addWidget(gain_lbl)
-        self._v_gain = QDoubleSpinBox()
-        self._v_gain.setRange(0.0001, 100000.0)
-        self._v_gain.setDecimals(4)
-        self._v_gain.setValue(1.0)
-        self._v_gain.setMinimumWidth(96)
-        self._v_gain.setToolTip("Voltage gain: actual voltage = recorded value ÷ this factor.\n"
-                                "Example: Axopatch 200B 10 Vm output → 10.\n"
-                                "Shared with the Conductance operation.")
-        row.addWidget(self._v_gain)
         self._inv_v = QCheckBox("Invert V")
         self._inv_i = QCheckBox("Invert I")
         row.addWidget(self._inv_v)
@@ -404,7 +391,6 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         self._i_choice.bind(self._i_unit)
         for combo in (self._v_combo, self._i_combo, self._v_unit, self._i_unit):
             combo.currentIndexChanged.connect(lambda _, c=combo: self._on_setup_changed(c))
-        self._v_gain.valueChanged.connect(lambda _: self._on_setup_changed())
         self._inv_v.toggled.connect(lambda _: self._on_setup_changed())
         self._inv_i.toggled.connect(lambda _: self._on_setup_changed())
 
@@ -622,12 +608,8 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         self._v_combo.blockSignals(False)
         self._i_combo.blockSignals(False)
         self._loading = True
-        if calibrated:
-            self._v_gain.setValue(1.0)
-        elif not self._v_gain.isEnabled():
-            self._v_gain.setValue(get_voltage_gain())
         self._sync_units()
-        for widget in (self._v_gain, self._v_unit, self._i_unit):
+        for widget in (self._v_unit, self._i_unit):
             widget.setEnabled(not calibrated)
         self._loading = False
 
@@ -666,7 +648,6 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         if self._raw_data is not None:
             self._loading = True
             if isinstance(self._raw_data, LdaRecording):
-                self._v_gain.setValue(1.0)
                 self._sync_units()
             elif changed is not None:
                 self._sync_units(changed)
@@ -695,7 +676,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         # Apply unit scaling → always store V and nA internally
         v_scale = self.V_UNITS.get(self._v_unit.currentText(), 1.0)
         i_scale = self.I_UNITS.get(self._i_unit.currentText(), 1.0)
-        v = v * v_scale / self._v_gain.value()  # convert to V, 并除以倍数因子得到实际电压
+        v = v * v_scale  # convert to V
         i = i * i_scale  # convert to nA
 
         self._voltage_data = v
@@ -797,7 +778,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
             "i_scale": self.I_UNITS.get(self._i_unit.currentText(), 1.0),
             # 以下用于参数改变时重新生成报告，不参与绘图/导出
             "G_err": G_err, "b_err": b_err, "r2": r2, "rmse": rmse,
-            "region": region_str, "v_gain": self._v_gain.value(),
+            "region": region_str,
         }
         self._update_results()
         self._copy_btn.setEnabled(True)
@@ -842,8 +823,6 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
 
         det  = f"Linear Fit   I = G·V + b\n{'─'*42}\n"
         det += f"  Region    : {d['region']}\n"
-        if d.get("v_gain", 1.0) != 1.0:
-            det += f"  V gain    : recorded ÷ {d['v_gain']:g}\n"
         det += f"  G         : {G_nS:.5g} ± {d['G_err']:.2g} nS\n"
         det += f"  b         : {offset_nA/i_scale:.5g} ± {d['b_err']/i_scale:.2g} {i_unit}\n"
         det += f"  R²        : {d['r2']:.6f}\n"
@@ -896,12 +875,9 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
                 settings.pop(key)
                 if key in previous:
                     settings[key] = previous[key]
-        else:
-            set_voltage_gain(self._v_gain.value())
         self._config.update_config(self._SETTINGS_KEY, settings)
 
     def _load_settings(self):
-        self._v_gain.setValue(get_voltage_gain())
         s = self._config.config.get(self._SETTINGS_KEY)
         if not s:
             return

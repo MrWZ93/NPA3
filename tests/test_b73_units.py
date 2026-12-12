@@ -16,7 +16,7 @@ from tests.test_b4_navigation import window, open_tool
 from utils.config_manager import ConfigManager
 
 
-def load(window, path, channels=None):
+def load(window, path, channels=None, *, npa=False):
     if channels:
         with h5py.File(path, "w") as h:
             h.attrs["sampling_rate"] = 8192
@@ -24,6 +24,8 @@ def load(window, path, channels=None):
                 d = h.create_dataset(name, data=samples)
                 if unit:
                     d.attrs["unit_string"] = unit
+                    if npa:
+                        d.attrs["unit_source"] = "file"
     ok, data, info = window.data_processor.load_file(str(path), max_data_channels=None)
     assert ok, info
     window._apply_timeseries(str(path), data, info, False)
@@ -32,7 +34,7 @@ def load(window, path, channels=None):
 
 def test_memory_and_roundtrip(window, tmp_path):
     x = np.arange(256.)
-    load(window, tmp_path / "a.h5", {"Current": (x, ""), "Voltage": (x, "V")})
+    load(window, tmp_path / "a.h5", {"Current": (x, ""), "Voltage": (x, "V")}, npa=True)
     assert window.unit_banner.isVisible()
     counts = []
 
@@ -67,7 +69,7 @@ def test_memory_and_roundtrip(window, tmp_path):
     assert "Unit set by you" in window.viz_controls_tab.channel_list.item(0).toolTip()
     window.set_channel_units({"Unknown": "V"})
     assert not window.unit_banner.isVisible()
-    assert load(window, tmp_path / "c.h5", {"Current": (x, "mA")}).channels["Current"].unit == "mA"
+    assert load(window, tmp_path / "c.h5", {"Current": (x, "mA")}, npa=True).channels["Current"].unit == "mA"
 
 
 def test_conflict_and_legacy(window, tmp_path, caplog):
@@ -131,7 +133,7 @@ def test_fit(window, monkeypatch, tmp_path):
     load(window, tmp_path / "b.h5", {"Voltage": (v, "V"), "Current": (2000*v, "")})
     window.set_channel_units({"Current": "pA"})
     d.refresh_button.click()
-    assert d._i_unit.currentText() == "pA" and d._v_gain.value() == 1
+    assert d._i_unit.currentText() == "pA" and not hasattr(d, "_v_gain")
     assert d._last_fit_data["popt"][0] == pytest.approx(2, rel=1e-10)
     _, live, saved = _visible_lines(d._iv_canvas.ax)
     np.testing.assert_allclose(live.get_ydata(), saved.get_ydata())
@@ -226,7 +228,7 @@ def test_conflict_is_local_and_saved_unit_is_explained(window, tmp_path):
     x = np.arange(128.)
     load(window, tmp_path / "first.h5", {"Current": (x, "")})
     window.set_channel_units({"Current": "pA"})
-    ctx = load(window, tmp_path / "known.h5", {"Current (nA)": (x, ""), "Current": (x, "nA")})
+    ctx = load(window, tmp_path / "known.h5", {"Current (nA)": (x, "nA"), "Current": (x, "nA")}, npa=True)
     dialog = ChannelUnitsDialog(ctx.channels, window)
     assert not dialog.choices
     assert len([w for w in dialog.findChildren(QLabel)

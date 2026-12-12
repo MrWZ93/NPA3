@@ -112,6 +112,8 @@ def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolate
     app = QApplication.instance() or QApplication([])
     # Configuration and notes use the shared isolated_user_data fixture.
 
+    from PyQt6.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: QMessageBox.StandardButton.Ok)
     ConfigManager().update_config("voltage_gain", 10)
     path = write_recording(tmp_path / "new.tdms")
     window = FileExplorerApp()
@@ -141,7 +143,7 @@ def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolate
 
     fitter = SimpleFitterDialog(initial_folder=str(tmp_path))
     fitter.set_data(DataContext(viz.original_data, viz.sampling_rate))
-    assert (fitter._v_unit.currentText(), fitter._i_unit.currentText(), fitter._v_gain.value()) == ("mV", "pA", 1)
+    assert (fitter._v_unit.currentText(), fitter._i_unit.currentText()) == ("mV", "pA")
     assert fitter._voltage_data[0] == pytest.approx(.001)
     assert fitter._current_data[0] == pytest.approx(-.003)
     pt = window.processing_tab
@@ -149,7 +151,7 @@ def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolate
     widgets = pt.param_widgets
     widgets["voltage_source"].setCurrentIndex(widgets["voltage_source"].findData("channel"))
     params = pt.get_parameters()
-    assert (params["current_scale"], params["voltage_scale"], params["voltage_gain"]) == (1e-12, 1e-3, 1)
+    assert (params["current_scale"], params["voltage_scale"]) == (1e-12, 1e-3)
 
     legacy = tmp_path / "legacy.tdms"
     with TdmsWriter(legacy) as writer:
@@ -161,8 +163,8 @@ def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolate
     assert viz.visible_channels == ["Untitled/Voltage", "Untitled/Current"]
     assert not isinstance(viz.original_data, LdaRecording)
     fitter.set_data(DataContext(viz.original_data, viz.sampling_rate))
-    assert fitter._v_gain.value() == 10
-    assert pt.param_widgets["voltage_gain"].value() == 10
+    assert not hasattr(fitter, "_v_gain")
+    assert "voltage_gain" not in pt.param_widgets
     no_xe = write_recording(tmp_path / "without_stage.tdms", axes=())
     assert window._load_timeseries_file(no_xe)
     wait_for_background(window)

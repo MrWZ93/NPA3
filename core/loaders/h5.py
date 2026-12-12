@@ -5,10 +5,11 @@ from datetime import datetime
 import h5py
 import numpy as np
 
+from core.calibration import checked_gain
 from core.data_context import FileUnit, H5Signals, normalize_unit, unit_from_channel_name
 from core.lda_recording import H5_SCHEMA, LdaRecording
 from core.provenance import read_provenance
-from .common import _is_time_channel
+from .common import _is_time_channel, _LoadError
 
 
 def _text(value):
@@ -71,11 +72,20 @@ def _load_h5(self, file_path, max_data_channels=None, *, stream=None):
                     suffix = unit_from_channel_name(name)
                     origin = "user" if _text(obj.attrs.get("unit_source")) == "user" else "file"
                     # A saved user decision resolves a mismatch without renaming the dataset.
-                    if origin == "file" and unit and suffix and normalize_unit(unit) != normalize_unit(suffix):
+                    if "calibration_gain" in obj.attrs:
+                        try:
+                            gain = checked_gain(obj.attrs["calibration_gain"])
+                        except ValueError:
+                            raise _LoadError("Invalid H5 calibration gain.") from None
+                        raw = _text(obj.attrs.get("raw_unit")) or "V"
+                        self.current_data.units[name] = FileUnit(
+                            unit or suffix, origin, gain=None if gain == 1 else gain, raw_unit=raw)
+                    elif origin == "file" and unit and suffix and normalize_unit(unit) != normalize_unit(suffix):
                         conflicts.append(f"{name} vs {unit}")
-                        self.current_data.units[name] = FileUnit("", conflict=unit)
+                        self.current_data.units[name] = FileUnit("", conflict=unit, raw_unit=unit)
                     elif unit:
-                        self.current_data.units[name] = FileUnit(unit, origin)
+                        self.current_data.units[name] = FileUnit(
+                            unit, origin, acquisition="unit_source" not in obj.attrs)
                     if not is_time:
                         loaded_data_channels += 1
 

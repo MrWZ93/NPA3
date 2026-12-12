@@ -6,6 +6,7 @@
 
 from dataclasses import dataclass, field
 from io import BytesIO
+import logging
 import math
 import os
 import re
@@ -155,19 +156,20 @@ def compose_axis_label(symbol: str, unit: str) -> str:
     return sym or (f"({u})" if u else "")
 
 
+_legacy_scale_warned = False
+
+
 @dataclass
 class ChannelOverride:
     """单个通道在导出时的显示覆盖配置。
 
     - quantity / data_unit / display_unit: 物理量与单位换算（数据单位 → 显示单位）
-    - scale_factor: 额外的用户倍数（例如放大器增益校正 ×0.1），与单位换算相乘
     - symbol: 轴符号 (I / V / G …)；label: 完整自定义轴标签（非空时直接使用）
     - height_ratio: 导出图中该通道的相对高度，0 表示沿用主界面
     """
 
     visible: bool = True
     label: str = ""
-    scale_factor: float = 1.0
     quantity: str = ""
     symbol: str = ""
     data_unit: str = ""
@@ -180,7 +182,6 @@ class ChannelOverride:
         return {
             "visible": bool(self.visible),
             "label": str(self.label),
-            "scale_factor": float(self.scale_factor),
             "quantity": str(self.quantity),
             "symbol": str(self.symbol),
             "data_unit": str(self.data_unit),
@@ -194,10 +195,13 @@ class ChannelOverride:
             return cls()
         try:
             scale = float(data.get("scale_factor", 1.0))
-        except (TypeError, ValueError):
-            scale = 1.0
-        if not np.isfinite(scale) or scale == 0.0:
-            scale = 1.0
+        except (TypeError, ValueError, OverflowError):
+            scale = None
+        global _legacy_scale_warned
+        if scale != 1 and not _legacy_scale_warned:
+            _legacy_scale_warned = True
+            logging.getLogger(__name__).warning(
+                "Ignoring legacy Copy Figure scale_factor. Use Channel Calibration instead.")
         try:
             hr = float(data.get("height_ratio", 0.0))
         except (TypeError, ValueError):
@@ -210,7 +214,6 @@ class ChannelOverride:
         return cls(
             visible=bool(data.get("visible", True)),
             label=str(data.get("label", "")),
-            scale_factor=scale,
             quantity=quantity,
             symbol=str(data.get("symbol", "")),
             data_unit=normalize_unit(str(data.get("data_unit", ""))),
@@ -255,7 +258,7 @@ def resolve_channel(raw_name: str, ov: "ChannelOverride | None", data_unit: str 
     else:
         symbol = custom_symbol or spec["symbol"]
 
-    factor = float(ov.scale_factor) * unit_conversion_factor(quantity, data_unit, display_unit)
+    factor = unit_conversion_factor(quantity, data_unit, display_unit)
     label = (ov.label.strip() if same_quantity else "") or compose_axis_label(symbol, display_unit)
     return ResolvedChannel(quantity, symbol, data_unit, display_unit, factor, label)
 

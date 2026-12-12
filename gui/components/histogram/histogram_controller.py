@@ -39,18 +39,11 @@ class HistogramController:
     
     def _connect_signals(self):
         """连接视图的信号"""
-        # Channel and display changes go through the dialog signal connector.
-        # Cursor相关信号 - 新增：连接cursor位置更新信号
+        # 保留与 Dialog 并行的位置回调，两次更新共用同一个节流队列。
         if hasattr(self.view, 'plot_canvas') and hasattr(self.view.plot_canvas, 'cursor_position_updated'):
             self.view.plot_canvas.cursor_position_updated.connect(self.on_cursor_position_updated)
         if hasattr(self.view, 'subplot3_canvas') and hasattr(self.view.subplot3_canvas, 'cursor_position_updated'):
             self.view.subplot3_canvas.cursor_position_updated.connect(self.on_cursor_position_updated)
-        
-        # 连接拟合信息面板的信号
-        if hasattr(self.view, 'fit_info_panel'):
-            # 注意：这些信号已经在signal_connector.py中连接了，所以这里不再重复连接
-            # 避免重复连接导致信号被触发多次
-            pass
         
         # 暗色模式和导出功能
         if hasattr(self.view.histogram_control, 'dark_mode_changed'):
@@ -374,7 +367,7 @@ class HistogramController:
         # 将更新请求放入待处理队列
         self._pending_cursor_updates[cursor_id] = new_position
         
-        # 设置节流定时器，100ms后才更新GUI（避免过于频繁的更新）
+        # 设置节流定时器，50ms后才更新GUI（避免过于频繁的更新）
         if not self._cursor_update_timer.isActive():
             self._cursor_update_timer.start(50)  # 50ms节流
     

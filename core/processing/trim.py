@@ -2,284 +2,118 @@ import logging
 
 import numpy as np
 
+from core.loaders.common import _is_time_channel
 from .base import DataProcessorBase
 
 logger = logging.getLogger(__name__)
 
 
-def _check_trimmed_axis(axis):
-    # The old range diagnostic rejected empty time slices. Keep that precondition.
-    _ = axis[0]
-
-
 class TrimProcessor(DataProcessorBase):
     """数据裁切处理器 - 支持正剪切和负剪切"""
-    
+
     def process(self, data, params, current_time_axis=None):
-        """执行数据裁切"""
+        """所有通道共用一个闭合时间区间，对应样本切片 [first, last)。"""
         start_time = params.get("start_time", 0)
         end_time = params.get("end_time", 10.0)
         sampling_rate = params.get("sampling_rate", self.sampling_rate)
-        selected_channel = params.get("channel", None)
-        trim_mode = params.get("trim_mode", "positive")  # 默认正剪切
-        negative_strategy = params.get("negative_strategy", "smart_fill")  # 默认智能填补
-        
-        logger.debug("Starting trim")
-        if trim_mode == "negative":
-            logger.debug("Using negative trim")
-        
-        processed_data = {}
-        
-        if isinstance(data, dict):
-            # 处理字典格式数据
-            channels_to_process = [selected_channel] if selected_channel else data.keys()
-            has_time_channel = "Time" in data
-            
-            # 改变数据长度的裁切（正剪切、负剪切的"删除平移"）必须作用于所有通道：
-            # 各通道共用同一条时间轴，只裁一个通道会导致通道长度不一致，
-            # 被裁切的通道在共享的 X 轴上只占一小段。
-            changes_length = (trim_mode == "positive" or negative_strategy == "delete_shift")
-            if changes_length:
-                channels_to_process = list(data.keys())
-            
-            # 如果没有Time通道但有current_time_axis，且是正剪切，需要创建保持原始时间轴的Time通道
-            if not has_time_channel and current_time_axis is not None and trim_mode == "positive":
-                # 计算裁切区间的索引
-                start_indices = np.where(current_time_axis >= start_time)[0]
-                end_indices = np.where(current_time_axis <= end_time)[0]
-                
-                if len(start_indices) > 0 and len(end_indices) > 0:
-                    start_sample = start_indices[0]
-                    end_sample = end_indices[-1] + 1
-                    
-                    # 创建保持原始时间值的Time通道
-                    trimmed_time_axis = current_time_axis[start_sample:end_sample]
-                    processed_data["Time"] = trimmed_time_axis
-                    _check_trimmed_axis(trimmed_time_axis)
-            
-            for channel in data.keys():
-                channel_data = data[channel]
-                
-                if channel in channels_to_process or channel == "Time":
-                    if isinstance(channel_data, np.ndarray):
-                        if trim_mode == "positive":
-                            processed_data[channel] = self._positive_trim_channel_data(
-                                channel, channel_data, start_time, end_time, 
-                                sampling_rate, current_time_axis, has_time_channel, data
-                            )
-                        else:  # negative trim
-                            processed_data[channel] = self._negative_trim_channel_data(
-                                channel, channel_data, start_time, end_time,
-                                sampling_rate, current_time_axis, has_time_channel, data,
-                                negative_strategy
-                            )
-                    else:
-                        processed_data[channel] = channel_data
-                else:
-                    processed_data[channel] = channel_data
-        
-        elif isinstance(data, np.ndarray):
-            # 处理NumPy数组格式数据
-            if trim_mode == "positive":
-                processed_data = self._positive_trim_array_data(data, start_time, end_time, sampling_rate)
-                
-                # 如果有current_time_axis，也需要保持原始时间轴
-                if current_time_axis is not None:
-                    start_indices = np.where(current_time_axis >= start_time)[0]
-                    end_indices = np.where(current_time_axis <= end_time)[0]
-                    
-                    if len(start_indices) > 0 and len(end_indices) > 0:
-                        start_sample = start_indices[0]
-                        end_sample = end_indices[-1] + 1
-                        trimmed_time_axis = current_time_axis[start_sample:end_sample]
-                        
-                        # 返回字典格式以包含时间轴
-                        processed_data = {
-                            "Time": trimmed_time_axis,
-                            "Data": processed_data
-                        }
-                        _check_trimmed_axis(trimmed_time_axis)
-            else:  # negative trim
-                processed_data = self._negative_trim_array_data(
-                    data, start_time, end_time, sampling_rate, current_time_axis, negative_strategy
-                )
-        
-        return processed_data
-    
-    def _positive_trim_channel_data(self, channel, data, start_time, end_time, sampling_rate, 
-                          current_time_axis, has_time_channel, all_data):
-        """正剪切：保留指定区间内的数据，保持原始时间轴"""
-        
-        if current_time_axis is not None and len(current_time_axis) == len(data):
-            # 使用可视化组件提供的时间轴
-            time_axis = current_time_axis
-            start_indices = np.where(time_axis >= start_time)[0]
-            end_indices = np.where(time_axis <= end_time)[0]
-            
-            if len(start_indices) == 0 or len(end_indices) == 0:
-                raise ValueError(f"Time range is outside the data range")
-            
-            start_sample = start_indices[0]
-            end_sample = end_indices[-1] + 1
-            
-        elif channel == "Time" and has_time_channel:
-            # 处理Time通道 - 保持原始时间轴值
-            start_indices = np.where(data >= start_time)[0]
-            end_indices = np.where(data <= end_time)[0]
-            
-            if len(start_indices) == 0 or len(end_indices) == 0:
-                raise ValueError(f"Time range is outside the data range")
-            
-            start_sample = start_indices[0]
-            end_sample = end_indices[-1] + 1
-            
-            # 直接返回裁切后的原始时间轴数据（不重置为从0开始）
-            trimmed_data = data[start_sample:end_sample]
-            _check_trimmed_axis(trimmed_data)
-            return trimmed_data
-        
-        else:
-            # 使用采样率计算索引
-            start_sample = int(start_time * sampling_rate)
-            end_sample = int(end_time * sampling_rate)
-            
-            # 如果没有Time通道但有current_time_axis，需要保持时间对应关系
-            if current_time_axis is not None and not has_time_channel:
-                # 使用时间轴计算的索引来裁切数据
-                time_axis = current_time_axis
-                start_indices = np.where(time_axis >= start_time)[0]
-                end_indices = np.where(time_axis <= end_time)[0]
-                
-                if len(start_indices) > 0 and len(end_indices) > 0:
-                    start_sample = start_indices[0]
-                    end_sample = end_indices[-1] + 1
-        
-        # 确保索引范围有效
-        start_sample = max(0, min(start_sample, len(data) - 1))
-        end_sample = max(start_sample + 1, min(end_sample, len(data)))
-        
-        trimmed_data = data[start_sample:end_sample]
-        
-        return trimmed_data
-    
-    def _positive_trim_array_data(self, data, start_time, end_time, sampling_rate):
-        """正剪切NumPy数组数据"""
-        start_sample = int(start_time * sampling_rate)
-        end_sample = int(end_time * sampling_rate)
-        
-        start_sample = max(0, min(start_sample, data.shape[0] - 1))
-        end_sample = max(start_sample + 1, min(end_sample, data.shape[0]))
-        
-        return data[start_sample:end_sample]
-    
-    def _negative_trim_channel_data(self, channel, data, start_time, end_time, sampling_rate,
-                                  current_time_axis, has_time_channel, all_data, strategy):
-        """负剪切：删除指定区间内的数据，保留区间外数据"""
-        
-        # 计算区间的索引
-        if current_time_axis is not None and len(current_time_axis) == len(data):
-            time_axis = current_time_axis
-            start_indices = np.where(time_axis >= start_time)[0]
-            end_indices = np.where(time_axis <= end_time)[0]
-            
-            if len(start_indices) == 0 or len(end_indices) == 0:
-                logger.debug("Trim interval outside data range")
-                return data.copy()
-            
-            start_sample = start_indices[0]
-            end_sample = end_indices[-1] + 1
-            
-        elif channel == "Time" and has_time_channel:
-            start_indices = np.where(data >= start_time)[0]
-            end_indices = np.where(data <= end_time)[0]
-            
-            if len(start_indices) == 0 or len(end_indices) == 0:
-                logger.debug("Trim interval outside data range")
-                return data.copy()
-            
-            start_sample = start_indices[0]
-            end_sample = end_indices[-1] + 1
-        else:
-            start_sample = int(start_time * sampling_rate)
-            end_sample = int(end_time * sampling_rate)
-        
-        # 确保索引范围有效
-        start_sample = max(0, min(start_sample, len(data) - 1))
-        end_sample = max(start_sample + 1, min(end_sample, len(data)))
-        
-        if strategy == "delete_shift":
-            # 策略一：删除区间数据 + 后续数据平移
-            before_data = data[:start_sample]
-            after_data = data[end_sample:]
-            
-            # 特殊处理 Time 通道:需要平移时间轴使其连续
-            if channel == "Time" or (current_time_axis is not None and len(current_time_axis) == len(data)):
-                # 计算被删除的时间长度
-                if len(before_data) > 0 and len(after_data) > 0:
-                    time_gap = after_data[0] - before_data[-1]  # 删除区间造成的时间间隔
-                    # 将后半部分的时间平移,使时间轴连续
-                    processed_data = np.concatenate([before_data, after_data - time_gap])
-                    logger.debug("Shifted time axis after deletion")
-                else:
-                    processed_data = np.concatenate([before_data, after_data])
-            else:
-                processed_data = np.concatenate([before_data, after_data])
+        selected_channel = params.get("channel")
+        positive = params.get("trim_mode", "positive") == "positive"
+        negative_strategy = params.get("negative_strategy", "smart_fill")
+        delete_shift = not positive and negative_strategy == "delete_shift"
 
-        else:  # smart_fill
-            # 策略二：智能数据填补
-            processed_data = self._smart_fill_data(data, start_sample, end_sample, channel)
-        
-        return processed_data
-    
-    def _negative_trim_array_data(self, data, start_time, end_time, sampling_rate, current_time_axis, strategy):
+        logger.debug("Starting trim")
+        if isinstance(data, dict):
+            time_key = "Time" if "Time" in data else next((k for k in data if _is_time_channel(k)), None)
+            reference = data[time_key] if time_key else next(
+                (v for v in data.values() if isinstance(v, np.ndarray)), None)
+            if reference is None:
+                return data.copy()
+            n = len(reference)
+        elif isinstance(data, np.ndarray):
+            time_key = None
+            n = len(data)
+        else:
+            return {}
+
+        has_axis = current_time_axis is not None and len(current_time_axis) == n
+        if time_key:
+            axis = np.asarray(data[time_key])
+        elif has_axis:
+            axis = np.asarray(current_time_axis)
+        else:
+            axis = np.arange(n) / sampling_rate
+
+        first = axis.searchsorted(start_time)
+        last = axis.searchsorted(end_time, side="right")
+        outside = first == n or last == 0
+        if first == last:
+            if not outside:
+                raise ValueError("No electrical samples in the selected interval")
+            # 原按采样率裁切的路径对完全越界的区间取最近的边界点。
+            if n and (isinstance(data, np.ndarray) or not (time_key or has_axis)):
+                first = min(first, n - 1)
+                last = first + 1
+                has_axis = False
+            elif positive:
+                raise ValueError("Time range is outside the data range")
+            else:
+                return data.copy()
+        if delete_shift and first == 0 and last == n:
+            raise ValueError("The selection removes the entire recording")
+
+        if isinstance(data, dict):
+            processed_data = {}
+            if not time_key and not outside:
+                if positive:
+                    processed_data["Time"] = axis[first:last].copy()
+                elif delete_shift:
+                    processed_data["Time"] = self._delete_shift(axis, first, last, is_time=True)
+
+            for channel, values in data.items():
+                if not isinstance(values, np.ndarray):
+                    processed_data[channel] = values
+                elif positive:
+                    processed_data[channel] = values[first:last].copy()
+                elif delete_shift:
+                    processed_data[channel] = self._delete_shift(values, first, last, _is_time_channel(channel))
+                elif _is_time_channel(channel) or (selected_channel and channel != selected_channel):
+                    processed_data[channel] = values.copy()
+                else:
+                    processed_data[channel] = self._smart_fill_data(values, first, last, channel)
+            return processed_data
+
+        if positive:
+            result = data[first:last].copy()
+            if has_axis:
+                return {"Time": axis[first:last].copy(), "Data": result}
+            return result
+        return self._negative_trim_array_data(
+            data, first, last, axis if has_axis else None, negative_strategy, selected_channel)
+
+    @staticmethod
+    def _delete_shift(data, first, last, is_time=False):
+        result = np.concatenate((data[:first], data[last:]))
+        if is_time and last < len(data):
+            # 与 LdaRecording.trim 一致。删至末尾时没有需要平移的样本。
+            result[first:] -= data[last] - data[first]
+        return result
+
+    def _negative_trim_array_data(self, data, first, last, axis, strategy, selected_channel):
         """负剪切NumPy数组数据"""
-        start_sample = int(start_time * sampling_rate)
-        end_sample = int(end_time * sampling_rate)
-        
-        start_sample = max(0, min(start_sample, data.shape[0] - 1))
-        end_sample = max(start_sample + 1, min(end_sample, data.shape[0]))
-        
         if strategy == "delete_shift":
-            if data.ndim == 1:
-                before_data = data[:start_sample]
-                after_data = data[end_sample:]
-                result = np.concatenate([before_data, after_data])
-                
-                # 如果有时间轴,也需要处理时间平移
-                if current_time_axis is not None:
-                    time_before = current_time_axis[:start_sample]
-                    time_after = current_time_axis[end_sample:]
-                    if len(time_before) > 0 and len(time_after) > 0:
-                        time_gap = time_after[0] - time_before[-1]
-                        shifted_time = np.concatenate([time_before, time_after - time_gap])
-                        # 返回字典格式,包含时间轴
-                        return {"Time": shifted_time, "Data": result}
-                return result
-            else:
-                # 多通道数据
-                before_data = data[:start_sample, :]
-                after_data = data[end_sample:, :]
-                result = np.concatenate([before_data, after_data], axis=0)
-                
-                # 如果有时间轴,也需要处理时间平移
-                if current_time_axis is not None:
-                    time_before = current_time_axis[:start_sample]
-                    time_after = current_time_axis[end_sample:]
-                    if len(time_before) > 0 and len(time_after) > 0:
-                        time_gap = time_after[0] - time_before[-1]
-                        shifted_time = np.concatenate([time_before, time_after - time_gap])
-                        # 返回字典格式,包含时间轴
-                        return {"Time": shifted_time, "Data": result}
-                return result
-        else:  # smart_fill
-            if data.ndim == 1:
-                return self._smart_fill_data(data, start_sample, end_sample, "array_data")
-            else:
-                processed_data = data.copy()
-                for i in range(data.shape[1]):
-                    processed_data[:, i] = self._smart_fill_data(data[:, i], start_sample, end_sample, f"channel_{i}")
-                return processed_data
-    
+            result = self._delete_shift(data, first, last)
+            if axis is not None:
+                return {"Time": self._delete_shift(axis, first, last, is_time=True), "Data": result}
+            return result
+
+        if data.ndim == 1:
+            return self._smart_fill_data(data, first, last, "array_data")
+        processed_data = data.copy()
+        for i in range(data.shape[1]):
+            if not selected_channel or selected_channel == f"Channel {i+1}":
+                processed_data[:, i] = self._smart_fill_data(data[:, i], first, last, f"channel_{i}")
+        return processed_data
+
     def _smart_fill_data(self, data, start_sample, end_sample, channel_name):
         """智能数据填补：基于前后10个数据点的统计特征生成新数据"""
         logger.debug("Filling removed interval")

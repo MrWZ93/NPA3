@@ -194,7 +194,9 @@ class FileDataProcessor:
                 processed_data["Time"] = self.current_data["Time"]
                 processed_data = self.current_data.with_signals(processed_data)
             else:
-                processed_data = self._post_process_data(processed_data)
+                # Trim must preserve retained samples, including NaN and infinity.
+                if operation != ProcessingOp.TRIM:
+                    processed_data = self._post_process_data(processed_data)
                 if isinstance(self.current_data, H5Signals):
                     processed_data = self.current_data.with_signals(processed_data)
             

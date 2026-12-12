@@ -13,13 +13,13 @@ import json
 from PyQt6.QtCore import QThread, pyqtSignal
 from PyQt6.QtWidgets import QMessageBox
 
-from .psd_core import compute_psd, PSDCancelled
+from core.analysis.psd import compute_psd, PSDCancelled
 
 logger = logging.getLogger(__name__)
 
 
 class PSDWorker(QThread):
-    """PSD 计算工作线程，避免 UI 阻塞。计算本身在 psd_core.compute_psd 中。"""
+    """PSD 计算工作线程，避免 UI 阻塞。计算本身在 core.analysis.psd.compute_psd 中。"""
     finished_ok = pyqtSignal(object)   # (frequencies, psd, n_segments, job)
     progress = pyqtSignal(int)
     error = pyqtSignal(str)

@@ -69,7 +69,7 @@ def test_export_and_style_golden(tmp_path, monkeypatch):
 def test_state_label_visual_values():
     app = QApplication.instance() or QApplication([])
     from gui.components.histogram.state_label.state_label_dialog import StateLabelDialog
-    from gui.components.histogram.state_label.hmm_engine import HMMStateAnalyzer
+    from core.analysis.hmm import HMMStateAnalyzer
     dialog = StateLabelDialog()
     assert dialog.param_source_label.styleSheet() == 'color: #7f8c8d; font-size: 8.5pt; font-style: italic;'
     assert HMMStateAnalyzer.COLOR_PALETTE == [

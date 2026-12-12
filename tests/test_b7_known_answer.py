@@ -12,8 +12,8 @@ from core.data_context import DataContext
 from core.processing_chain import run_chain
 from gui.components.fitter_dialog.simple_fitter import SimpleFitterDialog, calculate_pore_diameter
 from gui.components.histogram.fitting_manager import FittingManager
-from gui.components.histogram.state_label.hmm_engine import HMMStateAnalyzer
-from gui.components.psd_analyzer.psd_core import compute_psd
+from core.analysis.hmm import HMMStateAnalyzer
+from core.analysis.psd import compute_psd
 
 
 @pytest.fixture(scope="module")

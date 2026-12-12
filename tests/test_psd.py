@@ -11,8 +11,8 @@ import numpy as np
 from scipy import signal
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from gui.components.psd_analyzer import psd_core  # noqa: E402
-from gui.components.psd_analyzer.psd_core import (  # noqa: E402
+from core.analysis import psd as psd_core  # noqa: E402
+from core.analysis.psd import (  # noqa: E402
     compute_psd, band_rms, segment_count, default_nperseg, unit_from_channel_name)
 
 FS = 100_000.0
@@ -58,7 +58,10 @@ def test_identical_to_scipy_welch_including_block_processing(monkeypatch):
                                     noverlap=int(nperseg * overlap), detrend=detrend)
         # 强制分成很多批计算，结果必须与一次算完完全一致
         monkeypatch.setattr(psd_core, "BLOCK_SAMPLES", 40_000)
-        f, p, n_seg = compute_psd(x, FS, nperseg, window=window, overlap=overlap, detrend=detrend)
+        progress = []
+        f, p, n_seg = compute_psd(x, FS, nperseg, window=window, overlap=overlap,
+                                  detrend=detrend, progress=progress.append)
+        assert len(progress) > 1 and progress[-1] == 100
         assert np.array_equal(f, ref_f)
         assert np.allclose(p, ref_p, rtol=1e-10, atol=0)
         assert n_seg == segment_count(len(x), nperseg, overlap)

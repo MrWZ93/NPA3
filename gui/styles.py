@@ -6,6 +6,8 @@
 
 import logging
 
+from core.palette import STATE_LABEL_PALETTE as STATE_LABEL_PALETTE
+
 logger = logging.getLogger(__name__)
 
 # 主色调定义
@@ -1093,16 +1095,6 @@ class StyleSheets:
 
 
 # State Label legacy visual values, centralized without recoloring.
-STATE_LABEL_PALETTE = ['#e74c3c',
- '#2ecc71',
- '#3498db',
- '#f39c12',
- '#9b59b6',
- '#1abc9c',
- '#d35400',
- '#34495e',
- '#e67e22',
- '#7f8c8d']
 STATE_LABEL_COLORS = {'level': '#e74c3c', 'annotation': 'white', 'legend_edge': '#cccccc'}
 STATE_LABEL_CSS = {'summary_table': '<style>table {width:100%; border-collapse:collapse;} td,th {padding:4px; '
                   'border-bottom:1px solid #ddd; font-size:9pt;} th {background-color:#f2f2f2; '

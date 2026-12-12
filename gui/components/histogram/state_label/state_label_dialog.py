@@ -22,7 +22,7 @@ from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as Navigation
 
 from gui.styles import STATE_LABEL_PALETTE, STATE_LABEL_CSS
 from .state_label_plot import StateLabelPlot
-from .hmm_engine import HMMStateAnalyzer
+from core.analysis.hmm import HMMStateAnalyzer
 from .exporter import StateLabelExporter
 
 

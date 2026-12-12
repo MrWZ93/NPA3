@@ -24,8 +24,8 @@
 | [core/processing/](../core/processing/base.py) | 处理算法：裁切（trim）、滤波与谐波拟合、陷波、组合滤波（filters）、基线校正（baseline）、电导换算（conductance），共同基类在 base |
 | [core/loaders/](../core/loaders/common.py)、[示波器 CSV](../core/load_oscilloscope_csv.py)、[LDA](../core/lda_recording.py)、[图像](../core/image_loader.py) | 各格式读取：csv、tdms、h5、abf，共享的时间通道判断和通道数量限制在 common。示波器 CSV 解析和 LDA 读写仍在各自模块。LDA 区分电信号和独立计时的位移观测。普通 H5 与 LDA 的元数据不同，见[已知局限](KNOWN_LIMITATIONS.md) |
 | [绘图交互](../core/plot_interaction_controller.py)、[降采样](../core/plot_decimation.py)、[导出](../gui/export_tools.py) | 共享导航、显示抽稀、文件选择及复制导出。分析使用数据数组，不从屏幕像素反推数值 |
-| [Histogram](../gui/components/histogram/histogram_dialog.py)、[拟合](../gui/components/histogram/fitting_manager.py)、[游标](../gui/components/histogram/cursor_manager.py)、[HMM](../gui/components/histogram/state_label/hmm_engine.py) | 分布、选区高斯拟合、读数和状态解码。State Label 的刷新与父窗口同步 |
-| [PSD 界面](../gui/components/psd_analyzer/psd_analyzer_dialog.py)、[计算线程](../gui/components/psd_analyzer/psd_worker.py)、[谱计算](../gui/components/psd_analyzer/psd_core.py) | 计算单边 Welch 功率谱及频带 RMS。保留谱的单位换算和归一化发生在绘图阶段，导出当前原单位谱 |
+| [Histogram](../gui/components/histogram/histogram_dialog.py)、[拟合](../gui/components/histogram/fitting_manager.py)、[游标](../gui/components/histogram/cursor_manager.py)、[HMM](../core/analysis/hmm.py) | 分布、选区高斯拟合、读数和状态解码。State Label 的刷新与父窗口同步 |
+| [PSD 界面](../gui/components/psd_analyzer/psd_analyzer_dialog.py)、[计算线程](../gui/components/psd_analyzer/psd_worker.py)、[谱计算](../core/analysis/psd.py) | 计算单边 Welch 功率谱及频带 RMS。保留谱的单位换算和归一化发生在绘图阶段，导出当前原单位谱 |
 | [Curve Fit](../gui/components/fitter_dialog/simple_fitter.py) | 按输入单位和电压增益转换到 V、nA，再拟合斜率和截距。电导以 nS 表示。固定曲线按显示轴换算，CSV 按各自输入单位导出 |
 | [Spikes 工作台](../gui/components/spikes_detector/window.py)、[Classic](../gui/components/spikes_detector/spikes_detector_dialog.py)、[分析库](../core/analysis/store.py) | LDA TDMS 工作台按来源文件读取，保存运行、修正和审核记录。Classic 接收适配后的可见数据与采样率。两者与普通分析快照的刷新路径不同 |
 | [本机接口](../api/http_bridge.py)、[服务](../api/service.py)、[MCP](../api/mcp_adapter.py) | AI link 开启时提供本机接口，服务层处理查询与运行包。外部客户端通过可选的标准输入输出适配器连接 |

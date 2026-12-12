@@ -33,7 +33,7 @@ from core.plot_decimation import plot_line
 from utils.config_manager import ConfigManager
 from gui.styles import UI, MAIN_PLOT_GRID_COLOR, COMPARE_PALETTE, trace_color, dialog_style, GESTURE_HINT_STYLE
 
-from .psd_core import (WINDOWS, band_rms, default_nperseg, segment_count)
+from core.analysis.psd import (WINDOWS, band_rms, default_nperseg, segment_count)
 from .psd_worker import (PSDWorker, export_psd_to_csv, export_psd_to_json,
                          export_psd_to_npy)
 

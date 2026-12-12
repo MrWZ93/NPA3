@@ -7,7 +7,7 @@ State Label Package for Histogram Component
 
 from .state_label_dialog import StateLabelDialog
 from .state_label_plot import StateLabelPlot
-from .hmm_engine import HMMStateAnalyzer
+from core.analysis.hmm import HMMStateAnalyzer
 from .exporter import StateLabelExporter
 
 __all__ = ['StateLabelDialog', 'StateLabelPlot', 'HMMStateAnalyzer', 'StateLabelExporter']

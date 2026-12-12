@@ -1,183 +1,70 @@
-# NPA3 - 神经物理数据可视化与分析工具 | Neural Physics Data Visualization and Analysis Tool
+# NPA
 
-## 项目概述 | Project Overview
+NPA 是用于查看、处理和分析纳米孔电信号的桌面工具。当前开发版为 **4.0.0a1**。从主窗口打开记录，在 **View** 选择通道，在 **Process** 组合处理步骤，再用 Histogram、State Label、PSD 或 Curve Fit 分析当前结果。
 
-NPA3是一个多格式神经物理数据可视化与分析工具，支持读取多种实验数据文件格式（TDMS、H5、ABF、CSV等），提供图形化界面，集成了数据可视化、分析和处理功能。
+- 时序输入支持 TDMS（含 LDA-Studio/1）、HDF5（`.h5`）、ABF 和 CSV。TDMS、ABF 分别需要 npTDMS、pyabf。可将处理后的波形另存为 H5。
+- 图像查看支持 TIFF、PNG、JPEG 和 BMP。图像模式不提供时序分析。
+- LDA TDMS 使用 Spikes 工作台。其他时序格式使用 Classic Spikes。
 
-NPA3 is a multi-format neural physics data visualization and analysis tool that supports reading various experimental data file formats (TDMS, H5, ABF, CSV, etc.), providing a graphical interface with integrated data visualization, analysis, and processing capabilities.
+**跨文件比较前先核对单位。** 普通 H5 另存时不会保留独立的单位属性。两条无单位的 PSD 曲线仍可同图显示，Curve Fit 也需要核对单位选择器。详见[已知局限](docs/KNOWN_LIMITATIONS.md)。
 
-## 主要特性 | Key Features
+## 安装和启动
 
-- **多格式支持**: 支持TDMS、H5、ABF和CSV等多种数据格式的读取和可视化
-- **强大的CSV支持**: 优化的CSV加载器，支持示波器CSV格式和大文件处理
-- **图形化界面**: 直观的三区域布局，包括文件浏览器、可视化区域和处理文件区域
-- **数据处理功能**: 多种数据处理工具，包括低通/高通滤波、基线校正、数据裁剪等
-- **高级分析工具**: 包括PSD分析器、曲线拟合工具和峰值检测器
-- **文件管理**: 处理后文件的保存和管理
-- **笔记功能**: 为数据文件添加笔记和注释
-- **可视化控制**: 细粒度控制可视化参数，包括采样率、通道选择、图表高度等
-- **侧边栏折叠**: 支持折叠左右侧边栏以专注于可视化
+使用 Python 3.13 和桌面图形环境。以下命令都从项目根目录运行。macOS 已验证离屏启动，Linux 未验证。建议使用全新的 Git 工作副本，部分测试依赖 Git 分支信息。
 
----
+### macOS / Linux · Bash
 
-- **Multi-format Support**: Read and visualize data in TDMS, H5, ABF, and CSV formats
-- **Robust CSV Support**: Optimized CSV loader with oscilloscope CSV format support and large file handling
-- **Graphical Interface**: Intuitive three-area layout with file browser, visualization area, and processed files area
-- **Data Processing**: Various data processing tools including low-pass/high-pass filtering, baseline correction, and data trimming
-- **Advanced Analysis Tools**: Including PSD analyzer, curve fitting tool, and spike detector
-- **File Management**: Save and manage processed files
-- **Notes Feature**: Add notes and annotations to data files
-- **Visualization Controls**: Fine-grained control of visualization parameters including sampling rate, channel selection, and chart heights
-- **Collapsible Sidebars**: Ability to collapse left and right sidebars to focus on visualization
-
-## 安装指南 | Installation Guide
-
-### 使用虚拟环境（推荐）| Using Virtual Environment (Recommended)
-
-#### Unix/macOS系统 | Unix/macOS Systems:
+推荐按 [requirements.txt](requirements.txt) 安装固定版本，包含 pytest。
 
 ```bash
-# 创建并配置虚拟环境 | Create and configure virtual environment
-./setup_venv.sh
-
-# 激活虚拟环境 | Activate virtual environment
+python3 -m venv venv
 source activate.sh
-
-# 运行应用程序 | Run the application
+python -m pip install -r requirements.txt
 python main.py
 ```
 
-#### Windows系统 | Windows Systems:
-
-```cmd
-# 创建并配置虚拟环境 | Create and configure virtual environment
-setup_venv.bat
-
-# 激活虚拟环境 | Activate virtual environment
-activate.bat
-
-# 运行应用程序 | Run the application
-python main.py
-```
-
-### 手动安装依赖 | Manual Dependency Installation
-
-如果不使用虚拟环境，可以直接安装依赖：
-
-If you prefer not to use a virtual environment, you can install dependencies directly:
+以后新开终端只需重新激活并启动。也可在**另一份干净副本**里运行安装脚本。脚本按可用版本安装，会覆盖该副本的 requirements.txt，未显式安装 pytest。若可选读取器安装失败，对应格式将不可用。
 
 ```bash
-pip install -r requirements.txt
+bash setup_venv.sh
+source activate.sh
+python main.py
 ```
 
-## 依赖项 | Dependencies
+### Windows · 命令提示符（未验证）
 
-主要依赖项包括：
+同样会改写 requirements.txt。先确认默认 Python 是 3.13。
 
-Main dependencies include:
-
-- PyQt6: 用于图形用户界面 | For graphical user interface
-- numpy, pandas: 用于数据处理 | For data processing
-- matplotlib: 用于数据可视化 | For data visualization
-- scipy: 用于信号处理 | For signal processing
-- h5py: 用于HDF5文件支持 | For HDF5 file support
-
-### 可选依赖 | Optional Dependencies
-
-- nptdms: 用于支持TDMS文件格式 | For TDMS file format support
-- pyabf: 用于支持ABF文件格式 | For ABF file format support
-
-## 项目结构 | Project Structure
-
-```
-NPA3/
-├── main.py                   # 程序入口点 | Program entry point
-├── core/                     # 核心功能模块 | Core functionality modules
-│   ├── data_processor.py     # 数据处理功能 | Data processing functionality
-│   ├── data_visualizer.py    # 数据可视化组件 | Data visualization component
-│   └── load_oscilloscope_csv.py # 示波器CSV加载器 | Oscilloscope CSV loader
-├── gui/                      # 界面组件 | GUI components
-│   ├── main_window.py        # 主窗口 | Main window
-│   ├── main_window_extension.py # 主窗口菜单 | Main window menus
-│   ├── tabs.py               # 标签页组件 | Tab components
-│   ├── processed_files_widget.py # 处理文件组件 | Processed files component
-│   ├── styles.py             # 样式定义 | Style definitions
-│   └── components/           # 其他UI组件 | Other UI components
-│       ├── psd_analyzer.py   # PSD分析器 | PSD analyzer
-│       ├── fitter_dialog.py  # 曲线拟合工具 | Curve fitting tool
-│       └── spikes_detector.py # 峰值检测器 | Spike detector
-└── utils/                    # 工具模块 | Utility modules
-    ├── config_manager.py     # 配置管理 | Configuration management
-    └── notes_manager.py      # 笔记管理功能 | Notes management functionality
+```bat
+setup_venv.bat
+activate.bat
+python main.py
 ```
 
-## 使用方法 | Usage Instructions
+## 配置和测试
 
-1. **浏览数据文件夹** | **Browse Data Folder**:
-   - 点击"Open Folder"按钮或使用"Browse..."浏览并选择包含数据文件的文件夹
-   - Click the "Open Folder" button or use "Browse..." to browse and select a folder containing data files
+默认配置目录为用户主目录下的 `.npa`，包括配置、笔记和异常日志。启动前可用 `NPA_CONFIG_DIR` 指定其他目录。Spikes 分析库单独使用 `NPA_LIBRARY_DIR`，默认在用户主目录的 `.npa/analysis`。
 
-2. **加载数据文件** | **Load Data File**:
-   - 从文件列表中选择要分析的文件
-   - Select a file to analyze from the file list
+在固定版本环境中先切到项目的物理路径，避免符号链接影响分支检测测试。后两条命令任选其一，可显式指定解释器并排除外置数据测试，也可在已激活的环境里只跑一个文件。
 
-3. **数据可视化** | **Data Visualization**:
-   - 查看中央面板中的图表可视化
-   - 使用可视化控制面板调整采样率、选择要显示的通道等
-   - View chart visualization in the central panel
-   - Use the visualization control panel to adjust sampling rate, select channels to display, etc.
+```bash
+cd -P .
+PYTHON=venv/bin/python scripts/run_tests.sh --synthetic -q
+scripts/run_tests.sh tests/test_b7_known_answer.py -q
+```
 
-4. **数据处理** | **Data Processing**:
-   - 在"Data Processing"标签页中选择处理操作（如滤波、基线校正等）
-   - 设置处理参数并点击"Process"按钮
-   - Select processing operations (like filtering, baseline correction, etc.) in the "Data Processing" tab
-   - Set processing parameters and click the "Process" button
+[测试入口](scripts/run_tests.sh) 默认使用 python3，在临时工作目录中隔离配置并使用 Qt 离屏模式。不指定文件且省略 `--synthetic` 时也会收集真实数据测试，找不到指定数据时自动跳过。
 
-5. **保存结果** | **Save Results**:
-   - 处理完成后点击"Save Results"按钮保存处理后的数据
-   - 保存的文件将出现在右侧的处理文件面板中
-   - After processing, click the "Save Results" button to save the processed data
-   - Saved files will appear in the processed files panel on the right
+## 可选 MCP 适配器
 
-6. **高级分析** | **Advanced Analysis**:
-   - 在主窗口加载时间序列后打开 PSD、Curve Fit 或 Histogram。工具保留打开时的数据快照，更换数据或采样率后关闭并重开工具以刷新。State Label 从 Histogram 打开。
-   - Load a time series in the main window before opening PSD, Curve Fit or Histogram. Close and reopen the tool to refresh its snapshot after changing data or sampling rate. Open State Label from Histogram.
-   - LDA TDMS → Spikes Workbench. Other time series → Spikes Detector (Legacy).
+仅在需要外部客户端连接 Spikes 工作台时安装 [requirements-mcp.txt](requirements-mcp.txt)。未安装 mcp 时，有 5 项适配器测试会跳过。
 
-7. **添加笔记** | **Add Notes**:
-   - 在"Notes"标签页中为数据文件添加笔记和注释
-   - Add notes and annotations to data files in the "Notes" tab
+```bash
+python -m pip install -r requirements-mcp.txt
+```
 
-## 提示与技巧 | Tips and Tricks
+打开工作台的 **AI link**，按面板提示配置客户端。客户端使用同一虚拟环境，以项目根目录为工作目录，通过标准输入输出启动 `python -m api.mcp_adapter`。仅在需要连接时开启，并核对允许客户端访问的记录。
 
-- 使用左右侧边栏的折叠按钮（◀/▶）可以扩大可视化区域
-- 在可视化控制面板中调整子图高度以便更好地查看多通道数据
-- 使用"Sync X-Axis"选项可以在多通道数据中同步X轴缩放和平移
+## 项目文档
 
-- Use the left and right sidebar collapse buttons (◀/▶) to expand the visualization area
-- Adjust subplot heights in the visualization control panel for better viewing of multi-channel data
-- Use the "Sync X-Axis" option to synchronize X-axis zooming and panning in multi-channel data
-
-## NPA4（开发中）| NPA4 (in development)
-
-分支 `npa4`，版本 `4.0.0a1`。新的 Spikes Detector 是一个审核工作台：AI 助手在 NPA 之外写识别算法，把结果作为图层推进来；你在程序里浏览、对比、修改、标出看过的范围；你的修改保存下来，下一版结果推进来时自动与它比对。只支持 LDA 的 TDMS 文件，其他格式仍打开原来的 Spikes Detector。
-
-- 使用说明：新 Spikes Detector 窗口右上角的 `?`。
-- 连接 AI：点击 `AI link` → `Connect your AI`，打开链接，复制 Claude Desktop / Claude Code / Codex 的配置；面板检查 MCP 依赖，缺少时可复制安装命令。配置后重启 AI 客户端，再复制面板里的中文开场白。先讨论识别方案，再让 AI 在外部运行并推入结果；检查修改后告诉 AI，它会读取修正并推新版。新版自动与上一版一起显示，在 Check 查看比对；满意后点 `Save version…` 起名、写备注并确认保留。
-- 逐项变化：`CHANGELOG.md`。设计文档：`docs/superpowers/specs/`。
-
-Branch `npa4`, version `4.0.0a1`. The new Spikes Detector is a review workbench: an AI assistant writes detection algorithms outside NPA and pushes the results in as layers; you browse, compare and correct them in the program and mark what you have reviewed; your corrections are kept, and the next version of the results is checked against them automatically. LDA TDMS files only; other formats still open the previous Spikes Detector.
-
-- Guide: the `?` button at the top right of the new Spikes Detector window.
-- Connecting an AI: open `AI link → Connect your AI`, enable the link and copy the setup for Claude Desktop, Claude Code or Codex. The panel checks MCP dependencies and supplies an install command if needed. Restart your client, then copy the opening message. Discuss detection first; the AI runs externally and pushes results. Correct mistakes, tell your AI to read the corrections, then compare the next version in Check. New results appear beside the previous version automatically. Use `Save version…` to name, annotate and confirm the version you want to keep.
-- Changes item by item: `CHANGELOG.md`. Design documents: `docs/superpowers/specs/`.
-
-## 版本信息 | Version Information
-
-当前版本：3.1（main）；开发中：4.0.0a1（分支 `npa4`）。更新日志见 `CHANGELOG.md`。
-
-Current version: 3.1 (main); in development: 4.0.0a1 (branch `npa4`). See `CHANGELOG.md` for the changelog.
-
-## 许可证 | License
-
-[项目许可证信息 | Project License Information]
+[更新日志](CHANGELOG.md) · [行为验收](docs/ACCEPTANCE.md) · [架构](docs/ARCHITECTURE.md) · [已知局限](docs/KNOWN_LIMITATIONS.md) · [发布草案](docs/RELEASE.md) · [日志提案](docs/LOGGING.md) · [交接入口](docs/HANDOFF.md)

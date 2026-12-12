@@ -3,11 +3,13 @@
 ## 项目概览
 
 **项目名称：** NPA3 - Neural Physics Data Visualization and Analysis Tool  
-**开发者：** mr.curlyw (zwang094@fiu.edu)  
+**开发者：** mr.curlyw  
 **当前版本：** 3.6 (分支 `event_detection`，基于 `v3.6_psd` ← `v3.5_ui_unify` ← `v3.4_conductance_dialogs` ← `ui_polish` ← `plot_decimation`，均未合并到 main)  
 **项目性质：** 个人持续优化项目  
 **最后更新：** 2026-12-11（NPA4 开发中：`4.0.0a1`，分支 `npa4`，见下方"NPA4"一节和 `CHANGELOG.md`）  
 **开发语言：** Python 3.13  
+
+> **B 线（分支 `arch-ux`）说明，2026-12-13。** 本文件下方多为 v3.x 和 NPA4 的历史说明。当前架构、数据流和各模块职责以 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 为准，进度与恢复入口见 [docs/HANDOFF.md](docs/HANDOFF.md) 和 [docs/project/ROADMAP.md](docs/project/ROADMAP.md)，安装与测试命令见 [README.md](README.md)。
 
 ## 项目描述
 
@@ -80,25 +82,30 @@ npTDMS==1.10.0         # TDMS格式支持
 pyabf==2.3.8           # ABF格式支持
 ```
 
-### 项目结构
+### 项目结构（B 线 arch-ux）
 ```
-NPA3/
-├── main.py                    # 应用程序入口
-├── core/                      # 核心数据处理模块
-│   ├── data_processor.py      # 数据处理引擎
-│   ├── data_visualizer.py     # 可视化组件
-│   └── load_oscilloscope_csv.py # 示波器CSV专用加载器
-├── gui/                       # 图形界面系统
-│   ├── main_window.py         # 主窗口框架
-│   ├── components/            # 分析工具组件
-│   │   ├── psd_analyzer/      # PSD分析器
-│   │   ├── fitter_dialog/     # 曲线拟合工具
-│   │   ├── histogram/         # 直方图分析器
-│   │   └── spikes_detector/   # 峰值检测器
-│   └── styles.py              # 界面样式定义
-└── utils/                     # 工具模块
-    ├── config_manager.py      # 配置管理
-    └── notes_manager.py       # 笔记管理系统
+main.py                        # 应用程序入口
+core/                          # 不依赖界面的数据与算法（少数模块仍含 Qt 控件，待 B8 分层整理）
+  data_processor.py            # FileDataProcessor：当前数据、加载调度与回滚、处理、H5 保存
+  data_context.py              # 分析快照 DataContext 与通道单位信息
+  units.py                     # 统一物理单位表与换算
+  h5_save.py                   # H5 安全写入（临时文件、读回核对、替换）
+  loaders/                     # tdms / h5 / abf / csv 读取与通道数限制
+  processing/                  # 裁切、滤波、基线、电导等处理算法
+  processing_chain.py、processing_ops.py   # 非破坏式处理链与操作标识
+  lda_recording.py、load_oscilloscope_csv.py、image_loader.py
+  analysis/                    # Spikes 工作台分析库
+gui/
+  main_window.py               # 主窗口（文件、视图、处理会话、分析窗口路由）
+  main_window_extension.py     # 菜单栏定义（显式转调）
+  tabs.py、process_controls.py # View / Process 面板
+  channel_units.py             # 补单位对话框
+  components/                  # histogram、psd_analyzer、fitter_dialog、spikes_detector、copy_figure 等工具窗口
+  styles.py                    # 界面样式
+api/                           # 本机接口与 MCP 适配器
+utils/                         # 配置、笔记、文件工具
+tests/                         # 自动测试，入口 scripts/run_tests.sh
+docs/                          # 架构、验收、已知局限、交接与路线图
 ```
 
 ## 版本计划
@@ -221,7 +228,7 @@ NPA3/
 - 顺带修复：切换到 Histogram 标签页时 `_update_subplot3_histogram` 引用已删除的 `popup_cursor_manager` 报错。
 - 已知未修（原有问题）：拟合列表右键 `Edit Parameters` 调用不存在的 `update_specific_fit`，编辑拟合参数没有效果。
 - **Δ std**（2026-12-09 晚）：Δ std = √(σ² + σ₀²)，σ 为该台阶高斯的宽度，σ₀ 为基线的噪声宽度。σ₀ 来源：Auto / 右键设为基线 / Lock → 该拟合的 σ；Window → 时间窗高斯拟合的 σ；手动输入可写 `I₀ ± σ₀`（也接受 `I₀, σ₀`）；Cursor 和只输入 I₀ 时 σ₀ 未知，Δ std 显示 —。`resolve()` 返回 `Resolved(value, se, label, fit_index, sigma)`。CSV 增加 `delta_std` 列和 `# Baseline sigma0`。另保留 SE of Δ（拟合标准误差合成，表示位置估计精度，远小于 std）。
-- **Fit Results 面板重做**（`fit_info_panel.py`）：拟合列表改为表格（G# / μ / σ / Δ / Δ std，基线行 Δ 列显示 I₀），下方 Details 显示所选拟合的全部数值（含 μ 与 Δ 的 SE）；Baseline 区域显示 I₀、σ₀ 和来源，按钮一行、输入框一行，高度固定不被压缩。原 Copy（文字报告）和 μσ 两个按钮合并为 **Copy**（按设置复制表格，制表符分隔，6 位有效数字）+ **⚙** 菜单：勾选复制哪些列（Fit # / Amplitude / μ / SE of μ / σ / FWHM / Δ / Δ std / SE of Δ / 拟合范围）、是否带表头、是否包含基线行、是否只复制选中的拟合；"Copy text report" 在菜单里（两个标签页都可用）。设置保存在 `~/.npa3/histogram_copy_settings.json`，默认 μ / σ / Δ / Δ std、无表头、含基线行。`fit_list` 保留为兼容接口（count / item(i).data(UserRole) / clear）。
+- **Fit Results 面板重做**（`fit_info_panel.py`）：拟合列表改为表格（G# / μ / σ / Δ / Δ std，基线行 Δ 列显示 I₀），下方 Details 显示所选拟合的全部数值（含 μ 与 Δ 的 SE）；Baseline 区域显示 I₀、σ₀ 和来源，按钮一行、输入框一行，高度固定不被压缩。原 Copy（文字报告）和 μσ 两个按钮合并为 **Copy**（按设置复制表格，制表符分隔，6 位有效数字）+ **⚙** 菜单：勾选复制哪些列（Fit # / Amplitude / μ / SE of μ / σ / FWHM / Δ / Δ std / SE of Δ / 拟合范围）、是否带表头、是否包含基线行、是否只复制选中的拟合；"Copy text report" 在菜单里（两个标签页都可用）。设置保存在 `~/.npa3/histogram_copy_settings.json`，默认 μ / σ / Δ / Δ std、无表头、含基线行。`fit_list` 兼容接口已在 B 线 B6.3 移除，拟合数据从拟合表格与共享拟合数据读取（B 线与 npa4 合并时须迁移相关测试，见 Issue #8）。
 - **外观修正**：右侧卡片恢复白底（与左侧侧栏一致），去掉卡片内重复的 "Fit Results" 标题（外面已有 Gaussian Fit Results）。Baseline 区域改为与 Details 相同的 QGroupBox（标题在边框上，不另设灰底；原来自设的浅灰底与面板背景几乎相同，里面的标签还各自带一块底色）。全局 `QToolTip` 改为白底深字加边框（原为深底白字 + `border: none`，macOS 上背景色常常不生效，变成浅底白字看不清）。
 - **右侧面板**：宽度 300（左侧仍 270）；Fit Results 与 Cursor Management 的分割器不再允许把某一部分压到最小尺寸以下，窗口太矮时右侧整体滚动；Cursor List 最小高度 120 → 70。
 - 测试：`tests/test_histogram_baseline.py`。

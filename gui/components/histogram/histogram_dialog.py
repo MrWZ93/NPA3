@@ -5,6 +5,7 @@ Histogram Dialog - 重构版直方图分析对话框
 采用模块化设计，简化UI布局，提升用户体验
 """
 
+import logging
 import os
 from gui.analysis_window import AnalysisSourceTitle
 from utils.config_manager import ConfigManager
@@ -22,6 +23,8 @@ from .export_tools import IntegratedDataExporter, ImageClipboardManager, Histogr
 from .dialog_config import DialogConfig, UITexts
 from .state_label import StateLabelDialog
 from .baseline import HistogramBaseline, estimate_level
+
+logger = logging.getLogger(__name__)
 
 
 class HistogramDialog(AnalysisSourceTitle, QDialog):
@@ -129,13 +132,12 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
         self._baseline_inverted = bool(self.histogram_control.invert_data_check.isChecked())
         
         # 连接cursor可见性切换信号
-        if hasattr(self, 'cursor_info_panel'):
-            self.cursor_info_panel.toggle_cursors_visibility_requested.connect(self.on_toggle_cursors_visibility)
+        self.cursor_info_panel.toggle_cursors_visibility_requested.connect(self.on_toggle_cursors_visibility)
         
         # 关键新增：连接cursor位置更新信号到本对话框的处理方法
-        if hasattr(self, 'plot_canvas') and hasattr(self.plot_canvas, 'cursor_position_updated'):
+        if hasattr(self.plot_canvas, 'cursor_position_updated'):
             self.plot_canvas.cursor_position_updated.connect(self.on_cursor_position_updated)
-        if hasattr(self, 'subplot3_canvas') and hasattr(self.subplot3_canvas, 'cursor_position_updated'):
+        if hasattr(self.subplot3_canvas, 'cursor_position_updated'):
             self.subplot3_canvas.cursor_position_updated.connect(self.on_cursor_position_updated)
     
     # ================ 核心业务方法 ================
@@ -249,42 +251,35 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
                     visibility = self.plot_canvas.get_cursors_visible()
                     self.subplot3_canvas.set_cursors_visible(visibility)
                     # 更新按钮文本
-                    if hasattr(self, 'cursor_info_panel'):
-                        self.cursor_info_panel.update_visibility_button_text(visibility)
+                    self.cursor_info_panel.update_visibility_button_text(visibility)
                 
                 self.status_bar.showMessage(DialogConfig.STATUS_MESSAGES['histogram_view'])
                 
                 # 在切换到histogram tab后，立即更新cursor info panel
-                if hasattr(self, 'cursor_info_panel'):
-                    
-                    # 在histogram tab中禁用Position Control（因为cursor不可见）
-                    self.cursor_info_panel.update_position_label_for_tab(is_histogram_tab=True)
-                    
-                    self.update_cursor_info_panel()
+                # 在histogram tab中禁用Position Control（因为cursor不可见）
+                self.cursor_info_panel.update_position_label_for_tab(is_histogram_tab=True)
+                self.update_cursor_info_panel()
                 
             elif index == 0:  # 主视图标签页
                 self._sync_cursor_manager_to_canvas(self.plot_canvas)
                 
                 # 在切换回主视图时，更新subplot3中的拟合显示
-                if (hasattr(self, 'plot_canvas') and 
-                    hasattr(self.plot_canvas, '_update_ax3_fit_display')):
+                if hasattr(self.plot_canvas, '_update_ax3_fit_display'):
                     self.plot_canvas._update_ax3_fit_display()
                     self.plot_canvas.draw()
                 
                 self.status_bar.showMessage(DialogConfig.STATUS_MESSAGES['main_view'])
                 
                 # 在切换到主视图后，也更新cursor info panel
-                if hasattr(self, 'cursor_info_panel'):
-                    # 恢复Position Control的正常功能
-                    self.cursor_info_panel.update_position_label_for_tab(is_histogram_tab=False)
-                    
-                    self.update_cursor_info_panel()
+                # 恢复Position Control的正常功能
+                self.cursor_info_panel.update_position_label_for_tab(is_histogram_tab=False)
+                self.update_cursor_info_panel()
                 
             # 不在tab切换时更新cursor info panel，避免不必要的刷新
             # self.update_cursor_info_panel()
                 
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not synchronize the histogram tabs (%s)", type(exc).__name__)
         finally:
             self._changing_tab = False
     
@@ -300,13 +295,12 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
             
         # 强制清除Fit Results面板
         try:
-            if hasattr(self, 'fit_info_panel') and self.fit_info_panel is not None:
-                # 直接清空列表
-                self.fit_info_panel.fit_list.clear()
-                # 调用正式的清除方法
-                self.fit_info_panel.clear_all_fits()
-        except Exception as e:
-            pass
+            # 直接清空列表
+            self.fit_info_panel.fit_list.clear()
+            # 调用正式的清除方法
+            self.fit_info_panel.clear_all_fits()
+        except Exception as exc:
+            logger.warning("Could not clear the fit panel (%s)", type(exc).__name__)
             
         # 调用综合清除方法
         self._clear_shared_fits_on_data_change()
@@ -326,8 +320,8 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
             
             self.status_bar.showMessage(f"Region selected: {x_min:.3f} to {x_max:.3f}")
             
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not redraw the selected region (%s)", type(exc).__name__)
     
     # ================ 拟合相关方法 ================
     
@@ -402,8 +396,8 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
                 force_update = True
                 # 使用强制更新模式实现实时更新
                 self.cursor_info_panel.refresh_cursor_list(cursor_info, force_update)
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not synchronize the cursor panel (%s)", type(exc).__name__)
     
     def delete_cursor(self, cursor_id):
         """删除指定cursor"""
@@ -446,11 +440,7 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
         # 这样可以减少GUI更新的频率，提高拖拽性能
         
         # 直接调用控制器的节流更新方法
-        if hasattr(self, 'controller'):
-            self.controller.on_cursor_position_updated(cursor_id, new_position)
-        else:
-            # 如果控制器不可用，直接更新（但这种情况不应该发生）
-            self.update_cursor_info_panel()
+        self.controller.on_cursor_position_updated(cursor_id, new_position)
         
     def on_cursor_selection_changed(self, cursor_id):
         """Cursor选择变化处理"""
@@ -472,8 +462,8 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
             status = f"Selected cursor {cursor_id} from plot" if cursor_id is not None and cursor_id >= 0 else "Cursor selection cleared from plot"
             self.status_bar.showMessage(status)
                 
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not synchronize the cursor selection (%s)", type(exc).__name__)
         finally:
             self._handling_cursor_selection = False
     
@@ -500,10 +490,6 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
     def on_copy_images(self):
         """图像复制处理"""
         try:
-            if not hasattr(self, 'plot_canvas') or not hasattr(self, 'subplot3_canvas'):
-                self.status_bar.showMessage("No images available to copy")
-                return
-            
             success, message = ImageClipboardManager.copy_combined_images_to_clipboard(
                 self.plot_canvas, self.subplot3_canvas
             )
@@ -545,11 +531,10 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
                     visibility = self.plot_canvas.get_cursors_visible()
                     self.subplot3_canvas.set_cursors_visible(visibility)
                     # 更新按钮文本
-                    if hasattr(self, 'cursor_info_panel'):
-                        self.cursor_info_panel.update_visibility_button_text(visibility)
+                    self.cursor_info_panel.update_visibility_button_text(visibility)
                 
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not update the analysis histogram (%s)", type(exc).__name__)
         finally:
             self._updating_subplot3 = False
     
@@ -557,72 +542,57 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
         """数据变化时清除共享拟合数据 - 增强版"""
         
         # 第1步：清除共享拟合数据
-        if hasattr(self, 'shared_fit_data') and self.shared_fit_data:
-            if self.shared_fit_data.has_fits():
-                self.shared_fit_data.clear_fits()
-            else:
-                pass
-        else:
-            pass
+        if self.shared_fit_data.has_fits():
+            self.shared_fit_data.clear_fits()
             
         # 第2步：清除subplot3_canvas中的拟合显示
-        if hasattr(self, 'subplot3_canvas'):
-            try:
-                if hasattr(self.subplot3_canvas, 'clear_fits'):
-                    self.subplot3_canvas.clear_fits()
-                    
-                # 清除subplot3_canvas自身的拟合数据
-                if hasattr(self.subplot3_canvas, 'fitting_manager') and self.subplot3_canvas.fitting_manager:
-                    if hasattr(self.subplot3_canvas.fitting_manager, 'gaussian_fits'):
-                        self.subplot3_canvas.fitting_manager.gaussian_fits.clear()
-                        
-            except Exception as e:
-                pass
+        try:
+            if hasattr(self.subplot3_canvas, 'clear_fits'):
+                self.subplot3_canvas.clear_fits()
+            # 清除subplot3_canvas自身的拟合数据
+            if hasattr(self.subplot3_canvas, 'fitting_manager') and self.subplot3_canvas.fitting_manager:
+                if hasattr(self.subplot3_canvas.fitting_manager, 'gaussian_fits'):
+                    self.subplot3_canvas.fitting_manager.gaussian_fits.clear()
+        except Exception as exc:
+            logger.warning("Could not clear fits in the analysis histogram (%s)", type(exc).__name__)
                 
         # 第3步：清除主视图subplot3中的拟合线条
-        if hasattr(self, 'plot_canvas'):
-            try:
-                if hasattr(self.plot_canvas, '_ax3_fit_lines') and self.plot_canvas._ax3_fit_lines:
-                    for line in self.plot_canvas._ax3_fit_lines[:]:
-                        try:
-                            if line and line in self.plot_canvas.ax3.lines:
-                                line.remove()
-                        except:
-                            pass
-                    self.plot_canvas._ax3_fit_lines.clear()
-                    
-                # 清除plot_canvas自身的拟合数据
-                if hasattr(self.plot_canvas, 'fitting_manager') and self.plot_canvas.fitting_manager:
-                    if hasattr(self.plot_canvas.fitting_manager, 'gaussian_fits'):
-                        self.plot_canvas.fitting_manager.gaussian_fits.clear()
-                        
-            except Exception as e:
-                pass
+        try:
+            if hasattr(self.plot_canvas, '_ax3_fit_lines') and self.plot_canvas._ax3_fit_lines:
+                for line in self.plot_canvas._ax3_fit_lines[:]:
+                    try:
+                        if line and line in self.plot_canvas.ax3.lines:
+                            line.remove()
+                    except (ValueError, NotImplementedError):
+                        # 重绘清空坐标轴后，旧图元可能已脱离坐标轴。
+                        pass
+                self.plot_canvas._ax3_fit_lines.clear()
+            # 清除plot_canvas自身的拟合数据
+            if hasattr(self.plot_canvas, 'fitting_manager') and self.plot_canvas.fitting_manager:
+                if hasattr(self.plot_canvas.fitting_manager, 'gaussian_fits'):
+                    self.plot_canvas.fitting_manager.gaussian_fits.clear()
+        except Exception as exc:
+            logger.warning("Could not clear fits in the main view (%s)", type(exc).__name__)
                 
         # 第4步：强制清除拟合信息面板
         try:
-            if hasattr(self, 'fit_info_panel') and self.fit_info_panel is not None:
-                # 直接清空列表
-                self.fit_info_panel.fit_list.clear()
-                # 调用正式的清除方法
-                self.fit_info_panel.clear_all_fits()
-                # 显示提示信息
-                self.fit_info_panel.info_label.show()
-                self.fit_info_panel.stats_label.setText("Select a fit to view its details")
-            else:
-                pass
+            # 直接清空列表
+            self.fit_info_panel.fit_list.clear()
+            # 调用正式的清除方法
+            self.fit_info_panel.clear_all_fits()
+            # 显示提示信息
+            self.fit_info_panel.info_label.show()
+            self.fit_info_panel.stats_label.setText("Select a fit to view its details")
         except Exception as e:
             import traceback
             traceback.print_exc()
                 
         # 第5步：重绘所有相关的画布
         try:
-            if hasattr(self, 'subplot3_canvas'):
-                self.subplot3_canvas.draw()
-            if hasattr(self, 'plot_canvas'):
-                self.plot_canvas.draw()
-        except Exception as e:
-            pass
+            self.subplot3_canvas.draw()
+            self.plot_canvas.draw()
+        except Exception as exc:
+            logger.warning("Could not redraw the canvases after clearing fits (%s)", type(exc).__name__)
                 
     
     def _sync_cursor_manager_to_canvas(self, canvas):
@@ -734,8 +704,8 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
                     canvas.cursor_counter = canvas.cursor_manager.cursor_counter
                 if hasattr(canvas, 'selected_cursor'):
                     canvas.selected_cursor = canvas.cursor_manager.selected_cursor
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not synchronize cursor attributes (%s)", type(exc).__name__)
     
     def on_toggle_cursors_visibility(self):
         """处理cursor可见性切换请求"""
@@ -755,8 +725,7 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
                         self.plot_canvas.set_cursors_visible(new_visibility)
                 
                 # 更新cursor信息面板按钮文本
-                if hasattr(self, 'cursor_info_panel'):
-                    self.cursor_info_panel.update_visibility_button_text(new_visibility)
+                self.cursor_info_panel.update_visibility_button_text(new_visibility)
                 
                 
                 status = "visible" if new_visibility else "hidden"
@@ -818,14 +787,13 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
         try:
             fits = self._current_fits()
             resolved = self.baseline.resolve(fits)
-            if hasattr(self, 'fit_info_panel'):
-                self.fit_info_panel.apply_baseline(self.baseline.describe(fits), self.baseline.mode,
-                                                   self.baseline.relative_axis, resolved, fits)
-            fm = getattr(getattr(self, 'subplot3_canvas', None), 'fitting_manager', None)
+            self.fit_info_panel.apply_baseline(self.baseline.describe(fits), self.baseline.mode,
+                                               self.baseline.relative_axis, resolved, fits)
+            fm = getattr(self.subplot3_canvas, 'fitting_manager', None)
             if fm is not None:
                 fm.refresh_labels()
-            for canvas in (getattr(self, 'plot_canvas', None), getattr(self, 'subplot3_canvas', None)):
-                if canvas is not None and hasattr(canvas, 'draw_baseline_markers'):
+            for canvas in (self.plot_canvas, self.subplot3_canvas):
+                if hasattr(canvas, 'draw_baseline_markers'):
                     canvas.draw_baseline_markers()
                     canvas.draw_idle()
         except Exception as e:
@@ -834,10 +802,8 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
     
     def _reset_baseline(self):
         """换文件 / 换通道：基线回到自动"""
-        if hasattr(self, 'plot_canvas'):
-            self.plot_canvas.cancel_baseline_pick()
-        if hasattr(self, 'fit_info_panel'):
-            self.fit_info_panel.set_baseline_pick_active(False)
+        self.plot_canvas.cancel_baseline_pick()
+        self.fit_info_panel.set_baseline_pick_active(False)
         self.baseline.reset()
     
     def on_baseline_auto(self):

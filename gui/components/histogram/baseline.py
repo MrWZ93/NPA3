@@ -14,6 +14,7 @@ Histogram 台阶分析的基线 I₀
 换文件、换通道时回到 auto。
 """
 
+import logging
 import math
 import re
 from collections import namedtuple
@@ -21,6 +22,8 @@ from collections import namedtuple
 import numpy as np
 from PyQt6.QtCore import QObject, pyqtSignal
 from matplotlib.ticker import Locator, MaxNLocator, FuncFormatter, ScalarFormatter
+
+logger = logging.getLogger(__name__)
 
 BASELINE_COLOR = "#3c4650"
 
@@ -36,7 +39,8 @@ def _finite(x):
 def fit_mu(fit):
     try:
         return float(fit['popt'][1])
-    except Exception:
+    except (KeyError, IndexError, TypeError, ValueError, OverflowError):
+        # 缺少有效的拟合参数时，自动基线跳过这一项。
         return None
 
 
@@ -48,7 +52,8 @@ def fit_mu_se(fit):
 def fit_sigma(fit):
     try:
         return abs(float(fit['popt'][2]))
-    except Exception:
+    except (KeyError, IndexError, TypeError, ValueError, OverflowError):
+        # 缺少有效的拟合参数时，自动基线跳过这一项。
         return None
 
 
@@ -95,8 +100,8 @@ def estimate_level(samples):
                             bounds=([0, core.min(), sigma * 0.05], [counts.max() * 3, core.max(), sigma * 20]),
                             maxfev=4000)
         mu, sigma = float(popt[1]), float(popt[2])
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Baseline fit unavailable, using the median (%s)", type(exc).__name__)
     # 有效样本数：滤波数据的相邻样本相关
     d = core - core.mean()
     denom = float(np.dot(d, d))

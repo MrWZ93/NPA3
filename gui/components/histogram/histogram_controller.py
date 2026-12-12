@@ -5,11 +5,14 @@ Histogram Controller - 直方图控制器
 负责协调模型（数据管理器）和视图（对话框）之间的交互
 """
 
+import logging
 from gui.export_tools import choose_export_file
 import os
 import numpy as np
 from gui.styles import trace_color
 from .error_handler import ErrorHandler
+
+logger = logging.getLogger(__name__)
 
 class HistogramController:
     """直方图控制器，负责协调模型和视图"""
@@ -121,8 +124,8 @@ class HistogramController:
             if hasattr(self.view, 'update_statistics_display'):
                 self.view.update_statistics_display(stats_info)
             
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not update histogram statistics (%s)", type(exc).__name__)
     
     def _update_highlighted_statistics(self):
         """更新高亮区域的统计信息"""
@@ -317,8 +320,8 @@ class HistogramController:
                 self.view.fit_info_panel.fit_list.clear()
                 # 调用正式的清除方法
                 self.view.fit_info_panel.clear_all_fits()
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not clear the fit panel (%s)", type(exc).__name__)
             
         # 调用视图的综合清除方法
         if hasattr(self.view, '_clear_shared_fits_on_data_change'):

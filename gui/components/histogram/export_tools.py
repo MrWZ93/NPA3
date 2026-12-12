@@ -5,6 +5,7 @@ Export Tools - 导出工具
 提供直方图数据导出和图像复制功能
 """
 
+import logging
 from gui.export_tools import (open_csv, csv_writer, choose_export_directory,
                               copy_pixmap_to_clipboard, copy_text_to_clipboard)
 import os
@@ -15,6 +16,8 @@ from PyQt6.QtWidgets import QWidget, QVBoxLayout, QPushButton, QProgressDialog
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QPixmap, QImage
 from PIL import Image
+
+logger = logging.getLogger(__name__)
 
 class ExportToolsPanel(QWidget):
     """导出和复制工具面板"""
@@ -217,7 +220,8 @@ class IntegratedDataExporter:
                     
             return True
             
-        except Exception as e:
+        except Exception as exc:
+            logger.warning("Could not export histogram metadata (%s)", type(exc).__name__)
             return False
     
     def _export_histogram_stats(self, file_path):
@@ -287,7 +291,8 @@ class IntegratedDataExporter:
             
             return True
             
-        except Exception as e:
+        except Exception as exc:
+            logger.warning("Could not export histogram statistics (%s)", type(exc).__name__)
             return False
     
     def _export_fit_data(self, file_path):
@@ -361,7 +366,8 @@ class IntegratedDataExporter:
             
             return True
             
-        except Exception as e:
+        except Exception as exc:
+            logger.warning("Could not export Gaussian fits (%s)", type(exc).__name__)
             return False
     
     def _export_raw_data(self, file_path):
@@ -414,7 +420,8 @@ class IntegratedDataExporter:
             
             return True
             
-        except Exception as e:
+        except Exception as exc:
+            logger.warning("Could not export raw signals (%s)", type(exc).__name__)
             return False
     
     def _export_main_view_image(self, file_path):
@@ -432,7 +439,8 @@ class IntegratedDataExporter:
                 return True
             return False
             
-        except Exception as e:
+        except Exception as exc:
+            logger.warning("Could not export the main view image (%s)", type(exc).__name__)
             return False
     
     def _export_histogram_view_image(self, file_path):
@@ -450,7 +458,8 @@ class IntegratedDataExporter:
                 return True
             return False
             
-        except Exception as e:
+        except Exception as exc:
+            logger.warning("Could not export the histogram image (%s)", type(exc).__name__)
             return False
 
 

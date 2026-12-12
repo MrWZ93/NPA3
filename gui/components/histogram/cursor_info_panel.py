@@ -5,12 +5,15 @@ Cursor Info Panel - Cursor信息面板
 提供cursor信息的显示、选择和删除功能
 """
 
+import logging
 from gui.styles import button_css
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QListWidget, 
                             QListWidgetItem, QPushButton, QLabel, QDoubleSpinBox,
                             QMessageBox)
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor
+
+logger = logging.getLogger(__name__)
 
 
 class CursorInfoPanel(QWidget):
@@ -29,6 +32,8 @@ class CursorInfoPanel(QWidget):
         super().__init__(parent)
         self.parent_dialog = parent
         self.selected_cursor_id = None
+        # None preserves the single retry on the first empty forced refresh.
+        self._delayed_refresh_attempted = None
         self._updating_data = False
         self._skip_updates_during_tab_change = False  # 用于控制tab切换时是否跳过更新
         
@@ -107,7 +112,8 @@ class CursorInfoPanel(QWidget):
                         self.refresh_cursor_list(cursor_info, force_update=True)
                     else:
                         pass
-        except Exception as e:
+        except Exception as exc:
+            logger.warning("Could not retry the cursor list refresh (%s)", type(exc).__name__)
             self._delayed_refresh_attempted = False
     
     def refresh_cursor_list(self, cursor_info_list, force_update=True):
@@ -119,7 +125,7 @@ class CursorInfoPanel(QWidget):
         if force_update and not cursor_info_list:
             # 在强制更新模式下，如果是空数据，可能是数据还没有同步完成
             # 稍微延迟后再试一次，但要避免无限循环
-            if not hasattr(self, '_delayed_refresh_attempted'):
+            if self._delayed_refresh_attempted is None:
                 self._delayed_refresh_attempted = True
                 from PyQt6.QtCore import QTimer
                 QTimer.singleShot(100, self._delayed_refresh)
@@ -176,8 +182,8 @@ class CursorInfoPanel(QWidget):
             # 更新统计信息
             self.update_statistics()
             
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not refresh the cursor list (%s)", type(exc).__name__)
         finally:
             self._updating_data = False
     

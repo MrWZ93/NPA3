@@ -6,10 +6,13 @@ Cursor Manager - Cursor管理器（性能优化版本）
 🚀 性能提升：像subplot1高亮区域一样流畅的cursor拖拽
 """
 
+import logging
 import numpy as np
 from PyQt6.QtCore import pyqtSignal, Qt, QObject
 from .plot_utils import ColorManager, RecursionGuard
 from utils.plot_input import shift_pressed
+
+logger = logging.getLogger(__name__)
 
 
 class CursorManager(QObject):
@@ -156,16 +159,16 @@ class CursorManager(QObject):
                 try:
                     bbox = self.plot_canvas.ax2.bbox
                     self._drag_backgrounds['ax2'] = self.plot_canvas.copy_from_bbox(bbox)
-                except Exception as e:
-                    pass
+                except Exception as exc:
+                    logger.warning("Could not cache the trace background (%s)", type(exc).__name__)
             
             # 保存干净的ax3背景
             if hasattr(self.plot_canvas, 'ax3') and self.plot_canvas.ax3:
                 try:
                     bbox = self.plot_canvas.ax3.bbox
                     self._drag_backgrounds['ax3'] = self.plot_canvas.copy_from_bbox(bbox)
-                except Exception as e:
-                    pass
+                except Exception as exc:
+                    logger.warning("Could not cache the histogram background (%s)", type(exc).__name__)
             
             # 恢复cursor的可见性（但不重绘，因为我们已经保存了干净背景）
             if 'line_ax2' in self.selected_cursor and self.selected_cursor['line_ax2']:
@@ -175,7 +178,8 @@ class CursorManager(QObject):
             
             self._is_blitting = len(self._drag_backgrounds) > 0
             
-        except Exception as e:
+        except Exception as exc:
+            logger.warning("Could not prepare cursor blitting (%s)", type(exc).__name__)
             self._is_blitting = False
     
     def _update_cursor_with_blitting(self, new_y):
@@ -208,8 +212,8 @@ class CursorManager(QObject):
                     
                     updated_any = True
                     
-                except Exception as e:
-                    pass
+                except Exception as exc:
+                    logger.warning("Could not redraw the trace cursor (%s)", type(exc).__name__)
             
             # 更新 ax3 中的cursor
             if ('ax3' in self._drag_backgrounds and 
@@ -233,14 +237,15 @@ class CursorManager(QObject):
                     
                     updated_any = True
                     
-                except Exception as e:
-                    pass
+                except Exception as exc:
+                    logger.warning("Could not redraw the histogram cursor (%s)", type(exc).__name__)
             
             if not updated_any:
                 # 如果blitting失败，降级到普通更新
                 self._update_cursor_fallback(new_y)
                 
-        except Exception as e:
+        except Exception as exc:
+            logger.warning("Cursor blit failed, using a regular redraw (%s)", type(exc).__name__)
             # 如果blitting失败，降级到普通更新
             self._update_cursor_fallback(new_y)
     
@@ -261,8 +266,8 @@ class CursorManager(QObject):
             if not self._drag_update_timer.isActive():
                 self._drag_update_timer.start(50)  # 50ms ≈ 20fps，参考subplot1
                 
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not schedule a cursor redraw (%s)", type(exc).__name__)
     
     def _cleanup_blitting(self):
         """清理blitting状态"""
@@ -270,8 +275,8 @@ class CursorManager(QObject):
             self._is_blitting = False
             self._drag_backgrounds.clear()
             self._last_drag_position = None
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not clear cursor blit state (%s)", type(exc).__name__)
     
     def _delayed_drag_update(self):
         """延迟的拖拽更新，用于节流重绘"""
@@ -282,7 +287,8 @@ class CursorManager(QObject):
                     
                 # 清除待处理位置
                 self._pending_drag_position = None
-            except Exception as e:
+            except Exception as exc:
+                logger.warning("Could not redraw the dragged cursor (%s)", type(exc).__name__)
                 self._pending_drag_position = None
     
     # 🎯 ========== 优化的鼠标事件处理 ==========
@@ -320,8 +326,8 @@ class CursorManager(QObject):
                 # 点击空白处，取消选择
                 self.select_cursor(None)
                 
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not handle the cursor press (%s)", type(exc).__name__)
         finally:
             self.guard.set_updating("mouse_press", False)
     
@@ -355,8 +361,8 @@ class CursorManager(QObject):
                     # 降级到普通更新模式
                     self._update_cursor_fallback(new_y)
                 
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not update the dragged cursor (%s)", type(exc).__name__)
     
     def on_cursor_mouse_release(self, event):
         """处理鼠标释放事件 - 拖拽结束后进行完整更新和信号发射"""
@@ -477,17 +483,20 @@ class CursorManager(QObject):
                 if 'line_ax2' in cursor and cursor['line_ax2']:
                     try:
                         cursor['line_ax2'].remove()
-                    except:
+                    except (ValueError, NotImplementedError):
+                        # 重绘清空坐标轴后，旧图元可能已脱离坐标轴。
                         pass
                 if 'line_ax3' in cursor and cursor['line_ax3']:
                     try:
                         cursor['line_ax3'].remove()
-                    except:
+                    except (ValueError, NotImplementedError):
+                        # 重绘清空坐标轴后，旧图元可能已脱离坐标轴。
                         pass
                 if 'histogram_line' in cursor and cursor['histogram_line']:
                     try:
                         cursor['histogram_line'].remove()
-                    except:
+                    except (ValueError, NotImplementedError):
+                        # 重绘清空坐标轴后，旧图元可能已脱离坐标轴。
                         pass
             
             self.cursors.clear()
@@ -579,13 +588,15 @@ class CursorManager(QObject):
                         if 'line_ax2' in cursor and cursor['line_ax2']:
                             try:
                                 cursor['line_ax2'].set_ydata([new_position, new_position])
-                            except Exception as e:
+                            except Exception as exc:
+                                logger.warning("Fast trace cursor update failed (%s)", type(exc).__name__)
                                 fast_update_success = False
                                 
                         if 'line_ax3' in cursor and cursor['line_ax3']:
                             try:
                                 cursor['line_ax3'].set_ydata([new_position, new_position])
-                            except Exception as e:
+                            except Exception as exc:
+                                logger.warning("Fast histogram cursor update failed (%s)", type(exc).__name__)
                                 fast_update_success = False
                         
                         # 如果快速更新失败，降级到完整更新
@@ -708,7 +719,8 @@ class CursorManager(QObject):
                         hasattr(self.plot_canvas.ax2, 'lines') and 
                         cursor['line_ax2'] in self.plot_canvas.ax2.lines):
                         self.plot_canvas.ax2.lines.remove(cursor['line_ax2'])
-                except Exception as e:
+                except (ValueError, NotImplementedError):
+                    # 重绘清空坐标轴后，旧图元可能已脱离坐标轴。
                     pass
                 cursor['line_ax2'] = None
             
@@ -721,7 +733,8 @@ class CursorManager(QObject):
                         hasattr(self.plot_canvas.ax3, 'lines') and 
                         cursor['line_ax3'] in self.plot_canvas.ax3.lines):
                         self.plot_canvas.ax3.lines.remove(cursor['line_ax3'])
-                except Exception as e:
+                except (ValueError, NotImplementedError):
+                    # 重绘清空坐标轴后，旧图元可能已脱离坐标轴。
                     pass
                 cursor['line_ax3'] = None
             
@@ -734,7 +747,8 @@ class CursorManager(QObject):
                         hasattr(self.plot_canvas.ax, 'lines') and 
                         cursor['histogram_line'] in self.plot_canvas.ax.lines):
                         self.plot_canvas.ax.lines.remove(cursor['histogram_line'])
-                except Exception as e:
+                except (ValueError, NotImplementedError):
+                    # 重绘清空坐标轴后，旧图元可能已脱离坐标轴。
                     pass
                 cursor['histogram_line'] = None
                 
@@ -763,7 +777,8 @@ class CursorManager(QObject):
                         # 从 lines 列表中也移除
                         if line in self.plot_canvas.ax2.lines:
                             self.plot_canvas.ax2.lines.remove(line)
-                    except Exception as e:
+                    except (ValueError, NotImplementedError):
+                        # 重绘清空坐标轴后，旧图元可能已脱离坐标轴。
                         pass
                 
             
@@ -784,7 +799,8 @@ class CursorManager(QObject):
                         # 从 lines 列表中也移除
                         if line in self.plot_canvas.ax3.lines:
                             self.plot_canvas.ax3.lines.remove(line)
-                    except Exception as e:
+                    except (ValueError, NotImplementedError):
+                        # 重绘清空坐标轴后，旧图元可能已脱离坐标轴。
                         pass
                 
             
@@ -808,7 +824,8 @@ class CursorManager(QObject):
                         # 从 lines 列表中也移除
                         if line in self.plot_canvas.ax.lines:
                             self.plot_canvas.ax.lines.remove(line)
-                    except Exception as e:
+                    except (ValueError, NotImplementedError):
+                        # 重绘清空坐标轴后，旧图元可能已脱离坐标轴。
                         pass
                 
             
@@ -831,7 +848,8 @@ class CursorManager(QObject):
                 if 'histogram_line' in cursor and cursor['histogram_line']:
                     try:
                         cursor['histogram_line'].remove()
-                    except:
+                    except (ValueError, NotImplementedError):
+                        # 重绘清空坐标轴后，旧图元可能已脱离坐标轴。
                         pass
                     cursor['histogram_line'] = None
                 

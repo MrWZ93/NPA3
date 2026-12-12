@@ -161,7 +161,8 @@ class HistogramSignalConnector:
         if hasattr(self.dialog.plot_canvas, 'cursor_selected'):
             try:
                 self.dialog.plot_canvas.cursor_selected.disconnect()
-            except:
+            except TypeError:
+                # 首次连接时还没有可断开的槽。
                 pass
             self.dialog.plot_canvas.cursor_selected.connect(
                 self.dialog.on_plot_cursor_selected
@@ -170,7 +171,8 @@ class HistogramSignalConnector:
         if hasattr(self.dialog.plot_canvas, 'region_selected'):
             try:
                 self.dialog.plot_canvas.region_selected.disconnect()
-            except:
+            except TypeError:
+                # 首次连接时还没有可断开的槽。
                 pass
             self.dialog.plot_canvas.region_selected.connect(
                 self.dialog.on_region_selected
@@ -180,7 +182,8 @@ class HistogramSignalConnector:
         if hasattr(self.dialog.subplot3_canvas, 'cursor_selected'):
             try:
                 self.dialog.subplot3_canvas.cursor_selected.disconnect()
-            except:
+            except TypeError:
+                # 首次连接时还没有可断开的槽。
                 pass
             self.dialog.subplot3_canvas.cursor_selected.connect(
                 self.dialog.on_plot_cursor_selected
@@ -188,11 +191,8 @@ class HistogramSignalConnector:
     
     def disconnect_all_signals(self):
         """断开所有信号连接"""
-        try:
-            # 这里可以添加信号断开逻辑，如果需要的话
-            pass
-        except Exception as e:
-            pass
+        # 保留断开信号的兼容入口，目前没有操作。
+        pass
 
 
 class DialogEventHandler:

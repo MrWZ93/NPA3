@@ -5,9 +5,12 @@ Plot Utils - 绘图工具函数
 提供通用的绘图辅助功能
 """
 
+import logging
 import numpy as np
 import time
 from PyQt6.QtCore import QTimer
+
+logger = logging.getLogger(__name__)
 
 
 class RecursionGuard:
@@ -54,8 +57,8 @@ class RecursionGuard:
             self.set_updating("draw", True)
             self._last_draw_time = current_time
             canvas.draw()
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not redraw the histogram canvas (%s)", type(exc).__name__)
         finally:
             self._drawing = False
             self.set_updating("draw", False)
@@ -97,7 +100,8 @@ class DataCleaner:
                 
             return data
             
-        except Exception as e:
+        except Exception as exc:
+            logger.warning("Could not clean histogram data (%s)", type(exc).__name__)
             return None
 
 
@@ -138,7 +142,8 @@ class AxisCalculator:
             
             return y_min, y_max
             
-        except Exception as e:
+        except Exception as exc:
+            logger.warning("Could not determine the histogram range, using default limits (%s)", type(exc).__name__)
             return -1, 1
 
 
@@ -210,5 +215,6 @@ class DataHasher:
                 stats_str = f"{len(data)}_{data.min():.6f}_{data.max():.6f}_{data.mean():.6f}_{data.std():.6f}"
                 return hash(stats_str)
             return None
-        except:
+        except Exception as exc:
+            logger.warning("Could not calculate the histogram data hash (%s)", type(exc).__name__)
             return None

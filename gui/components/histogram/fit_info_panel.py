@@ -13,6 +13,7 @@ Fit Info Panel - 拟合结果面板
 为兼容其它模块，保留 fit_list（count / item(i).data(UserRole) / clear）、info_label、stats_label。
 """
 
+import logging
 from gui.export_tools import copy_text_to_clipboard
 from gui.styles import button_css
 from gui.styles import ANALYSIS_CSS
@@ -25,6 +26,8 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QBrush, QFont, QAction
 
 from .baseline import HistogramBaseline, fit_mu_se
+
+logger = logging.getLogger(__name__)
 
 USER_ROLE = Qt.ItemDataRole.UserRole
 
@@ -494,16 +497,16 @@ class FitInfoPanel(QWidget):
             for k in ("header", "baseline_row", "selected_only"):
                 if isinstance(saved.get(k), bool):
                     settings[k] = saved[k]
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not load fit copy settings (%s)", type(exc).__name__)
         return settings
 
     def _save_copy_settings(self):
         try:
             from .settings_manager import SettingsManager
             SettingsManager().save_settings(SETTINGS_KEY, self.copy_settings)
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not save fit copy settings (%s)", type(exc).__name__)
 
     def _build_copy_menu(self):
         menu = QMenu(self)

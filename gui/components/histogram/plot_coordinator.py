@@ -5,6 +5,7 @@ Plot Coordinator - 绘图协调器
 组合和协调各个管理器，提供统一的接口
 """
 
+import logging
 import numpy as np
 from matplotlib.ticker import LogFormatter
 from matplotlib.widgets import SpanSelector
@@ -17,6 +18,8 @@ from .base_plot import BasePlot
 from .cursor_manager import CursorManager
 from .fitting_manager import FittingManager
 from .plot_utils import RecursionGuard, DataCleaner, AxisCalculator
+
+logger = logging.getLogger(__name__)
 
 
 class _AmplitudeSelector(SpanSelector):
@@ -126,8 +129,8 @@ class HistogramPlot(BasePlot):
                 # 可以发送信号通知父组件
                 if hasattr(self.parent_dialog, 'update_cursor_info_panel'):
                     self.parent_dialog.update_cursor_info_panel()
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not add the cursor at the clicked position (%s)", type(exc).__name__)
     
 
     def set_shared_fit_data(self, shared_fit_data):
@@ -140,7 +143,7 @@ class HistogramPlot(BasePlot):
     def add_cursor(self, y_position=None, color=None):
         """添加cursor"""
         cursor_id = self.cursor_manager.add_cursor(y_position, color)
-        if cursor_id is not None and hasattr(self, 'cursors'):
+        if cursor_id is not None:
             # 为了兼容性，同步到cursors属性
             self.cursors = self.cursor_manager.cursors
             self.cursor_counter = self.cursor_manager.cursor_counter
@@ -149,7 +152,7 @@ class HistogramPlot(BasePlot):
     def remove_cursor(self, cursor_id):
         """移除cursor"""
         success = self.cursor_manager.remove_cursor(cursor_id)
-        if success and hasattr(self, 'cursors'):
+        if success:
             self.cursors = self.cursor_manager.cursors
             self.cursor_counter = self.cursor_manager.cursor_counter
         return success
@@ -157,7 +160,7 @@ class HistogramPlot(BasePlot):
     def clear_all_cursors(self):
         """清除所有cursor"""
         success = self.cursor_manager.clear_all_cursors()
-        if success and hasattr(self, 'cursors'):
+        if success:
             self.cursors = self.cursor_manager.cursors
             self.cursor_counter = self.cursor_manager.cursor_counter
         return success
@@ -165,7 +168,7 @@ class HistogramPlot(BasePlot):
     def select_cursor(self, cursor_id):
         """选择cursor"""
         success = self.cursor_manager.select_cursor(cursor_id)
-        if success and hasattr(self, 'selected_cursor'):
+        if success:
             self.selected_cursor = self.cursor_manager.selected_cursor
         return success
     
@@ -297,8 +300,8 @@ class HistogramPlot(BasePlot):
                     self.kde_line = self.ax.plot(x_range, kde_values, 'r-', 
                                                linewidth=2, alpha=0.8, label='KDE')[0]
                     self.ax.legend()
-                except Exception as e:
-                    pass
+                except Exception as exc:
+                    logger.warning("Could not draw the analysis histogram KDE (%s)", type(exc).__name__)
             
             # 添加网格线
             self.ax.grid(True, linestyle='--', alpha=0.7)
@@ -400,7 +403,7 @@ class HistogramPlot(BasePlot):
 
     def _calculate_data_hash(self):
         """计算数据哈希值用于检测数据变化"""
-        if hasattr(self, 'histogram_data') and self.histogram_data is not None:
+        if self.histogram_data is not None:
             from .plot_utils import DataHasher
             return DataHasher.calculate_data_hash(self.histogram_data)
         return None
@@ -417,7 +420,7 @@ class HistogramPlot(BasePlot):
             self.shared_fit_data.clear_fits()
             
             # 通知父组件清除相关显示
-            if hasattr(self, 'parent_dialog') and self.parent_dialog:
+            if self.parent_dialog is not None:
                 if hasattr(self.parent_dialog, '_clear_shared_fits_on_data_change'):
                     # 使用父组件的清除方法确保完整清除
                     self.parent_dialog._clear_shared_fits_on_data_change()

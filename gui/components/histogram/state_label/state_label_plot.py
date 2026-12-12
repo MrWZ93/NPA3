@@ -149,7 +149,7 @@ class StateLabelPlot(FigureCanvas):
                 bin_width = bin_edges[1] - bin_edges[0] if len(bin_edges) > 1 else 1.0
                 
                 # 3. 如果已有 HMM 解码结果，叠加 HMM 状态波形线与高斯分布线
-                if hasattr(self, 'hmm_result') and self.hmm_result is not None:
+                if self.hmm_result is not None:
                     fitted_trace = self.hmm_result.get('fitted_trace')
                     
                     # 当且仅当 show_state_level 为 True 时才在波形图上叠加 HMM 阶梯线
@@ -159,7 +159,7 @@ class StateLabelPlot(FigureCanvas):
                             self.ax1.plot(h_time, fitted_trace, linewidth=2.0, color=STATE_LABEL_COLORS['level'], alpha=0.6, label='HMM State Level', zorder=5)
                         
                     # 绘制各状态均值虚线与高斯曲线
-                    if hasattr(self, 'state_params') and self.state_params:
+                    if self.state_params:
                         y_grid = np.linspace(np.min(h_data), np.max(h_data), 300)
                         
                         for p in self.state_params:

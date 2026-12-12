@@ -5,6 +5,7 @@ Base Plot - 基础绘图功能
 提供直方图的基本绘图能力
 """
 
+import logging
 import numpy as np
 from gui.styles import MAIN_PLOT_COLOR
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
@@ -16,6 +17,8 @@ from scipy import stats
 from PyQt6.QtCore import pyqtSignal
 
 from .plot_utils import RecursionGuard, DataCleaner, AxisCalculator
+
+logger = logging.getLogger(__name__)
 
 
 class BasePlot(FigureCanvas):
@@ -33,6 +36,7 @@ class BasePlot(FigureCanvas):
         
         # 保存父组件引用
         self.parent_dialog = parent
+        self.shared_fit_data = None
         # 曲线颜色：由 HistogramController 按所选通道设置（电流蓝 / 电压橙）
         self.trace_color = MAIN_PLOT_COLOR
         
@@ -348,10 +352,11 @@ class BasePlot(FigureCanvas):
     
     def plot_kde(self, data):
         """绘制核密度估计曲线"""
-        if hasattr(self, 'kde_line') and self.kde_line:
+        if self.kde_line is not None:
             try:
                 self.kde_line.remove()
-            except:
+            except (ValueError, NotImplementedError):
+                # 重绘清空坐标轴后，旧图元可能已脱离坐标轴。
                 pass
         
         try:
@@ -372,8 +377,8 @@ class BasePlot(FigureCanvas):
             
             self.kde_line, = self.ax3.plot(ys, xs, 'r-', linewidth=2)
             
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not draw the side histogram KDE (%s)", type(exc).__name__)
     
     def _init_span_updater(self):
         """初始化延时更新定时器"""
@@ -386,6 +391,7 @@ class BasePlot(FigureCanvas):
             self.span_update_timer.timeout.connect(self._delayed_span_update)
             self.pending_span = None
         except ImportError:
+            # 没有 Qt 定时器时直接更新选区。
             pass
     
     def on_select_span(self, xmin, xmax):
@@ -403,14 +409,14 @@ class BasePlot(FigureCanvas):
             min_idx = max(0, int(xmin * self.sampling_rate))
             max_idx = min(len(self.data) - 1, int(xmax * self.sampling_rate))
             
-            if hasattr(self, 'span_update_timer') and self.span_update_timer:
+            if self.span_update_timer is not None:
                 self.pending_span = (min_idx, max_idx)
                 self.span_update_timer.start()
                 return
             
             self._update_span(min_idx, max_idx)
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not apply the span selection (%s)", type(exc).__name__)
     
     # ------------------------------------------------------------------
     # 基线 I₀：在全数据图上拖选一段只有基线的时间窗
@@ -461,7 +467,8 @@ class BasePlot(FigureCanvas):
         for a in getattr(self, '_baseline_artists', []):
             try:
                 a.remove()
-            except Exception:
+            except (ValueError, NotImplementedError):
+                # 重绘清空坐标轴后，旧图元可能已脱离坐标轴。
                 pass
         self._baseline_artists = []
 
@@ -477,7 +484,7 @@ class BasePlot(FigureCanvas):
         if getattr(self, 'is_histogram_mode', False) and hist_ax is not None and hist_ax in self.fig.axes:
             line_axes = [(hist_ax, 'x')]
             fmt_axes = [(hist_ax, 'x')]
-        elif hasattr(self, 'ax1') and self.ax1 in self.fig.axes:
+        elif self.ax1 in self.fig.axes:
             line_axes = [(self.ax1, 'y'), (self.ax2, 'y'), (self.ax3, 'y')]
             fmt_axes = [(self.ax1, 'y'), (self.ax2, 'y')]   # ax3 与 ax2 共用 Y 轴
         else:
@@ -525,7 +532,7 @@ class BasePlot(FigureCanvas):
 
         # 来源为时间窗时，在全数据图上标出该时间窗
         if (model is not None and model.mode == 'fixed' and model.window is not None
-                and hasattr(self, 'ax1') and self.ax1 in self.fig.axes):
+                and self.ax1 in self.fig.axes):
             t0, t1 = model.window
             xlim = self.ax1.get_xlim()
             span = self.ax1.axvspan(t0, t1, color=self.BASELINE_PICK_COLOR, alpha=0.15, zorder=0)
@@ -624,7 +631,7 @@ class BasePlot(FigureCanvas):
 
     def _full_data_axes_ok(self):
         return (not getattr(self, 'is_histogram_mode', False) and self.data is not None
-                and hasattr(self, 'ax1') and self.ax1 in self.fig.axes)
+                and self.ax1 in self.fig.axes)
 
     def _data_time_range(self):
         return (0.0, (len(self.data) - 1) / self.sampling_rate)
@@ -669,7 +676,8 @@ class BasePlot(FigureCanvas):
         cm = getattr(self, 'cursor_manager', None)
         try:
             return cm is None or cm._find_cursor_near_click(event) is None
-        except Exception:
+        except Exception as exc:
+            logger.warning("Cursor hit test failed, allowing pan (%s)", type(exc).__name__)
             return True
 
     def _reset_ax2_y(self):
@@ -687,8 +695,8 @@ class BasePlot(FigureCanvas):
     def _on_ax1_xlim_changed(self, ax):
         try:
             self._apply_ax1_auto_y()
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not rescale the full trace (%s)", type(exc).__name__)
 
     def _apply_ax1_auto_y(self):
         """Full Data 的 Y 自动贴合当前可见范围内的数据（与主界面相同）；Shift+滚轮后为手动"""
@@ -745,8 +753,8 @@ class BasePlot(FigureCanvas):
                         self.draw_idle()
                     event.accept()
                     return
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Horizontal pan failed, forwarding wheel event (%s)", type(exc).__name__)
         super().wheelEvent(event)
 
     def zoom_to_region(self):
@@ -802,27 +810,26 @@ class BasePlot(FigureCanvas):
             )
             
             # 清除拟合数据（因为选择了新的高亮区域）
-            if hasattr(self, 'shared_fit_data') and self.shared_fit_data and self.shared_fit_data.has_fits():
+            if self.shared_fit_data is not None and self.shared_fit_data.has_fits():
                 self.shared_fit_data.clear_fits()
                 
                 # 通知父组件清除相关显示
-                if hasattr(self, 'parent_dialog') and self.parent_dialog:
+                if self.parent_dialog is not None:
                     if hasattr(self.parent_dialog, '_clear_shared_fits_on_data_change'):
                         self.parent_dialog._clear_shared_fits_on_data_change()
             
             # 更新子图2和子图3（传递clear_fits=True以确保清除拟合显示）
-            if hasattr(self, 'update_highlighted_plots'):
-                # 检查是否有clear_fits参数支持
-                import inspect
-                if 'clear_fits' in inspect.signature(self.update_highlighted_plots).parameters:
-                    self.update_highlighted_plots(clear_fits=True)
-                else:
-                    self.update_highlighted_plots()
+            # 检查是否有clear_fits参数支持
+            import inspect
+            if 'clear_fits' in inspect.signature(self.update_highlighted_plots).parameters:
+                self.update_highlighted_plots(clear_fits=True)
+            else:
+                self.update_highlighted_plots()
             
             self.guard.throttled_draw(self)
             
-        except Exception as e:
-            pass
+        except Exception as exc:
+            logger.warning("Could not update the highlighted region (%s)", type(exc).__name__)
     
     def _validate_highlight_indices(self):
         """验证和修正高亮区域索引"""
@@ -893,11 +900,11 @@ class BasePlot(FigureCanvas):
         self.highlight_max = new_max
         
         # 清除拟合数据（因为高亮区域大小变化了）
-        if hasattr(self, 'shared_fit_data') and self.shared_fit_data and self.shared_fit_data.has_fits():
+        if self.shared_fit_data is not None and self.shared_fit_data.has_fits():
             self.shared_fit_data.clear_fits()
             
             # 通知父组件清除相关显示
-            if hasattr(self, 'parent_dialog') and self.parent_dialog:
+            if self.parent_dialog is not None:
                 if hasattr(self.parent_dialog, '_clear_shared_fits_on_data_change'):
                     self.parent_dialog._clear_shared_fits_on_data_change()
         
@@ -912,12 +919,11 @@ class BasePlot(FigureCanvas):
         )
         
         # 更新高亮区域显示（传递clear_fits=True以确保清除拟合显示）
-        if hasattr(self, 'update_highlighted_plots'):
-            # 检查是否有clear_fits参数支持
-            import inspect
-            if 'clear_fits' in inspect.signature(self.update_highlighted_plots).parameters:
-                self.update_highlighted_plots(clear_fits=True)
-            else:
-                self.update_highlighted_plots()
+        # 检查是否有clear_fits参数支持
+        import inspect
+        if 'clear_fits' in inspect.signature(self.update_highlighted_plots).parameters:
+            self.update_highlighted_plots(clear_fits=True)
+        else:
+            self.update_highlighted_plots()
         
         self.guard.throttled_draw(self)

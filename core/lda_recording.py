@@ -60,8 +60,7 @@ class LdaRecording(dict):
     def h5_root_attrs(self):
         return {"npa_schema": H5_SCHEMA, "signal_order": json.dumps(list(self), ensure_ascii=False)}
 
-    def write_h5(self, h5):
-        h5.attrs.update(self.h5_root_attrs())
+    def h5_datasets(self):
         datasets = {name: (values, {"unit_string": "s" if name == "Time" else channel_unit(name)})
                     for name, values in self.items()}
         if self.positions:
@@ -69,6 +68,11 @@ class LdaRecording(dict):
             for source, name in STAGE_NAMES.items():
                 if name in self.positions:
                     datasets[f"XE Stage/{source}"] = (self.positions[name], {"unit_string": "µm"})
+        return datasets
+
+    def write_h5(self, h5):
+        h5.attrs.update(self.h5_root_attrs())
+        datasets = self.h5_datasets()
         for name, (values, attrs) in datasets.items():
             h5.create_dataset(name, data=values).attrs.update(attrs)
         return datasets

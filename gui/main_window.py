@@ -5,6 +5,7 @@
 """
 
 import os
+import secrets
 import sys
 import subprocess
 from copy import deepcopy
@@ -15,13 +16,13 @@ from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                             QListWidget, QListWidgetItem, QSplitter, QMessageBox,
                             QApplication, QStatusBar, QInputDialog, QTextEdit, QPlainTextEdit, QAbstractSpinBox,
                             QMenu, QSizePolicy, QFrame, QFileIconProvider, QStyle,
-                            QScrollArea, QStackedWidget)
+                            QScrollArea, QStackedWidget, QProgressDialog)
 from PyQt6.QtGui import QFont, QIcon, QAction, QPainter, QPixmap, QColor, QPen
 # 导入样式
 from gui.styles import (app_style, main_window_style, STATUS_BAR_STYLE,
                         PREVIEW_VERSION_STYLE, UI, GAP, empty_state)
 from gui import APP_VERSION, APP_STAGE
-from PyQt6.QtCore import Qt, QDir, QSize, QFileInfo, QTimer, QPointF, pyqtSignal, QEvent
+from PyQt6.QtCore import Qt, QDir, QSize, QFileInfo, QTimer, QPointF, pyqtSignal, QEvent, QThreadPool
 from gui.channel_units import ChannelUnitsDialog
 from gui.background_job import BackgroundJob
 
@@ -31,6 +32,8 @@ from core.processing_ops import ProcessingOp
 from core.data_context import DataContext
 from core.data_processor import FileDataProcessor
 from core.processing_chain import run_chain
+from core.provenance import LOADED_TOO_LARGE
+from core.source_verification import SourceVerification, loaded_data_too_large
 from core.lda_recording import LdaRecording
 from core.data_visualizer import DataVisualizer
 from core.figure_exporter import (
@@ -103,6 +106,7 @@ class FileExplorerApp(QMainWindow):
 
     def closeEvent(self, event):
         """Window closing event - save configuration and clean up threads"""
+        self._discard_verification()
         if self.processed_files_widget is not None:
             self.processed_files_widget.cancel_pending_load()
         if self._job is not None:
@@ -194,6 +198,10 @@ class FileExplorerApp(QMainWindow):
         self._view_mode = None
         self._job = None
         self._close_pending = False
+        self._verification = None
+        self._verification_dialog = None
+        self._verification_timer = QTimer(self)
+        self._verification_timer.timeout.connect(self._finish_verification)
         self._analysis_windows = {}
         self.setAcceptDrops(True)
 
@@ -1235,6 +1243,56 @@ class FileExplorerApp(QMainWindow):
                 self._close_pending = False
                 self.close()
 
+    def _start_verification(self, processor, source):
+        if processor.file_path is None:
+            return
+        if loaded_data_too_large(source):
+            processor._fingerprint = ("", LOADED_TOO_LARGE)
+            return
+        check = SourceVerification(processor, source)
+        processor._fingerprint = ("", "pending")
+        self._verification = check
+        # A parented timer observes a plain worker result. A discarded worker
+        # never calls back into a deleted window, even when still inside I/O.
+        QThreadPool.globalInstance().start(check.run)
+        self._verification_timer.start(25)
+
+    def _finish_verification(self):
+        check = self._verification
+        if check is None or not check.finished.is_set():
+            return
+        self._verification_timer.stop()
+        self._verification = None
+        if check.owner is self.data_processor and check.source is self._source_data:
+            check.owner._fingerprint = check.result
+        if self._verification_dialog is not None:
+            self._verification_dialog.accept()
+
+    def _discard_verification(self):
+        check = self._verification
+        if check is None:
+            return
+        self._verification_timer.stop()
+        self._verification = None
+        check.cancelled.set()
+        check.owner._fingerprint = ("", "discarded")
+        if self._verification_dialog is not None:
+            self._verification_dialog.reject()
+
+    def _wait_for_verification(self):
+        self._finish_verification()
+        if self._verification is None:
+            return True
+        dialog = QProgressDialog("Verifying source file…", "Save without waiting", 0, 0, self)
+        dialog.setWindowTitle("Save Results")
+        dialog.setMinimumDuration(0)
+        self._verification_dialog = dialog
+        try:
+            return bool(dialog.exec())
+        finally:
+            self._verification_dialog = None
+            dialog.deleteLater()
+
     def _start_file_load(self, file_path, is_processed=False, image=False, preset=None):
         # Cancel BEFORE rejecting: ignored requests also supersede pending clicks.
         self.processed_files_widget.cancel_pending_load()
@@ -1247,7 +1305,9 @@ class FileExplorerApp(QMainWindow):
         processor._update_processors_sampling_rate()
 
         def work():
-            return load_image(file_path) if image else processor.load_file(file_path)
+            if image:
+                return load_image(file_path)
+            return processor.load_file(file_path, compute_fingerprint=False)
 
         def apply(result):
             success, data, info = result
@@ -1258,6 +1318,10 @@ class FileExplorerApp(QMainWindow):
             else:
                 self.data_processor = processor
                 self._apply_timeseries(file_path, data, info, is_processed)
+            # Failed opens leave the previous recording and its check active.
+            self._discard_verification()
+            if not image:
+                self._start_verification(processor, data)
             return True
 
         return self._start_job("load", work, apply,
@@ -1407,6 +1471,7 @@ class FileExplorerApp(QMainWindow):
         for step in steps:
             step["operation"] = step["operation"].v1_key
             step["params"].pop("sampling_rate", None)
+            step["params"].pop("fill_seed", None)
         presets[name] = {"version": 1, "steps": steps}
         self._store_presets(presets)
 
@@ -1474,6 +1539,14 @@ class FileExplorerApp(QMainWindow):
             QMessageBox.warning(self, "Error", "Please select and load a file first")
             return False
 
+        # Bind random draws once, including when applying a preset. Prefix
+        # replays, undo and H5 replay must all use the same noise samples.
+        for step in steps:
+            params = step["params"]
+            if (step["operation"] == ProcessingOp.TRIM and params.get("trim_mode") == "negative"
+                    and params.get("negative_strategy", "smart_fill") == "smart_fill"
+                    and "fill_seed" not in params):
+                params["fill_seed"] = secrets.randbits(32)
         source = self._source_data if self.processing_steps else current
         rate = self.viz_controls_tab.sampling_rate_input.value()
         axis = self.visualizer.get_current_time_axis() if preview else None
@@ -1596,12 +1669,18 @@ class FileExplorerApp(QMainWindow):
             if reply != QMessageBox.StandardButton.Yes:
                 return
 
+        processor = self.data_processor
+        source_data = self._source_data
+        waited = self._wait_for_verification()
+        if processor is not self.data_processor or source_data is not self._source_data or self._job is not None:
+            return
+
         # Update processor sampling rate with current UI value
         self.data_processor.sampling_rate = self.viz_controls_tab.sampling_rate_input.value()
 
         success, message = self.data_processor.save_processed_data(
             self.processed_data, save_path, user_units=self._user_units(),
-            local_units=self._local_units)
+            local_units=self._local_units, steps=self.processing_steps, cancelled_wait=not waited)
 
         if success:
             if warn_loss:
@@ -1613,7 +1692,17 @@ class FileExplorerApp(QMainWindow):
             self.processing_tab.filename_input.clear()
 
             # 更新状态栏
-            self.statusBar.showMessage(f"File saved: {os.path.basename(save_path)}")
+            if waited and processor.source_sha256:
+                self.statusBar.showMessage(f"File saved: {os.path.basename(save_path)}")
+            else:
+                if not waited:
+                    reason = "wait cancelled"
+                elif processor._fingerprint[1] == LOADED_TOO_LARGE:
+                    reason = "data too large"
+                else:
+                    reason = "verification failed"
+                self.statusBar.showMessage(
+                    f"File saved without a source fingerprint ({reason}). Replay cannot be verified.")
         else:
             QMessageBox.warning(self, "Error", message)
 

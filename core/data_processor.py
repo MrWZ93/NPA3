@@ -3,6 +3,7 @@
 """持有当前记录，调度加载和处理，保存处理结果。"""
 
 import os
+from contextlib import nullcontext
 from itertools import islice
 
 import numpy as np
@@ -12,6 +13,7 @@ from scipy import signal
 from core.data_context import H5Signals
 from core.h5_save import save_error_reason, save_verified_h5
 from core.lda_recording import H5_SCHEMA, SCHEMA, LdaRecording, read_lda_tdms
+from core import provenance
 from core.processing_ops import ProcessingOp
 from core.processing.base import DataProcessorBase
 from core.processing.baseline import BaselineCorrectionProcessor
@@ -51,6 +53,8 @@ class FileDataProcessor:
         self.replace_data(None)
         self.file_info = {}
         self.file_path = None
+        self.source_record = None
+        self._fingerprint = ("", "source_not_loaded")
         self.unloaded_channels = ()
         self.file_type = None
         self.sampling_rate = 1000.0  # Default sampling rate
@@ -83,8 +87,12 @@ class FileDataProcessor:
         for processor in processors:
             processor.sampling_rate = self.sampling_rate
     
-    def load_file(self, file_path, max_data_channels=_UNSET):
-        """Publish a recording only when the reader returned actual samples."""
+    def load_file(self, file_path, max_data_channels=_UNSET, *, compute_fingerprint=False):
+        """Publish only valid recordings. Fingerprinting is synchronous and opt-in.
+
+        Disk replay can request it here. The main window loads normally and
+        verifies the original samples separately after display.
+        """
         suffix = os.path.splitext(file_path)[1].lower()
         readers = {
             ".tdms": self._load_tdms if TDMS_SUPPORT else None,
@@ -104,10 +112,20 @@ class FileDataProcessor:
         # references for rollback, including the rate a header may have set.
         previous, info, rate = self.current_data, self.file_info, self.sampling_rate
         try:
-            unloaded = reader(file_path, max_data_channels=limit)
-            if not any(not _is_time_channel(name) and values.size and values.dtype.kind in "iuf"
-                       for name, values in self.current_data.items()):
-                raise _LoadError("No numeric waveform samples found.")
+            # Other callers retain the native H5 driver and TDMS index handling.
+            binary = compute_fingerprint and suffix in {".h5", ".tdms"}
+            with (open(file_path, "rb") if binary else nullcontext()) as stream:
+                if compute_fingerprint:
+                    before = provenance.fingerprint(file_path, stream)
+                    if stream is not None:
+                        stream.seek(0)
+                options = {"stream": stream} if binary else {}
+                unloaded = reader(file_path, max_data_channels=limit, **options)
+                if not any(not _is_time_channel(name) and values.size and values.dtype.kind in "iuf"
+                           for name, values in self.current_data.items()):
+                    raise _LoadError("No numeric waveform samples found.")
+                digest = (provenance.confirmed_fingerprint(file_path, stream, before)
+                          if compute_fingerprint else ("", "not_requested"))
         except Exception as exc:
             self.replace_data(previous)
             self.file_info = info
@@ -123,6 +141,8 @@ class FileDataProcessor:
                 reason = "Check the file format and integrity."
             return False, None, {"Error": f"Cannot read {suffix[1:].upper()} file. {reason}"}
 
+        self.source_record = getattr(self.current_data, "provenance", None)
+        self._fingerprint = digest
         self.file_path = file_path
         self.unloaded_channels = unloaded or ()
         self.file_type = suffix
@@ -261,11 +281,18 @@ class FileDataProcessor:
         
         return "Processing successful"
     
-    def save_processed_data(self, data, save_path, *, user_units=None, local_units=None):
+    @property
+    def source_sha256(self):
+        return self._fingerprint[0]
+
+    def save_processed_data(self, data, save_path, *, user_units=None, local_units=None, steps=None,
+                            cancelled_wait=False):
         """保存处理后的数据为H5格式"""
         try:
+            fingerprint = ("", provenance.CANCELLED_WAIT) if cancelled_wait else self._fingerprint
             save_verified_h5(data, save_path, self.file_path, self.file_type, self.sampling_rate,
-                             user_units=user_units, local_units=local_units)
+                             user_units=user_units, local_units=local_units, steps=steps,
+                             parent=self.source_record, fingerprint_result=fingerprint)
             return True, "Data saved successfully"
         except Exception as e:
             return False, f"Save error: {save_error_reason(e)}"

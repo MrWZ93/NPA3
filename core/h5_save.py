@@ -14,6 +14,7 @@ import numpy as np
 
 from core.data_context import channel_info
 from core.lda_recording import LdaRecording
+from core.provenance import provenance_attrs
 
 
 logger = logging.getLogger(__name__)
@@ -80,7 +81,7 @@ def _write_datasets(h5, data, user_units, local_units):
     return datasets
 
 
-def _verify_datasets(h5, expected):
+def _verify_datasets(h5, expected, *, check_units=True):
     names = set()
 
     def collect(name, obj):
@@ -94,7 +95,7 @@ def _verify_datasets(h5, expected):
         ds = h5[name]
         if ds.shape != values.shape or ds.dtype != values.dtype:
             raise _SaveError("H5 dataset shape or type does not match")
-        if dict(ds.attrs) != attrs:
+        if check_units and dict(ds.attrs) != attrs:
             raise _SaveError("H5 unit attributes do not match")
         # Bound readback memory for long traces and preserve exact NaN positions.
         rows = max(1, (4 << 20) // max(1, values.dtype.itemsize * int(np.prod(values.shape[1:]))))
@@ -107,7 +108,22 @@ def _verify_datasets(h5, expected):
                 raise _SaveError("H5 sample values do not match")
 
 
-def save_verified_h5(data, destination, source, source_type, sampling_rate, *, user_units, local_units):
+def verify_replay_arrays(h5, data):
+    """Check every dataset, including independent LDA clocks, in bounded blocks."""
+    if isinstance(data, LdaRecording):
+        expected = data.h5_datasets()
+    elif isinstance(data, dict):
+        expected = {k: (v, {}) for k, v in data.items() if isinstance(v, np.ndarray)}
+    else:
+        expected = {"data": (data, {})}
+    try:
+        _verify_datasets(h5, expected, check_units=False)
+    except _SaveError as exc:
+        raise ValueError(f"Replay mismatch: {exc}") from None
+
+
+def save_verified_h5(data, destination, source, source_type, sampling_rate, *,
+                     user_units, local_units, steps, parent, fingerprint_result):
     with _save_stage("permission_check"):
         destination = Path(os.path.realpath(destination))
         existing = destination.exists()
@@ -128,7 +144,7 @@ def save_verified_h5(data, destination, source, source_type, sampling_rate, *, u
             default_mode = stat.S_IMODE(temporary.stat().st_mode)
             temporary.chmod(0o600)
             attrs = {
-                "source_file": os.fspath(source),
+                **provenance_attrs(source, fingerprint_result, data, steps, parent),
                 "source_type": source_type,
                 "processed_date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "sampling_rate": sampling_rate,

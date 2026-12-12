@@ -1,8 +1,13 @@
 """Replay enum steps or legacy v1 definitions with the same DSP dispatcher."""
 from copy import copy
+import json
 
+import h5py
 import numpy as np
 
+from core.h5_save import verify_replay_arrays
+from core.provenance import read_provenance, restored_params
+from core.loaders.common import _is_time_channel
 from core.processing_ops import ProcessingOp
 from core.data_processor import FileDataProcessor
 
@@ -52,3 +57,44 @@ def run_chain(source, steps, sampling_rate):
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"Step {index}: {exc}") from exc
     return data, message
+
+
+def replay_saved_steps(source, steps, sampling_rate, *, saved_h5):
+    """Return a replay only after comparing its arrays with the open result file."""
+    if steps is None:
+        raise ValueError("Processing history is incomplete")
+    decoded = [dict(step, params=restored_params(step["params"])) for step in steps]
+    replay = run_chain(source, decoded, sampling_rate)[0]
+    verify_replay_arrays(saved_h5, replay)
+    return replay
+
+
+def replay_saved_h5(source_path, result_path):
+    """Verify both the source and the replayed samples without GUI preferences."""
+    with h5py.File(result_path, "r") as h5:
+        record = read_provenance(h5.attrs)
+        if not record:
+            raise ValueError("Cannot verify the source of this H5 result")
+        processing = record["processing"]
+        steps = processing["steps"]
+        if steps is None or "serialization_error" in processing:
+            raise ValueError("Processing history is incomplete")
+        if not record["source_sha256"]:
+            raise ValueError("Cannot verify the source of this H5 result")
+        channels = json.loads(h5.attrs["channels"])
+        rate = float(h5.attrs["sampling_rate"])
+
+        # Only Conductance can add a signal to the loaded prefix.
+        added = sum(ProcessingOp(s["operation"]) == ProcessingOp.CONDUCTANCE
+                    and bool(s["params"].get("keep_current", True)) for s in steps)
+        limit = len(channels) - added
+        if limit < 1:
+            raise ValueError("Invalid H5 signal count")
+        processor = FileDataProcessor()
+        ok, data, _ = processor.load_file(source_path, max_data_channels=limit, compute_fingerprint=True)
+        if not ok or processor.source_sha256 != record["source_sha256"]:
+            raise ValueError("Source does not match the H5 fingerprint")
+        replay = replay_saved_steps(data, steps, rate, saved_h5=h5)
+        if [name for name in replay if not _is_time_channel(name)] != channels:
+            raise ValueError("Replayed channels do not match the H5 result")
+        return replay

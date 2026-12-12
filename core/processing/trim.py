@@ -21,6 +21,9 @@ class TrimProcessor(DataProcessorBase):
         negative_strategy = params.get("negative_strategy", "smart_fill")
         delete_shift = not positive and negative_strategy == "delete_shift"
 
+        # Keep the legacy normal sampler, isolating seeded replay from global RNG state.
+        self._rng = np.random.RandomState(params["fill_seed"]) if "fill_seed" in params else np.random
+
         logger.debug("Starting trim")
         if isinstance(data, dict):
             time_key = "Time" if "Time" in data else next((k for k in data if _is_time_channel(k)), None)
@@ -156,7 +159,7 @@ class TrimProcessor(DataProcessorBase):
         
         # 生成新数据
         fill_length = end_sample - start_sample
-        fill_data = np.random.normal(fill_mean, fill_std, fill_length)
+        fill_data = self._rng.normal(fill_mean, fill_std, fill_length)
 
         # 填补数据
         processed_data = data.copy()

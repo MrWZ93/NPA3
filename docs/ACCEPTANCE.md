@@ -54,6 +54,7 @@
 | 合成高斯峰 | 覆盖峰区拟合 | 峰高、均值与标准差误差落在计数统计和有限箱宽所给范围内 | [test_b7_known_answer.py](../tests/test_b7_known_answer.py) · `test_histogram_gaussian` |
 | 已知频率与振幅的正弦和白噪声 | 计算 PSD，积分并核对频带 RMS | 峰频正确，正弦总功率为幅度平方的一半，白噪声谱密度和频带读数符合测试容差 | [test_b7_known_answer.py](../tests/test_b7_known_answer.py) · `test_default_welch_sine`、`test_default_welch_white_floor`，另见 [test_psd.py](../tests/test_psd.py) · `test_sine_power_and_parseval` |
 | 线性 I–V，V/mV 与 nA/pA/μA 六组输入 | 拟合、复制、固定曲线，换单位叠图并导出 | G 用 nS，截距用所选电流单位。虚线按当前轴换算。CSV 为各自输入单位的电压和电流 | [test_b7_known_answer.py](../tests/test_b7_known_answer.py) · `test_iv_units`、`test_iv_display_copy_and_export`，另见 [test_b3_comparison_units.py](../tests/test_b3_comparison_units.py) · `test_iv_overlay_uses_current_then_first_selected_scales` |
+| B7.5 孔径，κ = 10.5 S/m、θ = 5° | 拟合 1 nS 和 −2 nS 的 I–V，复制报告，另测零和非有限电导 | 1 GΩ 对应 0.7406283138 nm，界面显示 0.74 nm，报告标注估算及适用条件。负电导保留 G、R 负号，可复制报告，直径和半径为 `n/a`。非有限电导显示 `n/a`，禁用复制且无报告，零电导仍提示电阻未定义 | [test_b7_known_answer.py](../tests/test_b7_known_answer.py) · `test_pore_known_answer`、`test_pore_documented_units`、`test_pore_round_trip`、`test_pore_fit_report` |
 | 已加载 LDA TDMS 或普通 CSV | 从主窗口打开 Spikes | LDA TDMS 路由到工作台，包括处理后视图。普通 CSV 路由到 Classic | [test_b4_navigation.py](../tests/test_b4_navigation.py) · `test_spikes_routing_stays_file_based` |
 
 ## 人工检查 · 每个候选版本单独记录

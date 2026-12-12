@@ -17,7 +17,7 @@ except ImportError:
     logger.warning("TDMS support unavailable without nptdms")
 
 
-def _load_tdms(self, file_path, max_data_channels=None):
+def _load_tdms(self, file_path, max_data_channels=None, *, stream=None):
     """加载TDMS文件（默认仅读取 Time 与前 max_data_channels 个数据通道）"""
     self.replace_data({})
     increments = []
@@ -26,7 +26,7 @@ def _load_tdms(self, file_path, max_data_channels=None):
     loaded_data_channels = 0
     group_count = 0
 
-    with nptdms.TdmsFile.open(file_path) as tdms_file:
+    with nptdms.TdmsFile.open(stream if stream is not None else file_path) as tdms_file:
         if tdms_file.properties.get("schema") == SCHEMA:
             recording, rate, info = read_lda_tdms(tdms_file, max_data_channels)
             self.replace_data(recording)

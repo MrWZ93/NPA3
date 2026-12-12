@@ -164,7 +164,7 @@ def test_failed_load_does_not_mark_tools_stale(window, monkeypatch, wait_for_bac
     from core.data_processor import FileDataProcessor
     load(window)
     dialog = open_tool(window, monkeypatch, 'psd')
-    monkeypatch.setattr(FileDataProcessor, 'load_file', lambda *args: (False, None, {'Error': 'bad'}))
+    monkeypatch.setattr(FileDataProcessor, 'load_file', lambda *args, compute_fingerprint: (False, None, {'Error': 'bad'}))
     window._load_timeseries_file('/bad.csv')
     wait_for_background(window)
     assert 'Data changed' not in dialog.windowTitle()
@@ -523,7 +523,7 @@ def test_failed_main_load_preserves_source_and_stale(window, monkeypatch, kind, 
     dialog = open_tool(window, monkeypatch, kind)
     load(window, '/second.csv')
     title = dialog.windowTitle()
-    monkeypatch.setattr(FileDataProcessor, 'load_file', lambda *args: (False, None, {'Error': 'bad'}))
+    monkeypatch.setattr(FileDataProcessor, 'load_file', lambda *args, compute_fingerprint: (False, None, {'Error': 'bad'}))
     monkeypatch.setattr(QMessageBox, 'critical', Mock())
     assert window._load_timeseries_file('/bad.csv')
     wait_for_background(window)

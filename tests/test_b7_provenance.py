@@ -1,4 +1,5 @@
 """Characterize the existing H5 contract and observable failure signals."""
+import hashlib
 import json
 
 import h5py
@@ -6,7 +7,9 @@ import numpy as np
 import pytest
 
 from core.data_processor import FileDataProcessor
-from core.processing_chain import run_chain
+from core.lda_recording import LdaRecording
+from core.processing_chain import replay_saved_h5, run_chain
+from gui import APP_STAGE, APP_VERSION
 
 
 @pytest.mark.parametrize("is_lda", [False, True], ids=["ordinary", "lda"])
@@ -27,7 +30,7 @@ def test_saved_metadata(tmp_path, write_lda, is_lda):
             h.create_dataset(channel, data=np.random.default_rng(0).normal(size=4000)).attrs["unit_string"] = "pA"
 
     processor = FileDataProcessor()
-    ok, data, info = processor.load_file(str(source), max_data_channels=None)
+    ok, data, info = processor.load_file(str(source), max_data_channels=None, compute_fingerprint=True)
     assert ok, info
     steps = [
         dict(operation="裁切", params=dict(start_time=0.25, end_time=1.25)),
@@ -37,19 +40,29 @@ def test_saved_metadata(tmp_path, write_lda, is_lda):
     assert 0 < len(processed[channel]) < len(data[channel])
     assert processed[channel].std() < data[channel].std()
     target = tmp_path / "result.h5"
-    ok, message = processor.save_processed_data(processed, str(target))
+    ok, message = processor.save_processed_data(processed, str(target), steps=steps)
     assert ok, message
 
-    # Exact inventory catches new metadata at either level. Neither dialect
-    # records a recipe, resolved parameters, software version or source hash.
+    replay = replay_saved_h5(source, target)
+    # Exact inventory catches new metadata at either level.
     with h5py.File(target, "r") as h:
-        attrs = {"source_file", "source_type", "processed_date", "sampling_rate"}
+        attrs = {"source_file", "source_type", "processed_date", "sampling_rate",
+                 "channels", "processing_json", "source_sha256", "npa_version", "npa_stage"}
         if is_lda:
             attrs.update({"signal_order", "npa_schema"})
             assert h.attrs["npa_schema"] == "NPA/LDA-1"
             assert json.loads(h.attrs["signal_order"]) == list(processed)
+            restored, count = LdaRecording.from_h5(h, None)
+            assert count == len(processed) - 1
+            for name in processed:
+                assert restored[name].tobytes() == processed[name].tobytes()
         assert set(h.attrs) == attrs
-        assert h.attrs["source_file"] == str(source)
+        assert h.attrs["source_file"] == source.name
+        assert h.attrs["source_sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
+        assert h.attrs["npa_version"] == APP_VERSION
+        assert h.attrs["npa_stage"] == APP_STAGE
+        assert json.loads(h.attrs["channels"]) == [k for k in processed if k != "Time"]
+        assert json.loads(h.attrs["processing_json"]) == dict(version=1, steps=steps, parent=None)
         assert h.attrs["source_type"] == source.suffix
         assert h.attrs["processed_date"]
         assert h.attrs["sampling_rate"] == 2000
@@ -58,6 +71,8 @@ def test_saved_metadata(tmp_path, write_lda, is_lda):
             assert dict(h[name].attrs) == ({"unit_string": unit} if is_lda else
                                            {"unit_string": unit, "unit_source": "file"})
             np.testing.assert_array_equal(h[name][:], processed[name])
+            assert h[name].dtype == replay[name].dtype and h[name].shape == replay[name].shape
+            assert h[name][:].tobytes() == replay[name].tobytes()
 
 
 def test_bad_h5(tmp_path):

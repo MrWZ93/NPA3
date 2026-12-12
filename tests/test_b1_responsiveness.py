@@ -51,7 +51,8 @@ def test_load_runs_off_gui_and_ignores_reentry_after_cancelling_pending(window, 
     threads, completed, heartbeat = [], [], []
     gui_thread = threading.get_ident()
 
-    def load(processor, path):
+    def load(processor, path, *, compute_fingerprint):
+        assert compute_fingerprint is False  # display must not wait for verification
         threads.append(threading.get_ident())
         entered.set()
         assert release.wait(3), 'loader was not released'
@@ -92,7 +93,8 @@ def test_processed_load_failure_is_visible_and_preserves_data(window, monkeypatc
     window.data_processor.current_data = old
     window.current_file_path = '/old.csv'
 
-    def fail(processor, path):
+    def fail(processor, path, *, compute_fingerprint):
+        assert compute_fingerprint is False  # display must not wait for verification
         if raises:
             raise OSError('read failed')
         return False, None, {'Error': 'read failed'}
@@ -113,7 +115,8 @@ def test_close_while_loading_defers_safely(window, monkeypatch):
     from core.data_processor import FileDataProcessor
     entered, release = threading.Event(), threading.Event()
 
-    def load(processor, path):
+    def load(processor, path, *, compute_fingerprint):
+        assert compute_fingerprint is False  # display must not wait for verification
         entered.set()
         assert release.wait(3)
         return False, None, {'Error': 'ignored after close'}
@@ -311,7 +314,8 @@ def test_busy_entry_points_cancel_pending_without_loading(window, monkeypatch, t
     entered, release = threading.Event(), threading.Event()
     calls = []
 
-    def load(processor, path):
+    def load(processor, path, *, compute_fingerprint):
+        assert compute_fingerprint is False  # display must not wait for verification
         calls.append(path)
         entered.set()
         assert release.wait(10)

@@ -6,7 +6,7 @@ import pytest
 
 from core.analysis import lda_file
 from core.analysis.exchange import import_package
-from gui.components.spikes_detector.session import LANE_COLORS, Session
+from gui.components.spikes_detector.session import LANE_COLORS, Range, Session
 
 I_KEY = "Raw/Membrane Current"
 
@@ -37,6 +37,28 @@ def test_open_dataset(session, imported, lda):
     assert not any(l.visible for l in session.all_layers()) and session.guide_state() == "no_layers_shown"
 
 
+@pytest.mark.parametrize("count, width", [(400, 1), (400, 2), (5000, 1), (501, 2), (501, 8), (500, 8)])
+def test_epoch_list_limit(library, write_lda, tmp_path, count, width):
+    lda = write_lda(tmp_path / "epochs.tdms", n=count * width)
+    epochs = [(i * width, (i + 1) * width, float(i)) for i in range(count)]
+    s = Session(library)
+    s.open_dataset(library.register_dataset(lda["path"]), lda["path"], I_KEY, lda["raw"][I_KEY], epochs)
+    assert s.epochs == epochs
+    if count == 500:
+        assert len(s.ranges) == 501
+        assert s.ranges[-1] == Range("Epoch 500 · +499 mV · 4.0–4.0 s", 3992, 4000, "epoch")
+        return
+    assert len(s.ranges) == 1
+    assert s.range_index == 0 and s.range.kind == "whole"
+    if width <= 2:
+        assert s.range.note == "The command voltage changes continuously (sweep), so voltage epochs are not listed."
+    else:
+        assert s.range.note == "501 voltage epochs are too many to list; only the whole recording is shown."
+    for delta in (1, -1):
+        s.step_range(delta)
+        assert s.range_index == 0
+
+
 def test_epoch_ranges_leave_out_the_transient(imported, lda):
     library = imported["library"]
     s = Session(library)
@@ -46,7 +68,10 @@ def test_epoch_ranges_leave_out_the_transient(imported, lda):
     assert [(r.start, r.end, r.skipped) for r in s.ranges] == [
         (0, 4000, 0), (0, 1000, 0), (1050, 2000, 50), (2500, 3000, 500), (3000, 4000, 0)]     # 最多跳过半段
     assert s.ranges[2].label == "Epoch 2 · +160 mV · 1.1–2.0 s"
-    assert s.ranges[2].note.startswith("Starts 50 ms after the voltage step") and s.ranges[1].note == ""
+    assert s.ranges[0].note == "Everything in the file, including the transients after voltage steps."
+    assert s.ranges[1].note == ""
+    assert s.ranges[2].note == ("Starts 50 ms after the voltage step: the capacitive transient is left out. "
+                                "Choose Whole recording to see it.")
     assert s.range_containing(1100, 1200) == 2 and s.range_containing(1010, 1020) == 0        # 落在瞬变里的归整条记录
 
 

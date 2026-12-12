@@ -29,7 +29,7 @@ from .inspect_panel import InspectPanel
 from .modules.help_dialog import help_button
 from .results_panel import ResultsPanel
 from .review_panel import ReviewDialog, ReviewPanel
-from .session import EditFailed, Session
+from .session import EditFailed, Session, whole_recording_only_reason
 from .top_bar import TopBar
 from .trace_panel import TracePanel
 from .workbench_help import WORKBENCH_HELP
@@ -62,7 +62,9 @@ def load_dataset(library, path, channel_key=None):
     epochs = lda_file.command_epochs(path)
     # 瞬变长度始终按电流通道测，这样切换显示通道时 Range 不变
     current = [c["key"] for c in dataset.channels if c.get("role") == "Current"]
-    if not current:
+    if whole_recording_only_reason(epochs):
+        settles = None
+    elif not current:
         settles = [0] * len(epochs)
     elif current[0] == channel_key:
         settles = settle.epoch_settles(epochs, lambda a, b: values[a:b], dataset.sample_rate_hz)

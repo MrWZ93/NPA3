@@ -169,10 +169,11 @@ def test_stage_selection_export_and_legacy_switch(tmp_path, monkeypatch, isolate
     wait_for_background(window)
     assert viz.visible_channels == tab.selected_channels == [I, PIEZO]
 
-    # Remember an edit even when the user moves straight to another file.
+    # Remember the applied selection across files.
     for j in range(tab.channel_list.count()):
         item = tab.channel_list.item(j)
         item.setSelected(item.text() in (V, I, MOTOR))
+    tab.apply_channel_button.click()
     assert window._load_timeseries_file(no_xe)
     wait_for_background(window)
     assert tab.selected_channels == [V, I]

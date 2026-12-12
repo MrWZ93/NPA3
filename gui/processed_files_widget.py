@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QListWid
 from PyQt6.QtCore import Qt, QSize, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont, QIcon
 
-from gui.styles import COLORS, StyleHelper
+from gui.styles import empty_state
 from utils.file_utils import show_file_context_menu
 
 class _ProcessedFilesList(QListWidget):
@@ -28,6 +28,7 @@ class _ProcessedFilesList(QListWidget):
 class ProcessedFilesWidget(QWidget):
     """处理后文件显示区域"""
     file_selected = pyqtSignal(QListWidgetItem)
+    empty_changed = pyqtSignal(bool)
 
     def __init__(self, parent=None):
         super(ProcessedFilesWidget, self).__init__(parent)
@@ -80,6 +81,17 @@ class ProcessedFilesWidget(QWidget):
         self.files_list.setMouseTracking(True)
         self.files_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         
+        # Keep the list and its context menu active underneath the empty hint.
+        self.empty_hint = empty_state("Processed files will appear here")
+        self.empty_hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        overlay = QVBoxLayout(self.files_list.viewport())
+        overlay.setContentsMargins(0, 0, 0, 0)
+        overlay.addWidget(self.empty_hint)
+        model = self.files_list.model()
+        model.rowsInserted.connect(self._sync_empty_state)
+        model.rowsRemoved.connect(self._sync_empty_state)
+        model.modelReset.connect(self._sync_empty_state)
+
         self.layout.addLayout(header_layout)
         self.layout.addWidget(self.files_list)
         
@@ -91,6 +103,12 @@ class ProcessedFilesWidget(QWidget):
         # 连接按钮信号
         self.refresh_button.clicked.connect(self.refresh_files)
         self.clear_button.clicked.connect(self.clear_files)
+
+    def _sync_empty_state(self):
+        empty = self.files_list.count() == 0
+        if empty == self.empty_hint.isHidden():
+            self.empty_hint.setVisible(empty)
+            self.empty_changed.emit(empty)
 
     def _cancel_pending_load(self, *args):
         self._click_timer.stop()

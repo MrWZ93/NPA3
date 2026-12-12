@@ -387,8 +387,6 @@ class DataVisualizer(FigureCanvas):
                     ax.spines['top'].set_visible(False)
                     ax.spines['right'].set_visible(False)
                 
-                # Set main title
-                self.fig.suptitle(title, fontsize=11, fontweight='bold', color=UI["text"])
                 
                 # X轴已经在创建子图时共享，这里不需要再共享
                 # 只需要设置标签可见性
@@ -416,7 +414,6 @@ class DataVisualizer(FigureCanvas):
                     # **关键修复**: 存储当前使用的时间轴，供trim操作参考
                     self.current_time_axis = time_axis
                     
-                    ax.set_title(title, fontsize=11, fontweight='bold', color=UI["text"])
                     ax.set_xlabel(xlabel, fontsize=10, color=UI["muted"])
                     ax.set_ylabel(ylabel, fontsize=10, color=UI["muted"])
                     ax.tick_params(labelsize=9, colors=UI["muted"], length=3)
@@ -484,8 +481,6 @@ class DataVisualizer(FigureCanvas):
                         else:
                             ax.set_xlabel(xlabel, fontsize=10, color=UI["muted"])
                     
-                    # Set main title
-                    self.fig.suptitle(title, fontsize=11, fontweight='bold', color=UI["text"])
         else:
             # 如果没有数据，显示空白图表和提示
             ax = self.fig.add_subplot(111)
@@ -500,7 +495,6 @@ class DataVisualizer(FigureCanvas):
             ax.set_yticks([])
         
         self.fig.tight_layout()
-        self.fig.subplots_adjust(top=0.9)  # Make room for suptitle
         if len(self.axes) > 1:
             self.fig.align_ylabels(self.axes)   # 各子图的 Y 轴标签左右对齐
         self.draw()

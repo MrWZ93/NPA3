@@ -167,27 +167,6 @@ class ImageViewerWidget(QWidget):
 
     def _build_toolbar(self) -> QWidget:
         bar = QWidget()
-        bar.setStyleSheet(
-            f"""
-            QSlider::groove:horizontal {{
-                height: 4px;
-                background: {UI["border"]};
-                border-radius: 2px;
-            }}
-            QSlider::sub-page:horizontal {{
-                background: {UI["accent"]};
-                border-radius: 2px;
-            }}
-            QSlider::handle:horizontal {{
-                background: {UI["surface"]};
-                border: 1px solid {UI["border_strong"]};
-                width: 12px;
-                height: 12px;
-                margin: -4px 0;
-                border-radius: 6px;
-            }}
-            """
-        )
         hl = QHBoxLayout(bar)
         hl.setContentsMargins(2, 0, 2, 0)
         hl.setSpacing(4)
@@ -210,7 +189,7 @@ class ImageViewerWidget(QWidget):
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.VLine)
         sep.setFixedSize(1, 16)
-        sep.setStyleSheet(f"background-color: {UI['border']}; border: none;")
+        sep.setObjectName("toolbarSeparator")
 
         self.auto_contrast_button = QPushButton("Auto")
         self.auto_contrast_button.setProperty("variant", "tool")

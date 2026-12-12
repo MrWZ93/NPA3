@@ -12,12 +12,13 @@ import numpy as np
 from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
                             QTabWidget, QLabel, QLineEdit, QPushButton, QFileDialog, 
                             QListWidget, QListWidgetItem, QSplitter, QMessageBox,
-                            QDialog, QApplication, QFormLayout, QSpinBox, QDoubleSpinBox, QToolBar,
+                            QApplication, QStatusBar,
                             QMenu, QSizePolicy, QFrame, QFileIconProvider, QStyle,
                             QScrollArea, QStackedWidget)
 from PyQt6.QtGui import QFont, QIcon, QAction, QPainter, QPixmap, QColor, QPen
 # 导入样式
-from gui.styles import app_style, main_window_style, STATUS_BAR_STYLE, StyleHelper, COLORS, UI
+from gui.styles import (app_style, main_window_style, STATUS_BAR_STYLE,
+                        PREVIEW_VERSION_STYLE, UI, GAP, empty_state)
 from gui import APP_VERSION, APP_STAGE
 from PyQt6.QtCore import Qt, QDir, QSize, QFileInfo, QTimer, QPointF, pyqtSignal, QEvent
 from gui.background_job import BackgroundJob
@@ -84,6 +85,12 @@ def _uses_spikes_workbench(path):
         return False
 
 
+class _StatusBar(QStatusBar):
+    """Return to the file summary unless a running task requests no timeout."""
+    def showMessage(self, message, timeout=3000):
+        super().showMessage(message, timeout)
+
+
 class FileExplorerApp(QMainWindow):
     """主应用窗口"""
     load_finished = pyqtSignal(str, bool)
@@ -94,7 +101,7 @@ class FileExplorerApp(QMainWindow):
         self.processed_files_widget.cancel_pending_load()
         if self._job is not None:
             self._close_pending = True
-            self.statusBar.showMessage("Waiting for background task to finish before closing…")
+            self.statusBar.showMessage("Waiting for background task to finish before closing…", 0)
             event.ignore()
             return
         # PSD may still be cancelling a calculation. Wait for its finished signal
@@ -116,14 +123,12 @@ class FileExplorerApp(QMainWindow):
         
         # Save right splitter sizes (for Processed Files vs Tabs ratio)
         if hasattr(self, 'right_splitter'):
-            self.config_manager.update_config('right_splitter_sizes', self.right_splitter.sizes())
+            self._right_sizes[self.processed_files_widget.files_list.count() == 0] = self.right_splitter.sizes()
+            self.config_manager.update_config('right_splitter_sizes', self._right_sizes[False])
+            self.config_manager.update_config('empty_right_splitter_sizes', self._right_sizes[True])
         
         # Save sampling rate
         self.config_manager.update_config('sampling_rate', self.viz_controls_tab.sampling_rate_input.value())
-        
-        # Save visible channels
-        if hasattr(self.visualizer, 'visible_channels'):
-            self.config_manager.update_config('visible_channels', self.visualizer.visible_channels)
         
         # Force release any resources that might be used by pandas or other libraries
         try:
@@ -341,29 +346,24 @@ class FileExplorerApp(QMainWindow):
         self.center_stack = QStackedWidget()
         self.center_stack.addWidget(self.visualizer)
         self.center_stack.addWidget(self.image_viewer)
-        self.empty_state = QLabel("No file loaded\nUse File → Open Folder, then select a file to begin.")
-        self.empty_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_state.setWordWrap(True)
+        self.empty_state = empty_state(
+            "Open a folder, then select a file to view its data.",
+            title="No file loaded", action=("Open Folder", self.browse_folder),
+        )
         self.center_stack.addWidget(self.empty_state)
         self.center_stack.setCurrentWidget(self.empty_state)
         plot_card_layout.addWidget(self.center_stack, 1)
         
-        # 旧版的 "Data Visualization" 标题不再显示（文件名已显示在图上方），保留属性以兼容旧代码
+        # Retain the hidden title for existing integrations.
         self.visualization_title = QLabel("Data Visualization")
         self.visualization_title.setVisible(False)
-        
-        # 工具行：[折叠左栏] 视图控制栏 ............ [折叠右栏]
-        self.plot_header = QWidget()
-        self.plot_header_layout = QHBoxLayout(self.plot_header)
-        self.plot_header_layout.setContentsMargins(0, 0, 0, 0)
-        self.plot_header_layout.setSpacing(4)
+
+        # The inactive image controls must not set the minimum window width.
         self.header_stack = QStackedWidget()
-        self.header_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.header_stack.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.header_stack.addWidget(self.toolbar)
         self.header_stack.addWidget(self.image_viewer.toolbar)
-        self.plot_header_layout.addWidget(self.header_stack, 1)
-        
-        self.center_layout.addWidget(self.plot_header)
+        self.toolbar_layout.addWidget(self.header_stack, 1)
         self.center_layout.addWidget(self.plot_card, 1)  # 可视化区域占据全部剩余空间
         self._view_mode = "timeseries"
         self._current_is_processed = False
@@ -390,8 +390,13 @@ class FileExplorerApp(QMainWindow):
         self.right_splitter.addWidget(self.processed_files_widget)
         self.right_splitter.addWidget(self.tabs)
         
-        # 设置右侧分割器的初始比例 (上:下 = 1:2，Processed Files更紧凑)
-        self.right_splitter.setSizes(self._saved_sizes('right_splitter_sizes', 2))
+        # Remember the user's preferred height separately for empty and populated lists.
+        self._right_sizes = {
+            True: self._saved_sizes('empty_right_splitter_sizes', 2),
+            False: self._saved_sizes('right_splitter_sizes', 2),
+        }
+        self.right_splitter.setSizes(self._right_sizes[True])
+        self.processed_files_widget.empty_changed.connect(self._resize_processed_files)
         self.right_splitter.setStretchFactor(0, 0)
         self.right_splitter.setStretchFactor(1, 1)
         
@@ -431,7 +436,8 @@ class FileExplorerApp(QMainWindow):
         self.connect_signals()
         
         # 创建状态栏
-        self.statusBar = self.statusBar()
+        self.statusBar = _StatusBar(self)
+        self.setStatusBar(self.statusBar)
         
         self.statusBar.setStyleSheet(STATUS_BAR_STYLE)
         self.statusBar.setSizeGripEnabled(False)
@@ -447,10 +453,13 @@ class FileExplorerApp(QMainWindow):
             version_text += f" · {APP_STAGE}"
         version_label = QLabel(version_text)
         if branch and branch != 'stable':
-            version_label.setStyleSheet(f"color: {COLORS['warning']};")
+            version_label.setStyleSheet(PREVIEW_VERSION_STYLE)
         self.statusBar.addPermanentWidget(version_label)
         
-        self.statusBar.showMessage("Ready")
+        self.file_summary = QLabel()
+        self.file_summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.file_summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.statusBar.addWidget(self.file_summary, 1)
         
         # 当前选中的文件路径
         self.current_file_path = None
@@ -474,8 +483,18 @@ class FileExplorerApp(QMainWindow):
     def show_about(self):
         return show_about(self)
 
+    def _update_file_summary(self):
+        name = os.path.basename(self.current_file_path) if self.current_file_path else None
+        text = name or "No file loaded"
+        if name and self._view_mode == "timeseries":
+            rate = self.viz_controls_tab.sampling_rate_input.value()
+            text += f"  ·  {rate:.8g} Hz"
+        self.file_summary.setText(text)
+        self.file_summary.setToolTip(text)
+
     def _update_data_ui(self, data_replaced=False):
         """Keep file-dependent titles, tool entries and empty state in sync."""
+        self._update_file_summary()
         path = self.current_file_path
         name = os.path.basename(path) if path else None
         self.setWindowTitle(f"NPA - {name}" if name else "NPA")
@@ -495,7 +514,11 @@ class FileExplorerApp(QMainWindow):
             action.setEnabled(not is_image)
         can_save = self.processed_data is not None and not is_image
         self.save_processed_action.setEnabled(can_save)
-        self.save_results_button.setEnabled(can_save)
+        self.processing_tab.save_button.setEnabled(can_save)
+        self.figure_style_action.setToolTip(
+            "Style settings apply to curve figures" if is_image
+            else "Configure figure style, units and export PNG/SVG/PDF"
+        )
         if data_replaced:
             for dialog in self._analysis_windows.values():
                 dialog.mark_data_stale()
@@ -608,13 +631,12 @@ class FileExplorerApp(QMainWindow):
         return DEFAULT_CONFIG[key].copy()
 
     def _saved_visible_channels(self):
-        channels = self.config_manager.config.get('visible_channels')
+        preferences = self.config_manager.config.get("channel_visibility")
+        channels = preferences.get("legacy") if isinstance(preferences, dict) else None
         if isinstance(channels, list) and all(isinstance(ch, str) and ch for ch in channels):
             return list(dict.fromkeys(channels))
         return []
-    
 
-    
     @staticmethod
     def _create_image_icon():
         """绘制 16x16 图像文件图标，确保在各平台下清晰区分图像与时序文件"""
@@ -634,12 +656,25 @@ class FileExplorerApp(QMainWindow):
         painter.end()
         return QIcon(pixmap)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "_view_mode"):
+            self._fit_toolbar()
+
+    def _fit_toolbar(self):
+        # At narrow widths give the sliders priority over disabled analysis buttons.
+        show_analysis = self._view_mode != "image" or self.width() >= 1200
+        for button in self._timeseries_toolbar_buttons:
+            button.setVisible(show_analysis)
+        self.analysis_separator.setVisible(show_analysis)
+
     def _set_view_mode(self, mode):
         """在时序绘图模式与图像预览模式之间切换中央画布和可用控制项"""
         is_image = (mode == "image")
         self._view_mode = "image" if is_image else "timeseries"
         idx = 1 if is_image else 0
         self.header_stack.setCurrentIndex(idx)
+        self._fit_toolbar()
         self.center_stack.setCurrentIndex(idx)
 
         if is_image and self.tabs.currentIndex() in (1, 2):
@@ -653,14 +688,6 @@ class FileExplorerApp(QMainWindow):
                 "Available for time-series data files"
                 if is_image
                 else self._timeseries_toolbar_tooltips.get(btn, "")
-            )
-
-        if hasattr(self, "figure_style_btn"):
-            self.figure_style_btn.setEnabled(not is_image)
-            self.figure_style_btn.setToolTip(
-                "Style settings apply to curve figures"
-                if is_image
-                else "Configure figure style, units and export PNG/SVG/PDF"
             )
 
     def _get_figure_export_config(self) -> FigureExportConfig:
@@ -742,8 +769,8 @@ class FileExplorerApp(QMainWindow):
         self.right_toggle_btn.setToolTip("Hide / show right panel")
         self.right_toggle_btn.clicked.connect(self.toggle_right_sidebar)
         
-        self.plot_header_layout.insertWidget(0, self.left_toggle_btn)
-        self.plot_header_layout.addWidget(self.right_toggle_btn)
+        self.toolbar_layout.insertWidget(0, self.left_toggle_btn)
+        self.toolbar_layout.addWidget(self.right_toggle_btn)
         
         # 用户直接拖动分割条折叠/展开时，同步箭头方向
         self.splitter.splitterMoved.connect(self._sync_sidebar_toggle_icons)
@@ -802,7 +829,8 @@ class FileExplorerApp(QMainWindow):
         toolbar_widget.setObjectName("appToolbar")
         toolbar_widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         toolbar_layout = QHBoxLayout(toolbar_widget)
-        toolbar_layout.setContentsMargins(8, 5, 8, 5)
+        self.toolbar_layout = toolbar_layout
+        toolbar_layout.setContentsMargins(GAP, 5, GAP, 5)
         toolbar_layout.setSpacing(2)
         
         def add_button(text, slot, tooltip=None):
@@ -822,6 +850,7 @@ class FileExplorerApp(QMainWindow):
             toolbar_layout.addSpacing(6)
             toolbar_layout.addWidget(sep)
             toolbar_layout.addSpacing(6)
+            return sep
         
         self._timeseries_toolbar_buttons = []
         self._timeseries_toolbar_tooltips = {}
@@ -835,33 +864,19 @@ class FileExplorerApp(QMainWindow):
         # 文件
         add_button("Open Folder", self.browse_folder, "Choose the folder shown in the file browser")
         add_separator()
-        # 处理
-        add_ts_button("Process Data", self.process_data, "Apply the operation selected in the Process tab")
-        self.save_results_button = add_ts_button("Save Results", self.save_processed_data, "Save the processed data")
-        add_separator()
         # 分析工具
-        add_ts_button("PSD Analyzer", self.open_psd_analyzer)
+        add_ts_button("PSD", self.open_psd_analyzer, "PSD Analyzer")
         add_ts_button("Curve Fit", self.open_curve_fitter)
         self.spikes_button = add_ts_button("Spikes Detector", self.open_spikes_detector)
         add_ts_button("Histogram", self.open_histogram)
-        add_separator()
+        self.analysis_separator = add_separator()
         self.copy_figure_btn = add_button(
             "Copy Figure",
             self.copy_current_view,
             "Copy current view to clipboard as high-resolution PPT/paper figure (Ctrl+Shift+C)",
         )
-        self.figure_style_btn = add_button(
-            "Figure Style",
-            self.open_copy_figure_dialog,
-            "Configure figure style, units and export PNG/SVG/PDF",
-        )
-        # The menu action owns the shortcut; avoid two competing registrations.
-        
-        toolbar_layout.addStretch(1)
-        
-        add_button("Set Default Path", self.set_default_path, "Choose the folder opened at startup")
-        add_button("Help", self.show_help)
-        
+        add_separator()
+
         # 将工具栏添加到主布局
         self.central_layout.addWidget(toolbar_widget)
     
@@ -1015,7 +1030,6 @@ class FileExplorerApp(QMainWindow):
         
         # 可视化控制面板连接
         self.viz_controls_tab.sampling_rate_input.valueChanged.connect(self.on_sampling_rate_changed)
-        self.viz_controls_tab.subplot_button.clicked.connect(self.configure_subplot_heights)
         self.viz_controls_tab.sync_check.stateChanged.connect(self.toggle_sync_mode)
         # 先恢复上次的设置，再连接信号（此时状态栏还没创建）
         auto_y = bool(self.config_manager.config.get('auto_y', True))
@@ -1028,7 +1042,6 @@ class FileExplorerApp(QMainWindow):
         self.data_processor.max_data_channels = 2 if limit_two else None
         self.viz_controls_tab.limit_channels_check.toggled.connect(self.on_limit_channels_toggled)
 
-        self.viz_controls_tab.channel_list.itemSelectionChanged.connect(self._remember_channel_selection)
         self.viz_controls_tab.channel_selection_changed.connect(self.apply_channel_selection)
         self.viz_controls_tab.view_window_requested.connect(self.visualizer.controller.set_view_window)
         
@@ -1039,6 +1052,7 @@ class FileExplorerApp(QMainWindow):
         """处理采样率变更"""
         if hasattr(self, 'visualizer'):
             self.visualizer.set_sampling_rate(value)
+            self._update_file_summary()
     
     def on_file_selected(self, item):
         """文件选中处理"""
@@ -1077,7 +1091,7 @@ class FileExplorerApp(QMainWindow):
     def _busy(self):
         if self._job is None:
             return False
-        self.statusBar.showMessage("Busy: a background task is running; new request ignored")
+        self.statusBar.showMessage("Busy: a background task is running; new request ignored", 0)
         return True
 
     def _start_job(self, kind, work, apply, message, path=None):
@@ -1093,7 +1107,7 @@ class FileExplorerApp(QMainWindow):
         for control, _ in self._busy_controls:
             control.setEnabled(False)
         self.setCursor(Qt.CursorShape.BusyCursor)
-        self.statusBar.showMessage(message)
+        self.statusBar.showMessage(message, 0)
         job.finished.connect(self._finish_job, Qt.ConnectionType.QueuedConnection)
         job.start()
         return True
@@ -1198,20 +1212,26 @@ class FileExplorerApp(QMainWindow):
             if isinstance(data, LdaRecording):
                 available = [*signals, *data.positions]
                 defaults = signals[:2]
-            preferences = self.config_manager.config.get("channel_visibility", {})
-            if not isinstance(preferences, dict):
-                preferences = {}
-            saved = [name for name in self._saved_visible_channels() if name in available]
-            fallback = saved or defaults
-            selected = [name for name in available
-                        if (preferences.get(self._visibility_key(data, name))
-                            if type(preferences.get(self._visibility_key(data, name))) is bool
-                            else name in fallback)] or defaults
-            self.viz_controls_tab.selected_channels = selected.copy()
-            self.visualizer.visible_channels = selected
+        elif isinstance(data, np.ndarray) and data.ndim == 2:
+            available = defaults = [f"Channel {i+1}" for i in range(data.shape[1])]
         else:
-            self.viz_controls_tab.selected_channels = []
-            self.visualizer.visible_channels = []
+            available = defaults = []
+
+        preferences = self.config_manager.config.get("channel_visibility", {})
+        if not isinstance(preferences, dict):
+            preferences = {}
+        saved = [name for name in self._saved_visible_channels() if name in available]
+        fallback = saved or defaults
+        selected = []
+        for name in available:
+            value = preferences.get(self._visibility_key(data, name))
+            if not isinstance(data, LdaRecording) and type(value) is not bool:
+                value = preferences.get("trace/" + name)
+            if (value if type(value) is bool else name in fallback):
+                selected.append(name)
+        selected = selected or defaults
+        self.viz_controls_tab.selected_channels = selected.copy()
+        self.visualizer.visible_channels = selected
 
         title = os.path.basename(file_path) + (" (Processed)" if is_processed else "")
         self.visualizer.plot_data(
@@ -1226,91 +1246,6 @@ class FileExplorerApp(QMainWindow):
         self.statusBar.showMessage(f"Loaded file: {os.path.basename(file_path)}")
         self._update_data_ui(data_replaced=True)
         return True
-    
-    def configure_subplot_heights(self):
-        """配置子图高度"""
-        if not hasattr(self, 'visualizer') or not self.visualizer.data:
-            QMessageBox.information(self, "Information", "Please load data first")
-            return
-        
-        # Get current heights
-        current_heights = self.visualizer.get_subplot_heights()
-        
-        # Get channel names
-        channels = []
-        if isinstance(self.visualizer.data, dict):
-            channels = [ch for ch in self.visualizer.data.keys() if ch.lower() != "time"]
-        elif isinstance(self.visualizer.data, np.ndarray) and self.visualizer.data.ndim == 2:
-            channels = [f"Channel {i+1}" for i in range(self.visualizer.data.shape[1])]
-        
-        if not channels:
-            QMessageBox.information(self, "Information", "No channels to configure")
-            return
-        
-        # Create dialog
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Configure Subplot Heights")
-        dialog.setStyleSheet(self.styleSheet())
-        layout = QVBoxLayout(dialog)
-        
-        # Create form layout for height inputs
-        form_layout = QFormLayout()
-        form_layout.setContentsMargins(20, 20, 20, 20)  # 添加边距
-        form_layout.setSpacing(12)  # 增加间距
-        height_widgets = {}
-        
-        hint = QLabel("Relative height of each plot. You can also drag the gap\n"
-                      "between two plots on the main view.")
-        hint.setStyleSheet("color: #6b7480;")
-        form_layout.addRow(hint)
-        for channel in channels:
-            # 拖动分隔条得到的是小数比例，因此用 QDoubleSpinBox
-            spin = QDoubleSpinBox()
-            spin.setRange(0.1, 10.0)
-            spin.setDecimals(2)
-            spin.setSingleStep(0.25)
-            spin.setValue(float(current_heights.get(channel, 1)))
-            form_layout.addRow(channel + ":", spin)
-            height_widgets[channel] = spin
-        
-        layout.addLayout(form_layout)
-        
-        # Add buttons
-        button_box = QHBoxLayout()
-        button_box.setContentsMargins(20, 20, 20, 20)  # 添加边距
-        apply_button = QPushButton("Apply")
-        apply_button.setIcon(QIcon.fromTheme("dialog-ok"))
-        apply_button.setMinimumWidth(120)
-        cancel_button = QPushButton("Cancel")
-        cancel_button.setIcon(QIcon.fromTheme("dialog-cancel"))
-        cancel_button.setMinimumWidth(120)
-        
-        apply_button.clicked.connect(dialog.accept)
-        cancel_button.clicked.connect(dialog.reject)
-        
-        button_box.addWidget(apply_button)
-        button_box.addWidget(cancel_button)
-        layout.addLayout(button_box)
-        
-        # Show dialog
-        if dialog.exec():
-            # Apply new heights
-            for channel, widget in height_widgets.items():
-                self.visualizer.set_subplot_height(channel, widget.value())
-            
-            # 只调整子图布局，不重新绘制（保留当前缩放范围）
-            if not self.visualizer.apply_subplot_heights():
-                self.visualizer.plot_data(
-                    self.visualizer.original_data,
-                    title=self.visualizer.current_title,
-                    sampling_rate=self.visualizer.sampling_rate
-                )
-            
-            # 更新状态栏
-            self.statusBar.showMessage("Subplot heights updated")
-
-        # 调整对话框大小
-        dialog.resize(400, 300)  # 增加对话框尺寸，使内容更清晰
     
     def on_processed_file_selected(self, item):
         """处理后文件选中处理"""
@@ -1489,6 +1424,11 @@ class FileExplorerApp(QMainWindow):
             QMessageBox.warning(self, "Error", message)
 
     
+    def _resize_processed_files(self, empty):
+        if self.right_splitter.isVisible():
+            self._right_sizes[not empty] = self.right_splitter.sizes()
+        self.right_splitter.setSizes(self._right_sizes[empty])
+
     def scan_processed_files(self):
         """扫描处理后文件夹"""
         # 清空当前列表
@@ -1563,14 +1503,10 @@ class FileExplorerApp(QMainWindow):
             
             # 如果有数据，刷新显示
             if hasattr(self.visualizer, 'original_data') and self.visualizer.original_data is not None:
-                # 获取当前标题
-                current_title = self.visualizer.fig._suptitle.get_text() \
-                    if hasattr(self.visualizer.fig, "_suptitle") and self.visualizer.fig._suptitle else "Data"
-                
                 # 重绘图表保持当前标题并应用当前通道选择
                 self.visualizer.plot_data(
                     self.visualizer.original_data,
-                    title=current_title,
+                    title=self.visualizer.current_title,
                     sampling_rate=self.visualizer.sampling_rate,
                     channels_to_plot=self.visualizer.visible_channels
                 )
@@ -1603,23 +1539,20 @@ class FileExplorerApp(QMainWindow):
         self.processing_tab.set_channel_data(data)
         self.processing_tab.refresh_channel_dependent_params()
     
-    @staticmethod
-    def _visibility_key(data, name):
+    def _visibility_key(self, data, name):
         if isinstance(data, LdaRecording):
             # The same LDA channel can be recorded in pA or nA.
             return "lda/" + name.rsplit(" (", 1)[0]
-        return "trace/" + name
+        suffix = os.path.splitext(self.current_file_path or "")[1].lower().lstrip(".")
+        return (suffix or "trace") + "/" + name
 
-    def _remember_channel_selection(self):
-        tab = self.viz_controls_tab
-        selected = {item.text() for item in tab.channel_list.selectedItems()}
+    def _remember_channel_selection(self, selected):
         data = self.visualizer.original_data
-        if not selected or not isinstance(data, dict):
+        if not selected or data is None:
             return
-        tab.selected_channels = [name for name in tab.available_channels if name in selected]
         saved_preferences = self.config_manager.config.get("channel_visibility", {})
         preferences = dict(saved_preferences) if isinstance(saved_preferences, dict) else {}
-        for name in tab.available_channels:
+        for name in self.viz_controls_tab.available_channels:
             preferences[self._visibility_key(data, name)] = name in selected
         self.config_manager.update_config("channel_visibility", preferences)
 
@@ -1627,6 +1560,7 @@ class FileExplorerApp(QMainWindow):
         """应用通道选择更改"""
         if hasattr(self, 'visualizer'):
             self.visualizer.set_visible_channels(selected_channels)
+            self._remember_channel_selection(selected_channels)
             
             # 更新状态栏
             if selected_channels:

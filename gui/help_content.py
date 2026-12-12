@@ -28,7 +28,7 @@ def show_navigation_help(window):
     Enter on the selected file). You can also drop a file or folder into the main
     window. The right Processed Files list opens saved results.</p>
     <p>Use the Process tab to choose an operation, Preview to compare filtering,
-    and Apply to use a preview result. Save Results (File menu or toolbar) saves the current processed data. The View tab controls channels
+    and Apply to use a preview result. Save Results (File menu or Process tab) saves the current processed data. The View tab controls channels
     and display settings; Info shows metadata; Notes stores file notes.</p>
     <h3>Mouse gestures</h3>
     <p>These rules apply when Matplotlib toolbar Pan/Zoom is off. Wheel up zooms
@@ -88,7 +88,7 @@ def show_navigation_help(window):
     data. No automatic refresh occurs. You can also load a file inside either tool.
     Main-window sampling-rate changes are not yet reported to these snapshots.</p>
     <p>View → Copy Figure copies the current view. View → Figure Style configures
-    publication figures and exports PNG/SVG/PDF. Both also have toolbar buttons.</p>
+    publication figures and exports PNG/SVG/PDF. Copy Figure also has a toolbar button.</p>
     <h3>Supported files</h3>
     <p>Time series: TDMS, H5/HDF5, ABF, CSV. Images: TIF/TIFF, PNG, JPG/JPEG, BMP.
     Time-series analysis tools are unavailable in image view.</p>

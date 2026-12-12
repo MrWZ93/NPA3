@@ -278,6 +278,14 @@ def test_saved_channel_fallback_and_explicit_preference_priority(isolated_user_d
     wait_for_background(window)
     assert window.visualizer.visible_channels == [v]
     window.close()
+    migrated = json.loads(Path(window.config_manager.config_file).read_text())
+    assert 'visible_channels' not in migrated
+    assert migrated['channel_visibility']
+    again = FileExplorerApp()
+    assert again._load_timeseries_file(path)
+    wait_for_background(again)
+    assert again.visualizer.visible_channels == [v]
+    again.close()
 
 
 def test_notes_failed_copy_can_retry(isolated_user_data, monkeypatch):

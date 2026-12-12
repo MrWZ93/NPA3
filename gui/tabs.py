@@ -17,7 +17,7 @@ from PyQt6.QtGui import QIcon, QFont
 import os
 import h5py
 
-from gui.styles import COLORS, StyleHelper
+from gui.styles import DETAIL_ROW, DURATION_STYLE, INVALID_DURATION_STYLE, StyleHelper
 
 class FileDetailsTab(QWidget):
     """文件详情标签页"""
@@ -33,7 +33,7 @@ class FileDetailsTab(QWidget):
         scroll_area.setWidget(self.info_label)
         scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
         
-        self.info_label.setStyleSheet("QTextEdit { border: none; background: transparent; padding: 0px; }")
+        self.info_label.setObjectName("fileDetails")
         self.info_label.setPlaceholderText("Select a file to see its details")
         self.layout.setContentsMargins(4, 10, 4, 4)
         
@@ -48,12 +48,8 @@ class FileDetailsTab(QWidget):
         for key, value in info_dict.items():
             # Translate keys to English
             translated_key = escape(str(self.translate_key(key)))
-            info_text += (
-                f"<tr><td style='padding: 4px 0 1px 0; color: #6b7480; font-size: 11px;'>{translated_key}</td></tr>\n"
-                f"<tr><td style='padding: 0 0 7px 0; color: #1f2933; font-size: 13px; "
-                f"border-bottom: 1px solid #eceef2;'>{escape(str(value))}</td></tr>\n"
-            )
-            
+            info_text += DETAIL_ROW.format(key=translated_key, value=escape(str(value)))
+
         info_text += "</table>"
         
         self.info_label.setHtml(info_text)
@@ -258,29 +254,11 @@ class VisualizationControlsTab(QWidget):
         # 设置采样率输入框的最小宽度
         self.sampling_rate_input.setMinimumWidth(120)
         
-        # 子图高度设置 - 使用更现代的标题
-        subplot_header = StyleHelper.header_label("Subplot Configuration")
-        self.subplot_group = QGroupBox()
-        self.subplot_layout = QVBoxLayout()  # 改为垂直布局以容纳新控件
-        
-        # 添加配置按钮（与高度配置同行）
-        height_layout = QHBoxLayout()
-        self.subplot_label = QLabel("Subplot heights")
-        self.subplot_button = QPushButton("Configure…")
-        _height_tip = ("Drag the gap between two plots on the main view to resize them;\n"
-                       "double-click the gap to make all plots equal height.")
-        self.subplot_label.setToolTip(_height_tip)
-        self.subplot_button.setToolTip(_height_tip)
-        
-        height_layout.addWidget(self.subplot_label)
-        height_layout.addWidget(self.subplot_button)
-        height_layout.addStretch()
-        self.subplot_layout.addLayout(height_layout)
-        
+        channel_header = StyleHelper.header_label("Channels to display")
+        self.channel_group = QGroupBox()
         # 添加通道选择功能
         self.channel_layout = QVBoxLayout()
-        self.channel_select_label = QLabel("Channels to display")
-        self.channel_layout.addWidget(self.channel_select_label)
+        self.channel_layout.addWidget(channel_header)
         
         self.channel_list = QListWidget()
         self.channel_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
@@ -304,14 +282,8 @@ class VisualizationControlsTab(QWidget):
         self.channel_buttons_layout.addWidget(self.apply_channel_button)
         self.channel_layout.addLayout(self.channel_buttons_layout)
         
-        # 添加通道选择到子图配置布局
-        self.subplot_layout.addLayout(self.channel_layout)
-        
-        subplot_wrapper = QVBoxLayout()
-        subplot_wrapper.addWidget(subplot_header)
-        subplot_wrapper.addLayout(self.subplot_layout)
-        self.subplot_group.setLayout(subplot_wrapper)
-        
+        self.channel_group.setLayout(self.channel_layout)
+
         # X轴同步设置
         sync_header = StyleHelper.header_label("Axes")
         self.sync_group = QGroupBox()
@@ -361,7 +333,7 @@ class VisualizationControlsTab(QWidget):
         ]
         for label, val in windows:
             btn = QPushButton(label)
-            btn.setStyleSheet("padding: 5px 2px;")
+            btn.setProperty("variant", "compact")
             btn.clicked.connect(lambda checked, v=val: self.view_window_requested.emit(v))
             self.view_win_buttons_layout.addWidget(btn)
 
@@ -370,7 +342,7 @@ class VisualizationControlsTab(QWidget):
 
         # 添加到主布局
         self.layout.addWidget(self.sampling_rate_group)
-        self.layout.addWidget(self.subplot_group)
+        self.layout.addWidget(self.channel_group)
         self.layout.addWidget(self.sync_group)  # 添加同步设置组
         self.layout.addWidget(self.view_win_group)  # 添加 View Window 设置组
         self.layout.addStretch()
@@ -657,9 +629,7 @@ class ProcessingTab(QWidget):
             
             # Duration display label
             self.trim_duration_label = QLabel()
-            self.trim_duration_label.setStyleSheet(
-                "color: #2ecc71; font-weight: bold; padding: 2px 0;"
-            )
+            self.trim_duration_label.setStyleSheet(DURATION_STYLE)
             self.trim_duration_label.setTextInteractionFlags(
                 Qt.TextInteractionFlag.TextSelectableByMouse
             )
@@ -894,9 +864,7 @@ class ProcessingTab(QWidget):
         duration = end.value() - start.value()
         if duration < 0:
             self.trim_duration_label.setText("⚠ Invalid range")
-            self.trim_duration_label.setStyleSheet(
-                "color: #e74c3c; font-weight: bold; padding: 2px 0;"
-            )
+            self.trim_duration_label.setStyleSheet(INVALID_DURATION_STYLE)
         else:
             # Format nicely: show ms when < 1s, otherwise seconds
             if duration < 1.0:
@@ -908,9 +876,7 @@ class ProcessingTab(QWidget):
                 seconds = duration - minutes * 60
                 display = f"{minutes} min {seconds:.3f} s"
             self.trim_duration_label.setText(display)
-            self.trim_duration_label.setStyleSheet(
-                "color: #2ecc71; font-weight: bold; padding: 2px 0;"
-            )
+            self.trim_duration_label.setStyleSheet(DURATION_STYLE)
 
     def _on_trim_mode_changed(self, index):
         """剪切模式变更处理"""

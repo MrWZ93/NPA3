@@ -182,7 +182,7 @@ def test_main_window_copy_figure_integration(tmp_path, monkeypatch, isolated_use
     window.scan_processed_files()
 
     assert hasattr(window, "copy_figure_btn")
-    assert hasattr(window, "figure_style_btn")
+    assert hasattr(window, "figure_style_action")
     assert isinstance(window.copy_figure_action, QAction)
     assert window.copy_figure_action.shortcut() == QKeySequence('Ctrl+Shift+C')
 
@@ -201,7 +201,7 @@ def test_main_window_copy_figure_integration(tmp_path, monkeypatch, isolated_use
     )
     window.on_file_selected(csv_item)
     wait_for_background(window)
-    assert window.figure_style_btn.isEnabled() is True
+    assert window.figure_style_action.isEnabled() is True
     assert window.copy_figure_btn.isEnabled() is True
 
     ax0 = window.visualizer.axes[0]
@@ -227,9 +227,9 @@ def test_main_window_copy_figure_integration(tmp_path, monkeypatch, isolated_use
     )
     window.on_file_selected(tif_item)
     wait_for_background(window)
-    assert window.figure_style_btn.isEnabled() is False
+    assert window.figure_style_action.isEnabled() is False
     assert window.copy_figure_btn.isEnabled() is True
-    assert "curve" in window.figure_style_btn.toolTip().lower()
+    assert "curve" in window.figure_style_action.toolTip().lower()
 
     window.image_viewer.brightness_slider.setValue(50)
     app.clipboard().clear()
@@ -245,7 +245,7 @@ def test_main_window_copy_figure_integration(tmp_path, monkeypatch, isolated_use
     # 4. Switching back to timeseries re-enables Figure Style and dialog persists settings
     window.on_file_selected(csv_item)
     wait_for_background(window)
-    assert window.figure_style_btn.isEnabled() is True
+    assert window.figure_style_action.isEnabled() is True
 
     def fake_exec(dlg_self):
         dlg_self.style_combo.setCurrentIndex(dlg_self.style_combo.findData("scalebar"))

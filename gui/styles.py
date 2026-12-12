@@ -109,8 +109,10 @@ UI = {
     "border_strong": "#cfd4dc", # 输入框、按钮边框
     "text": "#1f2933",          # 正文
     "muted": "#6b7480",         # 次要文字
-    "accent": "#2f6fde",        # 主操作 / 选中状态
+    "accent": COLORS["accent"], # 主操作 / 选中状态
     "accent_hover": "#255fc4",
+    "accent_pressed": "#1d4fa8",
+    "accent_disabled": "#a3b9de",
     "accent_soft": "#e7effd",   # 选中项背景
     "accent_text": "#1d4fa8",   # 选中项文字
     "hover": "#eceef2",         # 悬停背景
@@ -159,6 +161,47 @@ def trace_color(name, default=CURRENT_COLOR):
         return CURRENT_COLOR
     return default
 
+# Shared spacing and geometry in logical pixels.
+GAP_SMALL, GAP, GAP_LARGE = 4, 8, 12
+CONTROL_RADIUS, CARD_RADIUS = 6, 8
+
+DETAIL_ROW = f"""
+<tr><td style="padding: 4px 0 1px 0; color: {UI['muted']}; font-size: 11px;">{{key}}</td></tr>
+<tr><td style="padding: 0 0 7px 0; color: {UI['text']}; font-size: 13px;
+border-bottom: 1px solid {UI['hover']};">{{value}}</td></tr>
+"""
+DURATION_STYLE = "font-weight: bold; padding: 2px 0; color: " + COLORS["success"]
+INVALID_DURATION_STYLE = "font-weight: bold; padding: 2px 0; color: " + COLORS["error"]
+
+
+def empty_state(message, *, title=None, action=None):
+    """Centered guidance with an optional heading and (label, callback) action."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
+
+    panel = QWidget()
+    layout = QVBoxLayout(panel)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(GAP)
+    layout.addStretch()
+    for text, role in ((title, "emptyTitle"), (message, "emptyHint")):
+        if text:
+            label = QLabel(text)
+            label.setProperty("role", role)
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(label)
+    if action:
+        text, callback = action
+        button = QPushButton(text)
+        button.setProperty("variant", "primary")
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(callback)
+        layout.addSpacing(GAP_SMALL)
+        layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignHCenter)
+    layout.addStretch()
+    return panel
+
+
 MAIN_WINDOW_STYLE = f"""
 QWidget#npaRoot {{
     background-color: {UI["bg"]};
@@ -187,13 +230,28 @@ QLabel[role="hint"] {{
     font-size: 11px;
 }}
 
+QLabel[role="emptyTitle"] {{
+    font-size: 18px;
+    font-weight: 600;
+}}
+
+QLabel[role="emptyHint"] {{
+    color: {UI["muted"]};
+}}
+
+QTextEdit#fileDetails {{
+    border: none;
+    background: transparent;
+    padding: 0;
+}}
+
 /* ---------------- 按钮 ---------------- */
 QPushButton {{
     background-color: {UI["surface"]};
     color: {UI["text"]};
     border: 1px solid {UI["border_strong"]};
-    border-radius: 6px;
-    padding: 5px 12px;
+    border-radius: {CONTROL_RADIUS}px;
+    padding: 5px {GAP_LARGE}px;
     font-weight: normal;
     min-height: 18px;
 }}
@@ -222,6 +280,20 @@ QPushButton[variant="primary"] {{
 QPushButton[variant="primary"]:hover {{
     background-color: {UI["accent_hover"]};
     border-color: {UI["accent_hover"]};
+}}
+
+QPushButton[variant="primary"]:pressed {{
+    background-color: {UI["accent_pressed"]};
+    border-color: {UI["accent_pressed"]};
+}}
+
+QPushButton[variant="primary"]:disabled {{
+    background-color: {UI["accent_disabled"]};
+    border-color: {UI["accent_disabled"]};
+}}
+
+QPushButton[variant="compact"] {{
+    padding: 5px 2px;
 }}
 
 QPushButton[variant="tool"] {{
@@ -260,6 +332,18 @@ QWidget#appToolbar {{
     border-bottom: 1px solid {UI["border"]};
 }}
 
+QWidget#appToolbar QPushButton[variant="tool"] {{
+    padding: 5px {GAP}px;
+}}
+
+QWidget#appToolbar QToolBar {{
+    background: transparent;
+}}
+
+QWidget#appToolbar QSlider::handle:horizontal {{
+    margin: -4px 0;
+}}
+
 QFrame#toolbarSeparator {{
     background-color: {UI["border"]};
     border: none;
@@ -268,10 +352,10 @@ QFrame#toolbarSeparator {{
 }}
 
 /* ---------------- 绘图区域 ---------------- */
-QFrame#plotCard {{
+QFrame#plotCard, QGroupBox {{
     background-color: {UI["surface"]};
     border: 1px solid {UI["border"]};
-    border-radius: 8px;
+    border-radius: {CARD_RADIUS}px;
 }}
 
 QToolBar {{
@@ -305,7 +389,7 @@ QToolBar QLabel {{
 /* ---------------- 输入控件 ---------------- */
 QLineEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
     border: 1px solid {UI["border_strong"]};
-    border-radius: 6px;
+    border-radius: {CONTROL_RADIUS}px;
     padding: 4px 8px;
     background-color: {UI["surface"]};
     selection-background-color: {UI["accent"]};
@@ -391,7 +475,7 @@ QComboBox QAbstractItemView {{
 /* ---------------- 列表 ---------------- */
 QListWidget {{
     border: 1px solid {UI["border"]};
-    border-radius: 8px;
+    border-radius: {CARD_RADIUS}px;
     background-color: {UI["surface"]};
     padding: 3px;
     outline: none;
@@ -449,10 +533,7 @@ QTabBar::tab:selected {{
 
 /* ---------------- 分组 ---------------- */
 QGroupBox {{
-    border: 1px solid {UI["border"]};
-    border-radius: 8px;
     margin-top: 0px;
-    background-color: {UI["surface"]};
     font-weight: normal;
 }}
 
@@ -503,6 +584,7 @@ QStatusBar QLabel {{
     padding: 0 8px;
 }}
 """
+PREVIEW_VERSION_STYLE = f"color: {COLORS['warning']};"
 
 
 def _ensure_arrow_icons():

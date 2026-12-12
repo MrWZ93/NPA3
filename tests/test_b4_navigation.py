@@ -218,7 +218,13 @@ def test_spikes_three_states_synchronized(window, monkeypatch):
 
 def test_empty_state_and_process_copy(window):
     assert window.center_stack.currentWidget() is window.empty_state
-    assert 'Open Folder' in window.empty_state.text()
+    from PyQt6.QtWidgets import QPushButton
+    button, = window.empty_state.findChildren(QPushButton)
+    assert button.text() == 'Open Folder'
+    from unittest.mock import patch
+    with patch.object(QFileDialog, 'getExistingDirectory', return_value='') as choose:
+        button.click()
+        choose.assert_called_once()
     assert 'Process' in window.tabs.tabToolTip(1)
     assert 'Data Processing' not in window.tabs.tabToolTip(1)
     load(window)
@@ -512,3 +518,99 @@ def test_failed_local_load_preserves_source_and_stale(window, monkeypatch, kind)
     else:
         dialog._on_file_selected('/bad.csv', FileDataProcessor())
     assert dialog.windowTitle() == title
+
+
+def test_toolbar_and_navigation_share_one_row(window):
+    from PyQt6.QtWidgets import QPushButton, QWidget
+    bar = window.findChild(QWidget, "appToolbar")
+    buttons = bar.findChildren(QPushButton, options=Qt.FindChildOption.FindDirectChildrenOnly)
+    assert [b.text() for b in buttons if b.property("variant") == "tool"] == [
+        'Open Folder', 'PSD', 'Curve Fit', 'Spikes Detector', 'Histogram', 'Copy Figure']
+    for tool in (window.toolbar, window.left_toggle_btn, window.right_toggle_btn):
+        assert bar.isAncestorOf(tool) and tool.isVisible()
+
+
+def test_view_has_no_height_dialog(window):
+    from PyQt6.QtWidgets import QPushButton
+    assert not any(b.text().startswith("Configure") for b in window.viz_controls_tab.findChildren(QPushButton))
+
+
+def test_channels_only_applied_and_saved_on_apply(window):
+    import json
+    load(window)
+    tab = window.viz_controls_tab
+    path = Path(window.config_manager.config_file)
+    before = path.read_bytes(), path.stat().st_mtime_ns
+    tab.channel_list.item(0).setSelected(False)
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+    assert window.visualizer.visible_channels == tab.selected_channels == ['Voltage', 'Current']
+    load(window, '/synthetic/other.csv')
+    assert window.visualizer.visible_channels == tab.selected_channels == ['Voltage', 'Current']
+    tab.channel_list.item(0).setSelected(False)
+    tab.apply_channel_button.click()
+    assert window.visualizer.visible_channels == tab.selected_channels == ['Current']
+    assert len(window.visualizer.axes) == 1
+    saved = json.loads(path.read_text())
+    assert 'visible_channels' not in saved
+    assert saved['channel_visibility']['csv/Voltage'] is False
+    load(window, '/synthetic/other.abf')
+    assert window.visualizer.visible_channels == ['Voltage', 'Current']
+    load(window)
+    assert window.visualizer.visible_channels == ['Current']
+
+
+def test_status_summary_returns_after_message(window):
+    from PyQt6.QtWidgets import QLabel
+    def summary():
+        QApplication.processEvents()
+        return ' '.join(label.text() for label in window.statusBar.findChildren(QLabel) if label.isVisible())
+    assert 'No file loaded' in summary()
+    load(window)
+    assert 'Loaded file' in window.statusBar.currentMessage()
+    window.statusBar.clearMessage()
+    assert 'first.csv' in summary() and '50000 Hz' in summary()
+    window.viz_controls_tab.sampling_rate_input.setValue(12500)
+    window.statusBar.showMessage('Temporary', 10)
+    assert 'first.csv' not in summary()
+    QTest.qWait(50)
+    assert 'first.csv' in summary() and '12500 Hz' in summary()
+
+
+def test_filename_only_in_window_title(window):
+    load(window)
+    assert 'first.csv' in window.windowTitle()
+    assert all('first.csv' not in t.get_text() for t in window.visualizer.fig.texts)
+    assert all(not ax.get_title() for ax in window.visualizer.axes)
+    from core.figure_exporter import FigureExportConfig, extract_visible_slices, render_publication_figure
+    cfg = FigureExportConfig(show_title=True, custom_title="Export title")
+    exported = render_publication_figure(extract_visible_slices(window.visualizer), cfg)
+    assert "Export title" in [t.get_text() for t in exported.texts]
+
+
+def test_processed_files_restore_height(window):
+    from PyQt6.QtWidgets import QLabel
+    widget = window.processed_files_widget
+    QApplication.processEvents()
+    empty = widget.height()
+    assert any('appear here' in l.text() and l.isVisible() for l in widget.findChildren(QLabel))
+    widget.add_file('/synthetic/output.h5')
+    QApplication.processEvents()
+    assert widget.height() > empty
+    window.right_splitter.setSizes([215, 450])
+    full = widget.height()
+    widget.files_list.clear()
+    QApplication.processEvents()
+    assert widget.height() == empty
+    widget.add_file('/synthetic/output.h5')
+    QApplication.processEvents()
+    assert widget.height() == full
+
+
+def test_narrow_window_keeps_navigation_accessible(window):
+    load(window)
+    for mode in ('timeseries', 'image', 'timeseries'):
+        window._set_view_mode(mode)
+        window.resize(1000, 750)
+        QApplication.processEvents()
+        assert window.width() == 1000
+        assert window.header_stack.width() >= window.header_stack.currentWidget().minimumSizeHint().width()

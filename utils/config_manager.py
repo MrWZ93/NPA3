@@ -23,9 +23,10 @@ DEFAULT_CONFIG = {
     'recent_folders': [],
     'sampling_rate': 50000.0,
     'window_size': [1200, 800],
-    'visible_channels': [],
+    'channel_visibility': {},
     'splitter_sizes': [230, 860, 320],
     'right_splitter_sizes': [150, 600],
+    'empty_right_splitter_sizes': [96, 654],
 }
 
 class ConfigManager:
@@ -37,6 +38,18 @@ class ConfigManager:
         self._needs_corrupt_backup = False
         self.config = self.load_config()
         self._migrate_histogram_settings(legacy_settings_dir)
+        if "visible_channels" in self.config:
+            # The old list had no file type. Keep it as a fallback for types
+            # without an explicit selection, including files not yet reopened.
+            channels = self.config.pop("visible_channels")
+            preferences = self.config.get("channel_visibility")
+            if not isinstance(preferences, dict):
+                preferences = {}
+            if isinstance(channels, list) and channels and all(
+                    isinstance(name, str) and name for name in channels):
+                preferences.setdefault("legacy", list(dict.fromkeys(channels)))
+            self.config["channel_visibility"] = preferences
+            self.save_config()
 
     def _migrate_histogram_settings(self, legacy_settings_dir):
         """Import the two former settings files once, without modifying them."""

@@ -42,6 +42,7 @@
 | 多级历史中含 Windows 和 POSIX 路径 | 另存并模拟替换失败 | 父链每级只保留文件名，参数、根属性、错误提示和日志均不泄露上游目录 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_scrub_all_generations` |
 | 部分通道，用户补 pA 和 V，修改采样率并计算电导 | 分别保留和移除原电流，在新配置目录的独立进程重放 | 仅凭原件和结果文件还原输入通道数、采样率及换算系数，逐位相同 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_clean_process_replay` |
 | H5、CSV 解析期间等长原地改写并恢复修改时间，另测只读调用 | 模拟修改前后 stat 不变，比较显式核对与默认读取 | 内容不同时指纹为空并记录原因，默认加载不计算指纹 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_same_size_rewrite_during_load`、`test_default_loader_skips_hash` |
+| 普通波形及 LDA 位移含正负零和不同位型的 NaN | 正常保存并重放，再分别改动临时文件或结果中的零符号位、NaN 位型 | 正常写入保留原字节。临时文件不符则保留原件，结果不符时两个重放入口均拒绝 | [test_b741_byte_verification.py](../tests/test_b741_byte_verification.py) · `test_exact_save_and_replay`、`test_readback_rejects_changed_bits`、`test_replay_rejects_changed_bits` |
 | 通道名含冒号、分组、反斜杠或点，LDA 位移含 NaN | 保存后重放，再篡改波形或位移 | 保留完整通道参数。正常数据逐位一致，篡改后重放失败 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_exact_channel_and_tampered_waveform`、`test_replay_checks_lda_stage_including_nan` |
 | 独立调用保存，步骤省略或为空，含谐波拟合、陷波、非有限数或不可序列化对象 | 保存并读回步骤和结果 | 区分未知和空链，能表示的参数可还原，部分记录失败仍保留波形并标明异常类型 | [test_b74_provenance.py](../tests/test_b74_provenance.py) · `test_unknown_steps_distinct_from_no_processing`、`test_extended_operations_roundtrip`、`test_partial_serialization_keeps_data` |
 | 普通与 LDA 记录 | 裁切、低通、保存，用 h5py 读回 | 数组、来源、时间戳、采样率和通道名可核对。两者都记录步骤、NPA 版本、源文件名与指纹，普通 H5 保留单位及来源，LDA 原读取器可读 | [test_b7_provenance.py](../tests/test_b7_provenance.py) · `test_saved_metadata` |

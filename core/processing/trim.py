@@ -2,10 +2,26 @@ import logging
 
 import numpy as np
 
-from core.loaders.common import _is_time_channel
+from core.lda_recording import LdaRecording
+from core.loaders.common import _is_time_channel, reference_time_key
 from .base import DataProcessorBase
 
 logger = logging.getLogger(__name__)
+
+
+def _fill_copy(data, first, last, channel_name):
+    """Promote integer signals without rounding any retained samples."""
+    if data.dtype.kind not in "iu":
+        return data.copy()
+    if data.dtype.itemsize == 8:
+        # Casting back from 2**63 or 2**64 can saturate at the original maximum.
+        upper_bound = 2.0**(63 if data.dtype.kind == "i" else 64)
+        for kept in (data[:first], data[last:]):
+            converted = kept.astype(np.float64)
+            if (converted >= upper_bound).any() or not np.array_equal(converted.astype(data.dtype), kept):
+                raise ValueError(f"Smart Fill cannot convert channel {channel_name!r}: "
+                                 "retained samples cannot be represented exactly as float64")
+    return data.astype(np.float64)
 
 
 class TrimProcessor(DataProcessorBase):
@@ -26,12 +42,15 @@ class TrimProcessor(DataProcessorBase):
 
         logger.debug("Starting trim")
         if isinstance(data, dict):
-            time_key = "Time" if "Time" in data else next((k for k in data if _is_time_channel(k)), None)
+            time_key = reference_time_key(data)
             reference = data[time_key] if time_key else next(
                 (v for v in data.values() if isinstance(v, np.ndarray)), None)
             if reference is None:
                 return data.copy()
             n = len(reference)
+            for name, values in data.items():
+                if isinstance(values, np.ndarray) and len(values) != n:
+                    raise ValueError(f"Channel {name!r} must have the same length as the time axis")
         elif isinstance(data, np.ndarray):
             time_key = None
             n = len(data)
@@ -46,12 +65,20 @@ class TrimProcessor(DataProcessorBase):
         else:
             axis = np.arange(n) / sampling_rate
 
+        if time_key or has_axis:
+            if axis.ndim != 1 or not np.isfinite(axis).all() or not (axis[1:] >= axis[:-1]).all():
+                raise ValueError("Time axis must be finite and non-decreasing")
+            if n > 1 and axis[-1] == axis[0]:
+                raise ValueError("A recording with multiple samples must have a positive time span")
+
         first = axis.searchsorted(start_time)
         last = axis.searchsorted(end_time, side="right")
         outside = first == n or last == 0
         if first == last:
             if not outside:
-                raise ValueError("No electrical samples in the selected interval")
+                if isinstance(data, LdaRecording):
+                    raise ValueError("No electrical samples in the selected interval")
+                raise ValueError("No samples in the selected interval")
             # 原按采样率裁切的路径对完全越界的区间取最近的边界点。
             if n and (isinstance(data, np.ndarray) or not (time_key or has_axis)):
                 first = min(first, n - 1)
@@ -110,13 +137,18 @@ class TrimProcessor(DataProcessorBase):
             return result
 
         if data.ndim == 1:
-            return self._smart_fill_data(data, first, last, "array_data")
-        processed_data = data.copy()
+            return self._smart_fill_data(data, first, last, "Data")
+        # A matrix has a single dtype, including columns outside the selection.
+        processed_data = np.empty_like(data, dtype=np.float64 if data.dtype.kind in "iu" else data.dtype)
         for i in range(data.shape[1]):
-            if not selected_channel or selected_channel == f"Channel {i+1}":
-                processed_data[:, i] = self._smart_fill_data(data[:, i], first, last, f"channel_{i}")
+            name = f"Channel {i+1}"
+            if not selected_channel or selected_channel == name:
+                processed_data[:, i] = self._smart_fill_data(data[:, i], first, last, name)
+            else:
+                processed_data[:, i] = _fill_copy(data[:, i], 0, 0, name)
         return processed_data
 
+    @np.errstate(invalid="ignore", over="ignore")
     def _smart_fill_data(self, data, start_sample, end_sample, channel_name):
         """智能数据填补：基于前后10个数据点的统计特征生成新数据"""
         logger.debug("Filling removed interval")
@@ -149,20 +181,27 @@ class TrimProcessor(DataProcessorBase):
             fill_mean = np.mean(after_data)
             fill_std = np.std(after_data)
         else:
-            # 没有参考数据，使用默认值
-            fill_mean = 0.0
-            fill_std = 1.0
-        
+            raise ValueError(f"Smart Fill cannot fill channel {channel_name!r}: "
+                             "the selection covers the entire recording and leaves no reference samples")
+
+        if not np.isfinite(fill_mean) or not np.isfinite(fill_std):
+            cause = ("calculation overflow" if np.isfinite(before_data).all() and np.isfinite(after_data).all()
+                     else "NaN or Inf in samples next to the selected interval")
+            raise ValueError(f"Smart Fill cannot fill channel {channel_name!r}: "
+                             f"neighbouring mean or standard deviation is not finite ({cause})")
+
         # 防止标准差为0
         if fill_std == 0:
             fill_std = 0.01
         
         # 生成新数据
+        processed_data = _fill_copy(data, start_sample, end_sample, channel_name)
         fill_length = end_sample - start_sample
         fill_data = self._rng.normal(fill_mean, fill_std, fill_length)
 
         # 填补数据
-        processed_data = data.copy()
         processed_data[start_sample:end_sample] = fill_data
+        if not np.isfinite(processed_data[start_sample:end_sample]).all():
+            raise ValueError(f"Smart Fill produced non-finite samples in channel {channel_name!r}")
         
         return processed_data

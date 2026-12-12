@@ -29,7 +29,7 @@ class HistogramController:
         
         # 性能优化：cursor位置更新节流
         from PyQt6.QtCore import QTimer
-        self._cursor_update_timer = QTimer()
+        self._cursor_update_timer = QTimer(view)
         self._cursor_update_timer.setSingleShot(True)
         self._cursor_update_timer.timeout.connect(self._delayed_cursor_update)
         self._pending_cursor_updates = {}  # {cursor_id: position}
@@ -377,6 +377,10 @@ class HistogramController:
         if not self._cursor_update_timer.isActive():
             self._cursor_update_timer.start(50)  # 50ms节流
     
+    def cancel_cursor_updates(self):
+        self._cursor_update_timer.stop()
+        self._pending_cursor_updates.clear()
+
     def _delayed_cursor_update(self):
         """延迟的cursor位置更新，用于节流GUI更新"""
         if self._pending_cursor_updates and hasattr(self.view, 'update_cursor_info_panel'):

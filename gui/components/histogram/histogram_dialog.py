@@ -864,7 +864,18 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
         self.baseline.set_fixed(fit_mu(fits[k]), fit_mu_se(fits[k]), f"G{fit_index}", sigma=fit_sigma(fits[k]))
         self.status_bar.showMessage(f"Baseline set from fit G{fit_index}")
     
+    def _cancel_cursor_sync(self):
+        self.controller.cancel_cursor_updates()
+        self.cursor_info_panel.cancel_pending_refresh()
+
+    def closeEvent(self, event):
+        # Closing an already hidden QDialog skips done().
+        if not self.isVisible():
+            self._cancel_cursor_sync()
+        super().closeEvent(event)
+
     def done(self, result):
+        self._cancel_cursor_sync()
         state = getattr(self, 'state_label_dialog', None)
         if state is not None:
             state.close()

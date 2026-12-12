@@ -103,7 +103,8 @@ class FileExplorerApp(QMainWindow):
 
     def closeEvent(self, event):
         """Window closing event - save configuration and clean up threads"""
-        self.processed_files_widget.cancel_pending_load()
+        if self.processed_files_widget is not None:
+            self.processed_files_widget.cancel_pending_load()
         if self._job is not None:
             self._close_pending = True
             self.statusBar.showMessage("Waiting for background task to finish before closing…", 0)
@@ -120,20 +121,24 @@ class FileExplorerApp(QMainWindow):
             event.ignore()
             return
         self._close_pending = False
-        # Save window size
-        self.config_manager.update_config('window_size', [self.width(), self.height()])
-        
-        # Save splitter sizes
-        self.config_manager.update_config('splitter_sizes', self.splitter.sizes())
+        # Before assembly the file list can outlive the Python window attributes.
+        if not self._ui_ready and hasattr(self, 'file_list'):
+            self.file_list.removeEventFilter(self)
+        # Interrupted construction must not overwrite settings with unrestored defaults.
+        if self._window_configured:
+            self.config_manager.update_config('window_size', [self.width(), self.height()])
+        if self._panels_assembled:
+            self.config_manager.update_config('splitter_sizes', self.splitter.sizes())
         
         # Save right splitter sizes (for Processed Files vs Tabs ratio)
-        if self.right_splitter is not None:
+        if self._right_sizes is not None:
             self._right_sizes[self.processed_files_widget.files_list.count() == 0] = self.right_splitter.sizes()
             self.config_manager.update_config('right_splitter_sizes', self._right_sizes[False])
             self.config_manager.update_config('empty_right_splitter_sizes', self._right_sizes[True])
         
         # Save sampling rate
-        self.config_manager.update_config('sampling_rate', self.viz_controls_tab.sampling_rate_input.value())
+        if self._view_settings_restored:
+            self.config_manager.update_config('sampling_rate', self.viz_controls_tab.sampling_rate_input.value())
         
         # Force release any resources that might be used by pandas or other libraries
         try:
@@ -141,14 +146,17 @@ class FileExplorerApp(QMainWindow):
             gc.collect()  # 强制进行垃圾回收
             
             # 清理资源
-            self.data_processor.replace_data(None)
+            if self.data_processor is not None:
+                self.data_processor.replace_data(None)
             self._source_data = None
-            self.visualizer.current_time_axis = None
+            if self.visualizer is not None:
+                self.visualizer.current_time_axis = None
 
             if self.image_viewer is not None:
                 self.image_viewer.clear()
             self.current_file_path = None
-            self._update_data_ui()
+            if self._ui_ready:
+                self._update_data_ui()
             
             # 检查是否有活动的线程
             import threading
@@ -172,6 +180,14 @@ class FileExplorerApp(QMainWindow):
         
     def __init__(self):
         super(FileExplorerApp, self).__init__()
+        self._window_configured = False
+        self._panels_assembled = False
+        self._view_settings_restored = False
+        self._ui_ready = False
+        self.processed_files_widget = None
+        self.data_processor = None
+        self.visualizer = None
+        self._right_sizes = None
         self.right_splitter = None
         self.image_viewer = None
         self.recent_folders_menu = None
@@ -182,12 +198,14 @@ class FileExplorerApp(QMainWindow):
         self.setAcceptDrops(True)
 
         self._configure_window()
+        self._window_configured = True
         self._build_main_layout()
         self._build_file_browser()
         self._build_tabs()
         self._build_visualization()
         self._build_right_panel()
         self._assemble_panels()
+        self._panels_assembled = True
 
         # 设置文件读取通道上限
         limit_two = bool(self.config_manager.config.get('limit_two_channels', True))
@@ -200,10 +218,12 @@ class FileExplorerApp(QMainWindow):
         self.connect_signals()
         self._build_status_bar()
         self._restore_view_settings()
+        self._view_settings_restored = True
         self.setup_menu_bar()
         QApplication.instance().focusChanged.connect(self._sync_undo_action)
         self._sync_undo_action()
         self._update_data_ui()
+        self._ui_ready = True
 
     def _configure_window(self):
         # 创建配置管理器

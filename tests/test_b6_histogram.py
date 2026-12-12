@@ -1,6 +1,8 @@
 """Characterize the B3 histogram pipeline with two reproducible current levels."""
 import numpy as np
 import pytest
+from PyQt6.QtCore import QEvent
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from core.data_context import DataContext
@@ -24,6 +26,64 @@ def dialog():
     app.processEvents()
     yield d
     d.close()
+
+
+@pytest.mark.parametrize("shutdown", ["close", "close_delete", "delete"])
+def test_pending_cursor_sync_on_shutdown(shutdown, monkeypatch, caplog):
+    app = QApplication.instance() or QApplication([])
+    d = HistogramDialog()
+    d.set_data(two_levels())
+    d.show()
+    app.processEvents()
+    canvas = d.plot_canvas
+    cursor = canvas.add_cursor(1.)
+    assert canvas.update_cursor_position(cursor, 1.5)
+    assert d.controller._cursor_update_timer.isActive()
+    calls = []
+    original = d.update_cursor_info_panel
+
+    def record_sync():
+        calls.append(True)
+        original()
+
+    monkeypatch.setattr(d, "update_cursor_info_panel", record_sync)
+    caplog.clear()
+    if shutdown != "delete":
+        assert d.close()
+    if shutdown != "close":
+        d.deleteLater()
+        app.sendPostedEvents(d, QEvent.Type.DeferredDelete)
+    QTest.qWait(150)
+    assert "RuntimeError" not in caplog.text
+    assert not calls
+
+
+def test_empty_cursor_retry_cancelled_on_close(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    d = HistogramDialog()
+    d.update_cursor_info_panel()
+    assert d.cursor_info_panel._delayed_refresh_attempted is True
+    assert d.close()
+    calls = []
+    monkeypatch.setattr(d, "get_current_canvas", lambda: calls.append(True))
+    QTest.qWait(150)
+    assert not calls
+
+
+def test_cursor_sync_while_open(dialog):
+    from time import monotonic
+
+    canvas = dialog.plot_canvas
+    cursor = canvas.add_cursor(1.)
+    assert canvas.update_cursor_position(cursor, 1.5)
+    expected = "Cursor 1: Y = 1.5000"
+    deadline = monotonic() + 2
+    while monotonic() < deadline:
+        item = dialog.cursor_info_panel.cursor_list.item(0)
+        if item is not None and item.text() == expected:
+            break
+        QTest.qWait(10)
+    assert dialog.cursor_info_panel.cursor_list.item(0).text() == expected
 
 
 def test_bins_kde_and_log_redraw_preserve_counts(dialog):

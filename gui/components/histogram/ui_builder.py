@@ -5,7 +5,7 @@ UI Builder - UI构建器
 专门负责直方图对话框的UI布局构建
 """
 
-from PyQt6.QtWidgets import (QVBoxLayout, QHBoxLayout, QGroupBox, QWidget, 
+from PyQt6.QtWidgets import (QVBoxLayout, QGroupBox, QWidget,
                             QSplitter, QPushButton, QTabWidget, QStatusBar, QLabel)
 from PyQt6.QtCore import Qt, QSize
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar

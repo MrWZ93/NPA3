@@ -619,41 +619,6 @@ class CursorManager(QObject):
         except Exception:
             logger.exception("Could not clear the cursor lines from the axes", exc_info=safe_exc_info())
     
-    def refresh_cursors_for_histogram_mode(self):
-        """在直方图模式下刷新cursor显示 - 修改为不显示cursor但保留数据"""
-        try:
-            for cursor in self.cursors:
-                # 移除之前的线（如果存在）
-                if 'histogram_line' in cursor and cursor['histogram_line']:
-                    try:
-                        cursor['histogram_line'].remove()
-                    except (ValueError, NotImplementedError):
-                        # 重绘清空坐标轴后，旧图元可能已脱离坐标轴。
-                        pass
-                    cursor['histogram_line'] = None
-                
-                # 在直方图模式下不创建可视化cursor，只保留数据
-                # 这样cursor list中的信息会保留，但不会在histogram中显示
-                        
-        except Exception:
-            logger.exception("Could not refresh cursors in the analysis histogram", exc_info=safe_exc_info())
-    
-    def force_clear_on_tab_switch(self):
-        """在tab切换时强制清理所有cursor线条 - 修复bug专用"""
-        try:
-            
-            # 调用强制清理方法
-            self._clear_all_cursor_lines_from_axes()
-            
-            # 确保所有cursor对象中的线条引用都被清除
-            for cursor in self.cursors:
-                for key in _LINE_KEYS:
-                    cursor[key] = None
-            
-            
-        except Exception:
-            logger.exception("Could not clear the cursor lines on tab change", exc_info=safe_exc_info())
-    
     def _reorder_cursor_ids(self):
         """Internal IDs are zero-based. Keep the selected cursor object and explicit colors."""
         for index, cursor in enumerate(self.cursors):

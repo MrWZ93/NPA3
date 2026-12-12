@@ -16,8 +16,7 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTextEdit,
                             QFormLayout, QComboBox, QSpinBox, QDoubleSpinBox, 
                             QScrollArea, QCheckBox, QListWidget, QListWidgetItem,
                             QLineEdit, QButtonGroup, QGridLayout, QFrame)
-from PyQt6.QtCore import Qt, QSize
-from PyQt6.QtGui import QIcon, QFont
+from PyQt6.QtCore import Qt
 
 import os
 import h5py

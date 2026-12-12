@@ -9,8 +9,8 @@ import logging
 import os
 import sys
 import subprocess
-from PyQt6.QtCore import QUrl, QMimeData, Qt
-from PyQt6.QtWidgets import QApplication, QMenu
+from PyQt6.QtCore import QUrl, QMimeData
+from PyQt6.QtWidgets import QMenu
 from PyQt6.QtGui import QDesktopServices
 from gui.export_tools import copy_mime_to_clipboard, copy_text_to_clipboard
 

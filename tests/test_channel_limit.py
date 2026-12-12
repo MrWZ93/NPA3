@@ -10,10 +10,8 @@ import sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import h5py
-import nptdms
 from nptdms import ChannelObject, TdmsWriter
 import numpy as np
-import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.data_processor import FileDataProcessor  # noqa: E402

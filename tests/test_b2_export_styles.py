@@ -5,7 +5,6 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import numpy as np
-import pytest
 from PyQt6.QtWidgets import QApplication
 
 GOLDEN = Path(__file__).parent / 'fixtures' / 'b2_outputs.json'

@@ -13,10 +13,9 @@ Matplotlib 画布交互控制器 (连贯渐变缩放与全新鼠标按键映射�
 
 import time
 import numpy as np
-import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 from matplotlib.lines import Line2D
-from PyQt6.QtCore import QObject, pyqtSignal, QTimer
+from PyQt6.QtCore import QObject, QTimer
 from core.lda_recording import LdaRecording
 from utils.plot_input import shift_pressed
 

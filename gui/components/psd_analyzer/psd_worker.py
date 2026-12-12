@@ -9,8 +9,6 @@ from gui.export_tools import open_csv, csv_writer
 import os
 import numpy as np
 from datetime import datetime
-from scipy import signal
-import csv
 import json
 from PyQt6.QtCore import QThread, pyqtSignal
 from PyQt6.QtWidgets import QMessageBox

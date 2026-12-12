@@ -6,22 +6,19 @@ Histogram Dialog - 重构版直方图分析对话框
 """
 
 import logging
-import os
 from gui.export_tools import copy_text_to_clipboard
 from gui.analysis_window import AnalysisSourceTitle
 from utils.config_manager import ConfigManager
 from PyQt6.QtWidgets import QLabel, QDialog, QVBoxLayout, QMessageBox
-from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QIcon
 
 # 导入模块化组件
 from .data_manager import HistogramDataManager
 from .fitting_manager import FitDataManager
 from .ui_builder import HistogramUIBuilder
-from .signal_connector import DialogEventHandler
 from .histogram_controller import HistogramController
 from .export_tools import IntegratedDataExporter, ImageClipboardManager
-from .dialog_config import DialogConfig, UITexts
+from .dialog_config import DialogConfig
 from .state_label import StateLabelDialog
 from .baseline import HistogramBaseline, estimate_level
 
@@ -80,9 +77,6 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
         
         # 导出器
         self.integrated_exporter = IntegratedDataExporter(self)
-        
-        # 事件处理器
-        self.event_handler = DialogEventHandler(self)
         
         # 状态标志
         self._updating_subplot3 = False
@@ -381,7 +375,7 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
             else:
                 self.status_bar.showMessage("No fit information available")
         except Exception as e:
-            self.event_handler.show_error_message("Copy Error", f"Error copying fit information: {str(e)}")
+            QMessageBox.critical(self, "Copy Error", f"Error copying fit information: {str(e)}")
     
     # ================ Cursor相关方法 ================
     
@@ -455,12 +449,6 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
             canvas.select_cursor(cursor_id if cursor_id >= 0 else None)
             self.update_cursor_info_panel()
     
-    def on_cursor_position_changed(self, cursor_id, new_position):
-        """处理Cursor位置变化 - 统一显示Y坐标"""
-        # 统一显示Y坐标，因为histogram中不显示cursor
-        self.status_bar.showMessage(f"Cursor {cursor_id} moved to Y = {new_position:.4f}")
-        self.update_cursor_info_panel()
-    
     def on_cursor_position_updated(self, cursor_id, new_position):
         """处理cursor位置实时更新 - 节流优化版"""
         # 节流更新：不要立即更新GUI，等待一段时间再更新
@@ -469,12 +457,6 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
         # 直接调用控制器的节流更新方法
         self.controller.on_cursor_position_updated(cursor_id, new_position)
         
-    def on_cursor_selection_changed(self, cursor_id):
-        """Cursor选择变化处理"""
-        status = f"Selected cursor {cursor_id}" if cursor_id >= 0 else "No cursor selected"
-        self.status_bar.showMessage(status)
-        self.update_cursor_info_panel()
-    
     def on_plot_cursor_selected(self, cursor_id):
         """绘图区cursor选择处理"""
         if self._handling_cursor_selection:
@@ -503,16 +485,16 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
             
             if success:
                 self.status_bar.showMessage("Export completed successfully")
-                self.event_handler.show_info_message("Export Complete", message)
+                QMessageBox.information(self, "Export Complete", message)
             else:
                 self.status_bar.showMessage(f"Export failed: {message}")
                 if "cancelled" not in message.lower():
-                    self.event_handler.show_warning_message("Export Failed", message)
+                    QMessageBox.warning(self, "Export Failed", message)
                     
         except Exception as e:
             error_msg = f"Error during comprehensive export: {str(e)}"
             self.status_bar.showMessage(error_msg)
-            self.event_handler.show_error_message("Export Error", error_msg)
+            QMessageBox.critical(self, "Export Error", error_msg)
     
     def on_copy_images(self):
         """图像复制处理"""
@@ -525,12 +507,12 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
                 self.status_bar.showMessage("Images copied to clipboard successfully")
             else:
                 self.status_bar.showMessage(f"Failed to copy images: {message}")
-                self.event_handler.show_warning_message("Copy Failed", f"Failed to copy images to clipboard:\n{message}")
+                QMessageBox.warning(self, "Copy Failed", f"Failed to copy images to clipboard:\n{message}")
                 
         except Exception as e:
             error_msg = f"Error copying images: {str(e)}"
             self.status_bar.showMessage(error_msg)
-            self.event_handler.show_error_message("Copy Error", error_msg)
+            QMessageBox.critical(self, "Copy Error", error_msg)
     
     # ================ 工具方法 ================
     
@@ -546,9 +528,6 @@ class HistogramDialog(AnalysisSourceTitle, QDialog):
             # 更新直方图
             self.controller._update_subplot3_histogram()
             self._analysis_dirty = False
-            
-            # 设置subplot3_canvas的parent_dialog
-            self.subplot3_canvas.parent_dialog = self
             
             # 在Histogram标签页时更新cursor manager关联
             if self.tab_widget.currentIndex() == 1:

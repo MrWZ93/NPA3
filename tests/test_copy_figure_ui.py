@@ -15,10 +15,7 @@ from PyQt6.QtWidgets import QApplication
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.figure_exporter import ChannelViewSlice, FigureExportConfig  # noqa: E402
 from core.image_loader import ImageData  # noqa: E402
-from gui.components.copy_figure_dialog import (  # noqa: E402
-    CopyFigureDialog,
-    copy_png_bytes_to_clipboard,
-)
+from gui.components.copy_figure_dialog import CopyFigureDialog  # noqa: E402
 from gui.export_tools import copy_array_to_clipboard
 from gui.components.image_viewer import ImageViewerWidget  # noqa: E402
 

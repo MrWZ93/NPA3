@@ -12,11 +12,11 @@ import scipy.signal as signal
 from gui.styles import button_css, UI, trace_color, COMPARE_PALETTE
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
-    QPushButton, QGroupBox, QRadioButton, QButtonGroup,
+    QPushButton, QRadioButton, QButtonGroup,
     QCheckBox, QFrame, QSizePolicy, QWidget
 )
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QFont, QIcon
+from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtGui import QFont
 
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import (

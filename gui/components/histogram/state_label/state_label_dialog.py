@@ -14,13 +14,13 @@ import numpy as np
 from gui.styles import button_css
 from gui.styles import ANALYSIS_CSS
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-                            QGroupBox, QWidget, QFrame, QSplitter, QSpinBox, QDoubleSpinBox,
+                            QGroupBox, QWidget, QSplitter, QSpinBox, QDoubleSpinBox,
                             QTableWidget, QTableWidgetItem, QHeaderView, QTextEdit, QMessageBox, QFormLayout, QCheckBox, QFileDialog, QLineEdit)
 from PyQt6.QtCore import Qt, QSize
 from PyQt6.QtGui import QFont, QIcon, QColor
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
-from gui.styles import COLORS, StyleHelper, STATE_LABEL_PALETTE, STATE_LABEL_CSS
+from gui.styles import STATE_LABEL_PALETTE, STATE_LABEL_CSS
 from .state_label_plot import StateLabelPlot
 from .hmm_engine import HMMStateAnalyzer
 from .exporter import StateLabelExporter

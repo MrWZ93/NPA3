@@ -10,12 +10,12 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 
 # 导入自定义样式
-from gui.styles import (PLOT_STYLE, PLOT_COLORS, COLORS, UI,
-                        MAIN_PLOT_LINEWIDTH, MAIN_PLOT_GRID_COLOR, MAIN_PLOT_COLOR,
+from gui.styles import (PLOT_STYLE, PLOT_COLORS, UI,
+                        MAIN_PLOT_LINEWIDTH, MAIN_PLOT_GRID_COLOR,
                         MAIN_TRACE_PALETTE, channel_kind)
 
 # 引入信号机制
-from PyQt6.QtCore import pyqtSignal, QObject
+from PyQt6.QtCore import pyqtSignal
 from core.plot_interaction_controller import PlotInteractionController
 from core.plot_decimation import plot_line
 from core.subplot_splitter import SubplotSplitter

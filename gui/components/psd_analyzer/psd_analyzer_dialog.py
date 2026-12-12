@@ -16,7 +16,7 @@ import numpy as np
 from gui.styles import ANALYSIS_CSS
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QComboBox,
-    QPushButton, QWidget, QSplitter, QMessageBox, QCheckBox, QFrame,
+    QPushButton, QWidget, QSplitter, QCheckBox, QFrame,
     QListWidget, QListWidgetItem, QMenu
 )
 from PyQt6.QtCore import Qt, QSize, QTimer

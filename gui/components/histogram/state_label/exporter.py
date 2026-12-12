@@ -8,7 +8,6 @@ State Label Exporter - 一键导出分析数据与图表模块
 from gui.export_tools import export_dataframe_csv
 import os
 import time
-import numpy as np
 import pandas as pd
 
 

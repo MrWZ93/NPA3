@@ -1,0 +1,19 @@
+# Orca project configuration for NPA. Versioned with the code; keep it free of
+# machine-specific paths, account names and data locations (the repository is public).
+#
+# Setup links ./venv to a shared development environment built from the pinned
+# requirements (see scripts/orca_setup.sh). It never touches the NPA config
+# folder, the records file or any data drive.
+scripts:
+  setup: bash scripts/orca_setup.sh
+
+# Agents need the environment to run tests, so they start after setup finishes.
+setupAgentStartupPolicy: wait-for-setup
+
+commands:
+  - name: Synthetic tests
+    description: Full test suite without external data (isolated config, offscreen Qt)
+    command: cd -P . && PYTHON=venv/bin/python bash scripts/run_tests.sh --synthetic -q
+  - name: Dev launch (sandboxed)
+    description: Start NPA with config, file records and analysis library kept in .npa-dev of this checkout
+    command: NPA_CONFIG_DIR="$PWD/.npa-dev/config" NPA_RECORDS_DIR="$PWD/.npa-dev/records" NPA_LIBRARY_DIR="$PWD/.npa-dev/analysis" venv/bin/python main.py

@@ -59,6 +59,12 @@ scripts/run_tests.sh tests/test_b7_known_answer.py -q
 
 [测试入口](scripts/run_tests.sh) 默认使用 python3，在临时工作目录中隔离配置并使用 Qt 离屏模式。不指定文件且省略 `--synthetic` 时也会收集真实数据测试，找不到指定数据时自动跳过。可一次指定多个测试文件，相对路径按仓库根目录解析。参数顺序为：`--synthetic`（可选，必须放第一个）、测试路径、pytest 选项。
 
+## Orca 工作树（开发用）
+
+仓库根目录的 [orca.yaml](orca.yaml) 供 Orca 新建工作树时使用：运行 [scripts/orca_setup.sh](scripts/orca_setup.sh)，把 `./venv` 链接到用户缓存目录中按 Python 版本和依赖文件哈希命名的共享开发环境（含 MCP 适配器依赖），首次需要联网安装，之后各工作树复用；依赖文件改变时自动另建新环境。也可在任意工作副本中手动运行 `bash scripts/orca_setup.sh`，已有真实 `venv` 目录时不会改动。
+
+Orca 的命令面板提供两项：`Synthetic tests`（同上文合成数据测试）和 `Dev launch (sandboxed)`（配置、文件记录和分析库写到本工作树的 `.npa-dev/`，不影响正式使用的配置）。AI 开发者的项目约束见 [AGENTS.md](AGENTS.md)。
+
 ## 可选 MCP 适配器
 
 仅在需要外部客户端连接 Spikes 工作台时安装 [requirements-mcp.txt](requirements-mcp.txt)。未安装 mcp 时，有 5 项适配器测试会跳过。

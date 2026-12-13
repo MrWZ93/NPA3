@@ -17,3 +17,8 @@ run_packages/
 /records/backups/
 /records/*.corrupt-*.bak
 /records/*.tmp
+
+# Orca worktrees: ./venv links to a shared development environment (scripts/orca_setup.sh);
+# sandboxed dev launches keep their config and records in .npa-dev.
+/venv
+/.npa-dev/

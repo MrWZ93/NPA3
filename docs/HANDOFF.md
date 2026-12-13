@@ -1,6 +1,6 @@
 # NPA 项目交接与恢复入口(HANDOFF)
 
-更新:2026-12-13(4.0.0rc1 最终候选已合入 arch-ux,Claude 最终整合审查无确定缺陷;待 Antigravity 补审与用户真屏验收后并入 main)。本文件是项目持久化记录的核心入口,只在关键决策、阶段完成或状态变化时更新。
+更新:2026-12-13(4.0.0rc1 最终候选含 B7.8 文件记录与 Antigravity 终审修复,已合入 arch-ux `12cd40c`,复审无确定缺陷;待用户实际使用验收后并入 main。同日加入 Orca 项目配置,见下文"开发环境")。本文件是项目持久化记录的核心入口,只在关键决策、阶段完成或状态变化时更新。
 
 ## 恢复路径(新协调会话按序读取)
 
@@ -12,6 +12,13 @@
 6. 面向使用者与维护者的文档:`README.md`、`CHANGELOG.md`、`docs/ARCHITECTURE.md`、`docs/ACCEPTANCE.md`、`docs/KNOWN_LIMITATIONS.md`、`docs/RELEASE.md`、`docs/LOGGING.md`(提案)。
 
 本机工作区绝对路径、Orca 会话地址、启动命令**不入库**(仓库公开):见协调者会话记忆与小亮(Orca bot)维护的打开命令台账。
+
+## 开发环境(Orca)
+
+- 三类环境分开:**开发**=各任务独立工作树,`orca.yaml` 的 setup 把 `./venv` 链接到共享开发环境(见 README"Orca 工作树"),界面用 `Dev launch (sandboxed)` 启动,配置与记录写入工作树内 `.npa-dev/`;**测试**=`scripts/run_tests.sh`,每次在临时目录隔离配置与记录;**正式使用**=用户的使用工作树与 `stable` 日常版,使用自己的环境和正式配置,开发与测试不改动。
+- AI 开发者约束见根目录 `AGENTS.md`;派单规格优先。
+- 仓库定义的 setup 脚本需用户在 Orca 中批准一次(按内容哈希;脚本改动后需重新批准),未批准时 CLI 创建工作树可加 `--setup run`。
+- 原始数据盘不进入任何自动流程;真实数据测试只在协调者指定时手动运行,只读。
 
 ## 协作结构
 

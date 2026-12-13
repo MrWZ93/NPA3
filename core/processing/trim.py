@@ -66,10 +66,7 @@ class TrimProcessor(DataProcessorBase):
             axis = np.arange(n) / sampling_rate
 
         if time_key or has_axis:
-            if axis.ndim != 1 or not np.isfinite(axis).all() or not (axis[1:] >= axis[:-1]).all():
-                raise ValueError("Time axis must be finite and non-decreasing")
-            if n > 1 and axis[-1] == axis[0]:
-                raise ValueError("A recording with multiple samples must have a positive time span")
+            self.validate_time_axis(axis, time_key)
 
         first = axis.searchsorted(start_time)
         last = axis.searchsorted(end_time, side="right")

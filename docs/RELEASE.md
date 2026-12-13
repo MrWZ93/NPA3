@@ -39,8 +39,9 @@ scripts/run_tests.sh tests/test_api_mcp_adapter.py -q -rs
 
 ### 4.0.0rc1 分环境补测
 
-- 收尾批 fix3 的 Daily 虚拟环境合成全量为 1455 通过、5 跳过、1 预期失败。跳过项需要可选依赖 `mcp`。
-- 另用 A 线 `npa4` 工作树的虚拟环境（Python 3.13，mcp 2.3.0，符合 `requirements-mcp.txt`），从候选版根目录运行 `test_api_service`、`test_api_http_bridge`、`test_api_mcp_adapter`。HOME、配置、分析库和临时目录均隔离。这次补测在 fix2 之前运行，39 项通过，包含前述 5 项 MCP 测试。fix2 未改动 `api/` 和 API 测试。两组覆盖重叠，不累加。
+- 在 `88fb8f0` 基础上完成终审修复后，使用 Daily 虚拟环境（Python 3.13.1，Qt 离屏）运行合成全量，1654 通过、0 失败、5 跳过、1 预期失败、27 条警告。跳过项需要可选依赖 `mcp`，预期失败为 `test_hmm_staircase[2]`。合成全量排除真实数据专项。
+- 协调者在终审修复前的候选等价树上运行真实数据专项，10 项通过。
+- 小亮在 `88fb8f0` 上补测 API/MCP，39 项通过。真实数据和 API/MCP 专项均未在本次修复后单独复跑。API/MCP 与合成全量覆盖重叠，不累加。
 
 ## 合入 Daily 与回滚
 

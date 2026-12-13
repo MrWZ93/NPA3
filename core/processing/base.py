@@ -1,5 +1,6 @@
 import numpy as np
 
+from core.loaders.common import _is_time_channel
 from core.processing_ops import ProcessingOp
 
 
@@ -9,6 +10,27 @@ class DataProcessorBase:
     def __init__(self):
         self.sampling_rate = 1000.0  # Default sampling rate
     
+    @staticmethod
+    def map_signals(data, selected, transform):
+        """Apply a per-signal operation without treating clocks as waveforms."""
+        result = {}
+        for name, values in data.items():
+            if isinstance(values, np.ndarray):
+                if _is_time_channel(name):
+                    values = values.copy()
+                elif not selected or name == selected:
+                    values = transform(values)
+            result[name] = values
+        return result
+
+    @staticmethod
+    def validate_time_axis(axis, key):
+        label = f"Time axis {key!r}" if key else "Time axis"
+        if axis.ndim != 1 or not np.isfinite(axis).all() or not (axis[1:] >= axis[:-1]).all():
+            raise ValueError(f"{label} must be finite and non-decreasing")
+        if len(axis) > 1 and axis[-1] == axis[0]:
+            raise ValueError(f"{label} must have a positive time span")
+
     def validate_parameters(self, operation, params):
         """验证处理参数"""
         if not params:

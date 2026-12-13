@@ -111,6 +111,23 @@ def _decode(raw):
     return version, files
 
 
+def compose_record(rows, names, calibrations, forget=()):
+    """Return new channel values without mutating the merged rows or their history.
+
+    The caller has already retained only the latest field per group and
+    removed any fields older than a Forget. Keep tombstones for the writer.
+    """
+    result = {name: {k: row[k] for k in _EMPTY} for name, row in rows.items()}
+    for name in forget:
+        result[name] = _EMPTY.copy()
+    for name, alias in names.items():
+        result.setdefault(name, _EMPTY.copy())["display_name"] = alias
+    for name, item in calibrations.items():
+        record = calibration(item["gain"], item["unit"]) if item is not None else {}
+        result.setdefault(name, _EMPTY.copy()).update(gain=record.get("gain"), unit=record.get("unit"))
+    return result
+
+
 def _merge(files, other):
     for key, channels in other.items():
         dest = files.setdefault(key, {})
@@ -151,7 +168,8 @@ def _write(path, raw, output):
 class FileChannelRecords:
     """Read both copies at startup and before each edit. Never create a missing mount."""
 
-    def __init__(self, sync_folder=""):
+    def __init__(self, sync_folder="", *, sync_io=None):
+        self._sync_io = sync_io
         self.path = Path(os.environ.get("NPA_RECORDS_DIR") or _DEFAULT) / _FILENAME
         self._corrupt = set()
         self._seen = {}
@@ -161,7 +179,25 @@ class FileChannelRecords:
         self.sync = Path(sync_folder) / _FILENAME if isinstance(sync_folder, str) and sync_folder else None
         self._refresh()
 
-    def _refresh(self, edit=None, edited_key=None, originals=(), embedded=None):
+    def _io(self, operation, path, *args):
+        # Only replica I/O can be abandoned. Validation, merging and the
+        # atomic local replace stay in the serial record worker.
+        if path != self.path and self._sync_io:
+            return self._sync_io(operation, path, *args)
+        return operation(path, *args)
+
+    @staticmethod
+    def _read(path, local):
+        if local:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        elif not path.parent.is_dir():
+            raise OSError("Sync directory unavailable")
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:
+            return None
+
+    def _refresh(self, edit=None, edited_key=None, originals=(), embedded=None, offline_names=None):
         self.files = {}
         copies = {}
         readonly = False
@@ -171,20 +207,15 @@ class FileChannelRecords:
             if not path:
                 continue
             try:
-                if path == self.path:
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                elif not path.parent.is_dir():
-                    raise FileNotFoundError
-                try:
-                    raw = path.read_bytes()
-                except FileNotFoundError:
+                raw = self._io(self._read, path, path == self.path)
+                if raw is None:
                     copies[path] = None
                     continue
                 try:
                     version, files = _decode(raw)
                 except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
                     if path not in self._corrupt:
-                        shutil.copyfile(path, f"{path}.corrupt-{_stamp()}.bak")
+                        self._io(shutil.copyfile, path, f"{path}.corrupt-{_stamp()}.bak")
                         self._corrupt.add(path)
                     self.warning = "Corrupt channel records. Backup created, original left untouched."
                     continue
@@ -194,6 +225,7 @@ class FileChannelRecords:
                 copies[path] = raw
             except OSError:
                 self._unavailable(path)
+        self.sync_available = self.sync in copies
         for key, channels in self.files.items():
             for name, row in channels.items():
                 pair = key, name
@@ -220,6 +252,10 @@ class FileChannelRecords:
                 if key == edited_key:
                     labels = {**(embedded or {}), **labels}
                     reserved.update(originals)
+                    # Quitting can interrupt replica I/O between a rejection
+                    # and its retry. Still check the last known conflict.
+                    if offline_names and self.sync and not self.sync_available:
+                        validate_names({**(embedded or {}), **offline_names}, reserved)
                 validate_names(labels, reserved)
             except ValueError as exc:
                 conflicts[key] = str(exc)
@@ -245,7 +281,7 @@ class FileChannelRecords:
             encoded = (json.dumps(dict(schema_version=1, files=output), ensure_ascii=False,
                                   indent=2, sort_keys=True) + "\n").encode()
             try:
-                _write(path, raw, encoded)
+                self._io(_write, path, raw, encoded)
             except OSError:
                 self._unavailable(path)
                 if path == self.path:
@@ -266,24 +302,18 @@ class FileChannelRecords:
         return {name: row for name, row in self.files.get(key, {}).items()
                 if any(row[k] is not None for k in _EMPTY)}
 
-    def update(self, key, names, calibrations, *, forget=(), originals=(), embedded=None, restore=False):
+    def update(self, key, names, calibrations, *, forget=(), originals=(), embedded=None,
+               restore=False, offline_names=None):
         if not _KEY.fullmatch(key):
             raise ValueError("Invalid file identity")
 
         def edit(files):
             channels = files.setdefault(key, {})
             now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            composed = compose_record(channels, names, calibrations, forget)
             for name in set(names) | set(calibrations) | set(forget):
                 old = channels.get(name, _EMPTY)
-                values = {k: old[k] for k in _EMPTY}
-                if name in forget:
-                    values = _EMPTY.copy()
-                if name in names:
-                    values["display_name"] = names[name]
-                if name in calibrations:
-                    item = calibrations[name]
-                    record = calibration(item["gain"], item["unit"]) if item is not None else {}
-                    values.update(gain=record.get("gain"), unit=record.get("unit"))
+                values = composed[name]
                 events = [dict(time=now, field=k, old=old[k], new=v, app_version=APP_VERSION)
                           for k, v in values.items() if old[k] != v]
                 if events or restore or (name in forget and (key, name) in self._seen):
@@ -291,4 +321,4 @@ class FileChannelRecords:
                     history = sorted(old.get("history", []) + events, key=lambda e: _time(e["time"]))
                     channels[name] = dict(values, updated=now, history=history, revision=revision)
 
-        return self._refresh(edit, key, originals, embedded)
+        return self._refresh(edit, key, originals, embedded, offline_names)

@@ -16,6 +16,7 @@ import numpy as np
 from core.array_verification import same_array_bytes
 from core.data_context import channel_info
 from core.lda_recording import LdaRecording
+from core.loaders.common import _is_time_channel
 from core.provenance import provenance_attrs
 
 
@@ -91,7 +92,7 @@ def _write_datasets(h5, data, user_units, local_units, calibration, display_name
         raise _SaveError("No data to save")
     for name, (values, attrs) in datasets.items():
         key = "Channel 1" if isinstance(data, np.ndarray) and data.ndim == 1 else name
-        if aliases.get(key):
+        if not _is_time_channel(key) and aliases.get(key):
             attrs["display_name"] = aliases[key]
         h5.create_dataset(name, data=values).attrs.update(attrs)
     return datasets

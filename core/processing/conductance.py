@@ -1,5 +1,6 @@
 import numpy as np
 
+from core.loaders.common import _is_time_channel
 from .base import DataProcessorBase
 
 
@@ -31,7 +32,8 @@ class ConductanceProcessor(DataProcessorBase):
             raise ValueError("Conductance conversion needs named channels")
         
         current_channel = params.get("current_channel")
-        if current_channel not in data or not isinstance(data[current_channel], np.ndarray):
+        if (_is_time_channel(current_channel) or current_channel not in data
+                or not isinstance(data[current_channel], np.ndarray)):
             raise ValueError(f"Current channel not found: {current_channel}")
         
         current_A = np.asarray(data[current_channel], dtype=float) * float(params.get("current_scale", 1e-9))
@@ -46,7 +48,8 @@ class ConductanceProcessor(DataProcessorBase):
             voltage_note = f"V = {voltage_V:.6g} V (constant)"
         else:
             voltage_channel = params.get("voltage_channel")
-            if voltage_channel not in data or not isinstance(data[voltage_channel], np.ndarray):
+            if (_is_time_channel(voltage_channel) or voltage_channel not in data
+                    or not isinstance(data[voltage_channel], np.ndarray)):
                 raise ValueError(f"Voltage channel not found: {voltage_channel}")
             if voltage_channel == current_channel:
                 raise ValueError("Voltage and current must be different channels")

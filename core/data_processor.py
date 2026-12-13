@@ -184,6 +184,7 @@ class FileDataProcessor:
             if operation == ProcessingOp.TRIM:
                 if isinstance(self.current_data, LdaRecording):
                     if params.get("trim_mode", "positive") == "positive" or params.get("negative_strategy") == "delete_shift":
+                        self.trim_processor.validate_time_axis(self.current_data["Time"], "Time")
                         result = self.current_data.trim(params, params["sampling_rate"])
                         return True, result, self._build_success_message(operation, params, result)
                     current_time_axis = self.current_data["Time"]
@@ -242,7 +243,7 @@ class FileDataProcessor:
         # 将悬浮的NaN值设为0
         if isinstance(processed_data, dict):
             for channel in processed_data:
-                if isinstance(processed_data[channel], np.ndarray):
+                if not _is_time_channel(channel) and isinstance(processed_data[channel], np.ndarray):
                     processed_data[channel] = np.nan_to_num(processed_data[channel])
         elif isinstance(processed_data, np.ndarray):
             processed_data = np.nan_to_num(processed_data)

@@ -95,24 +95,7 @@ class FilterProcessor(DataProcessorBase):
         processed_data = {}
         
         if isinstance(data, dict):
-            channels_to_process = [selected_channel] if selected_channel else data.keys()
-            
-            for channel in data.keys():
-                channel_data = data[channel]
-                
-                if channel in channels_to_process or channel == "Time":
-                    if isinstance(channel_data, np.ndarray):
-                        if channel == "Time":
-                            # 时间通道不进行滤波
-                            processed_data[channel] = channel_data.copy()
-                        else:
-                            # 应用滤波
-                            processed_data[channel] = signal.filtfilt(b, a, channel_data)
-                    else:
-                        processed_data[channel] = channel_data
-                else:
-                    processed_data[channel] = channel_data
-        
+            processed_data = self.map_signals(data, selected_channel, lambda y: signal.filtfilt(b, a, y))
         elif isinstance(data, np.ndarray):
             processed_data = self.apply_filter(data, b, a)
         
@@ -123,24 +106,7 @@ class FilterProcessor(DataProcessorBase):
         processed_data = {}
         
         if isinstance(data, dict):
-            channels_to_process = [selected_channel] if selected_channel else data.keys()
-            
-            for channel in data.keys():
-                channel_data = data[channel]
-                
-                if channel in channels_to_process or channel == "Time":
-                    if isinstance(channel_data, np.ndarray):
-                        if channel == "Time":
-                            # 时间通道不进行滤波
-                            processed_data[channel] = channel_data.copy()
-                        else:
-                            # 应用零相位滤波
-                            processed_data[channel] = signal.sosfiltfilt(sos, channel_data)
-                    else:
-                        processed_data[channel] = channel_data
-                else:
-                    processed_data[channel] = channel_data
-        
+            processed_data = self.map_signals(data, selected_channel, lambda y: signal.sosfiltfilt(sos, y))
         elif isinstance(data, np.ndarray):
             processed_data = self.apply_sos_filter(data, sos)
         
@@ -229,18 +195,9 @@ class HarmonicFitProcessor(DataProcessorBase):
         
         processed_data = {}
         if isinstance(data, dict):
-            channels_to_process = [selected_channel] if selected_channel else data.keys()
-            for channel in data.keys():
-                channel_data = data[channel]
-                if (channel in channels_to_process or channel == "Time") and isinstance(channel_data, np.ndarray):
-                    if channel == "Time":
-                        processed_data[channel] = channel_data.copy()
-                    else:
-                        processed_data[channel] = self.remove_harmonics_1d(
-                            channel_data, sampling_rate, base_freq, num_harmonics, segment_duration
-                        )
-                else:
-                    processed_data[channel] = channel_data
+            processed_data = self.map_signals(
+                data, selected_channel, lambda y: self.remove_harmonics_1d(
+                    y, sampling_rate, base_freq, num_harmonics, segment_duration))
         elif isinstance(data, np.ndarray):
             if data.ndim == 1:
                 processed_data = self.remove_harmonics_1d(
@@ -353,28 +310,14 @@ class NotchFilterProcessor(DataProcessorBase):
         processed_data = {}
         
         if isinstance(data, dict):
-            channels_to_process = [selected_channel] if selected_channel else data.keys()
-            
-            for channel in data.keys():
-                channel_data = data[channel]
-                
-                if channel in channels_to_process or channel == "Time":
-                    if isinstance(channel_data, np.ndarray):
-                        if channel == "Time":
-                            # 时间通道不进行滤波
-                            processed_data[channel] = channel_data.copy()
-                        else:
-                            # 应用陷波滤波器组
-                            filtered_data = channel_data.copy().astype(np.float64)
-                            for freq in frequencies_to_remove:
-                                b, a = self.design_notch_filter(freq, quality_factor, sampling_rate)
-                                filtered_data = signal.filtfilt(b, a, filtered_data)
-                            processed_data[channel] = filtered_data
-                    else:
-                        processed_data[channel] = channel_data
-                else:
-                    processed_data[channel] = channel_data
-        
+            def notch(values):
+                filtered = values.astype(np.float64)
+                for freq in frequencies_to_remove:
+                    b, a = self.design_notch_filter(freq, quality_factor, sampling_rate)
+                    filtered = signal.filtfilt(b, a, filtered)
+                return filtered
+
+            processed_data = self.map_signals(data, selected_channel, notch)
         elif isinstance(data, np.ndarray):
             if data.ndim == 1:
                 filtered_data = data.copy().astype(np.float64)

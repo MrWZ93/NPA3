@@ -15,7 +15,9 @@ import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
+from core import APP_STAGE
 from core.data_context import DataContext
+from core.version_info import current_version
 from core.processing_ops import ProcessingOp
 from tests.test_b76_calibration import verified_load
 from tests.test_process_ui import recording
@@ -34,6 +36,8 @@ def capabilities():
 def test_probe_without_qt_or_configuration(isolated_user_data):
     expected = json.loads((FIXTURES / "capabilities.json").read_text())
     actual = capabilities()
+    info = current_version()
+    assert (actual["npa_version"], actual["npa_stage"], actual["commit"]) == (info.display, APP_STAGE, info.commit)
     assert actual.keys() == expected.keys()
     for key in ("interface", "interface_version", "modules", "launch_options"):
         assert actual[key] == expected[key]
@@ -41,6 +45,10 @@ def test_probe_without_qt_or_configuration(isolated_user_data):
 import runpy, sys
 sys.path.insert(0, sys.argv.pop(1))
 sys.argv.pop(0)
+from unittest.mock import patch
+with patch("subprocess.Popen", side_effect=AssertionError("Git during import")) as spawn:
+    import npa_integration
+    spawn.assert_not_called()
 try:
     runpy.run_path(sys.argv[0], run_name='__main__')
 except SystemExit as exc:
@@ -81,6 +89,7 @@ def read(root):
 
 
 def assert_contract(rows, root):
+    info = current_version()
     probe = capabilities()
     assert {e["type"] for e in rows} == set(EXAMPLES) == {
         t for types in probe["modules"].values() for t in types}
@@ -102,6 +111,7 @@ def assert_contract(rows, root):
             assert UUID(e[key]).version == 4 and UUID(e[key]).hex == e[key]
         assert datetime.fromisoformat(e["time"]).tzinfo and re.search(r"\.\d{6}[+-]", e["time"])
         assert e["npa"] == dict(version=probe["npa_version"], stage=probe["npa_stage"], commit=probe["commit"])
+        assert e["npa"] == dict(version=info.display, stage=APP_STAGE, commit=info.commit)
         if e.get("source"):
             src = Path(e["source"])
             assert src == src.resolve()

@@ -7,11 +7,11 @@ import logging
 import math
 import os
 from pathlib import Path
-import subprocess
 import threading
 from uuid import uuid4
 
-from core import APP_STAGE, APP_VERSION
+from core import APP_STAGE
+from core.version_info import current_version
 
 logger = logging.getLogger(__name__)
 
@@ -33,15 +33,8 @@ _start_dir = None
 
 
 def _npa_identity():
-    root = Path(__file__).resolve().parents[1]
-    commit = None
-    try:
-        if (root / ".git").exists():
-            commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=root,
-                                             stderr=subprocess.DEVNULL, text=True, timeout=2).strip()
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return dict(version=APP_VERSION, stage=APP_STAGE, commit=commit)
+    info = current_version()
+    return dict(version=info.display, stage=APP_STAGE, commit=info.commit)
 
 
 def capabilities():

@@ -2,6 +2,7 @@ import logging
 
 import numpy as np
 
+from core.loaders.common import reference_time_key
 from .base import DataProcessorBase
 
 logger = logging.getLogger(__name__)
@@ -24,30 +25,13 @@ class BaselineCorrectionProcessor(DataProcessorBase):
         processed_data = {}
         
         if isinstance(data, dict):
-            channels_to_process = [selected_channel] if selected_channel else data.keys()
-            
-            for channel in data.keys():
-                channel_data = data[channel]
-                
-                if channel in channels_to_process or channel == "Time":
-                    if isinstance(channel_data, np.ndarray):
-                        if channel == "Time":
-                            # 时间通道不进行校正
-                            processed_data[channel] = channel_data.copy()
-                        else:
-                            # 进行基线校正
-                            baseline_method = params.get("baseline_method", "first_n_seconds")
-                            first_n_seconds = params.get("first_n_seconds", 4.0)
-                            processed_data[channel] = self._correct_baseline_reference_style(
-                                channel, channel_data, fit_start_time, fit_end_time,
-                                correction_method, preserve_mean, sampling_rate, 
-                                current_time_axis, data, baseline_method, first_n_seconds
-                            )
-                    else:
-                        processed_data[channel] = channel_data
-                else:
-                    processed_data[channel] = channel_data
-        
+            def correct(values):
+                return self._correct_baseline_reference_style(
+                    values, fit_start_time, fit_end_time, correction_method, preserve_mean,
+                    sampling_rate, current_time_axis, data, params.get("baseline_method", "first_n_seconds"),
+                    params.get("first_n_seconds", 4.0))
+
+            processed_data = self.map_signals(data, selected_channel, correct)
         elif isinstance(data, np.ndarray):
             # 对NumPy数组进行基线校正
             time_axis = self.get_time_axis(len(data), current_time_axis)
@@ -60,7 +44,7 @@ class BaselineCorrectionProcessor(DataProcessorBase):
         
         return processed_data
     
-    def _correct_baseline_reference_style(self, channel, data, fit_start_time, fit_end_time,
+    def _correct_baseline_reference_style(self, data, fit_start_time, fit_end_time,
                                          correction_method, preserve_mean, sampling_rate, 
                                          current_time_axis, all_data, baseline_method=None, first_n_seconds=None):
         """对单个通道进行基线校正 - 参考用户代码实现"""
@@ -68,13 +52,14 @@ class BaselineCorrectionProcessor(DataProcessorBase):
         if current_time_axis is not None and len(current_time_axis) == len(data):
             time_data = current_time_axis
             logger.debug("Using visual time axis")
-        elif "Time" in all_data:
-            time_data = all_data["Time"]
+        elif (key := reference_time_key(all_data)) is not None:
+            time_data = all_data[key]
             logger.debug("Using recorded time axis")
         else:
             time_data = np.arange(len(data)) / sampling_rate
             logger.debug("Generating time axis from sampling rate")
 
+        self.validate_time_axis(np.asarray(time_data), reference_time_key(all_data))
         # 计算相对时间（从0开始）- 与用户参考代码一致
         if not len(time_data):
             # Preserve the empty-axis error previously raised by range diagnostics.
@@ -114,10 +99,10 @@ class BaselineCorrectionProcessor(DataProcessorBase):
         else:
             # 对于非线性拟合，使用通用方法
             fitted_line = self._fit_baseline_reference_style(fit_time, fit_data, relative_time, correction_method)
-        
+            intercept = fitted_line[0]  # Fitted value at relative time zero.
+
         # 用整体数据减去拟合的斜率趋势（去趋势化处理）- 与用户参考代码一致
         if preserve_mean:
-            original_mean = np.mean(data)
             processed_data = data - fitted_line + intercept
         else:
             processed_data = data - fitted_line
@@ -128,6 +113,7 @@ class BaselineCorrectionProcessor(DataProcessorBase):
                                                correction_method, preserve_mean, baseline_method=None, first_n_seconds=None):
         """对NumPy数组进行基线校正 - 参考用户代码实现"""
         # 计算相对时间（从0开始）
+        self.validate_time_axis(np.asarray(time_axis), None)
         time_start = time_axis[0]
         relative_time = time_axis - time_start
         

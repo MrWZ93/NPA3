@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QGridLayout, 
 
 from core.calibration import calibration
 from core.file_channels import validate_names
+from core.loaders.common import _is_time_channel
 from core.units import UNIT_SCALES
 
 
@@ -64,6 +65,9 @@ class ChannelUnitsDialog(QDialog):
             field = self.names[name] = QLineEdit(info.display_name)
             field.setPlaceholderText(name)
             field.setToolTip("Original channel: " + name)
+            if _is_time_channel(name):
+                field.setReadOnly(True)
+                field.setToolTip("Time channels keep their original names in H5.")
             grid.addWidget(field, row, 5)
             if info.lock_reason:
                 cell(row, 1, info.raw_unit if info.gain else "—")
@@ -132,7 +136,7 @@ class ChannelUnitsDialog(QDialog):
         self.saved_labels.setVisible(bool(labels))
         self.apply_button.setVisible(bool(snapshot))
         self.apply_button.setEnabled(not getattr(parent, "_snapshot_conflict", ""))
-        overwritten = sorted(set(snapshot) & getattr(parent, "_edited_channels", set()))
+        overwritten = parent._overwritten_edits(self.channels) if snapshot else []
         self.overwrite.setText("Apply will overwrite edits to: " + ", ".join(overwritten) if overwritten else "")
         self.overwrite.setVisible(bool(overwritten))
         self.error.setText(getattr(parent, "_name_error", ""))

@@ -40,6 +40,7 @@ from core.data_processor import FileDataProcessor
 from core.processing_chain import run_chain
 from core.provenance import LOADED_TOO_LARGE
 from core.source_verification import SourceVerification, loaded_data_too_large
+from core.loaders.common import _is_time_channel
 from core.lda_recording import LdaRecording
 from core.data_visualizer import DataVisualizer
 from core.figure_exporter import (
@@ -128,6 +129,10 @@ class FileExplorerApp(QMainWindow):
         self._discard_verification()
         if self.processed_files_widget is not None:
             self.processed_files_widget.cancel_pending_load()
+        if self._writing:
+            self.statusBar.showMessage("Saving channel edits. Please try again after saving.")
+            event.ignore()
+            return
         if self._job is not None:
             self._close_pending = True
             self.statusBar.showMessage("Waiting for background task to finish before closing…", 0)
@@ -214,6 +219,8 @@ class FileExplorerApp(QMainWindow):
         self.recent_folders_menu = None
         self._view_mode = None
         self._job = None
+        self._writing = None
+        self._review_error = ""
         self._close_pending = False
         self._verification = None
         self._verification_dialog = None
@@ -1232,6 +1239,9 @@ class FileExplorerApp(QMainWindow):
                 self._load_timeseries_file(file_path, is_processed=False)
 
     def _busy(self):
+        if self._writing:
+            self.statusBar.showMessage("Saving channel edits. Request not applied. Please try again after saving.")
+            return True
         if self._job is None:
             return False
         self.statusBar.showMessage("Busy: a background task is running; new request ignored", 0)
@@ -1531,6 +1541,8 @@ class FileExplorerApp(QMainWindow):
         self._edited_channels = set()
         self._snapshot_conflict = self._name_error = ""
         self._writing = None
+        self._rejected_edit = None
+        self._review_error = ""
         self._local_units = {}
         self._calibration = {}
         self.processing_steps = []
@@ -1809,6 +1821,10 @@ class FileExplorerApp(QMainWindow):
         source_data = self._source_data
         waited = self._wait_for_verification()
         if processor is not self.data_processor or source_data is not self._source_data or self._job is not None:
+            return
+
+        if self._pending_edits and (self._verification or self._record_ready):
+            self.statusBar.showMessage("Channel edits are awaiting verification. Please try again after saving.")
             return
 
         # Update processor sampling rate with current UI value
@@ -2102,7 +2118,17 @@ class FileExplorerApp(QMainWindow):
         self.statusBar.showMessage(self._record_status)
 
     def _resolve_channel_record(self):
-        if not self._record_ready or self._job or self._saving or self.channel_records.busy:
+        if self._job or self._saving or self.channel_records.busy:
+            return
+        if self._review_error:
+            if self._restore_rejected:
+                self._restore_rejected = False
+                self._restore_after_rejection()
+                if self._job:
+                    return
+            error, self._review_error = self._review_error, ""
+            self._name_conflict(error)
+        if not self._record_ready:
             return
         self._read_snapshot()
         if self._editing_channels:
@@ -2124,6 +2150,28 @@ class FileExplorerApp(QMainWindow):
         embedded = getattr(self._source_data, "display_names", {})
         return {k: row["display_name"] if row["display_name"] is not None else embedded.get(k, "")
                 for k, row in self._saved_record.items()}
+
+    def _overwritten_edits(self, channels):
+        # A missing snapshot gain falls back to the current global preference.
+        # Count only changed edits, not fields that were never applied.
+        targets = self._snapshot_names()
+        fallback = self._source_channels(self._user_units(), dict.fromkeys(self._overflow_masks))
+        warnings = []
+        for name in sorted(self._edited_channels & targets.keys() & channels.keys()):
+            saved = self._saved_record[name]
+            row = self._record_rows.get(name, {})
+            live = channels[name]
+            fields = []
+            if saved["display_name"] != row.get("display_name") and targets[name] != live.display_name:
+                fields.append("name")
+            if not live.lock_reason:
+                for field in ("gain", "unit"):
+                    target = saved[field] if saved["gain"] is not None else getattr(fallback[name], field)
+                    if saved[field] != row.get(field) and target != getattr(live, field):
+                        fields.append(field)
+            if fields:
+                warnings.append(f"{name} ({', '.join(fields)})")
+        return warnings
 
     def _apply_saved_channels(self, *, explicit=False):
         # A manual Apply restores only channels present in the opening
@@ -2147,16 +2195,22 @@ class FileExplorerApp(QMainWindow):
             self._edit_channels(review=True)
 
     def _record_saved(self, ok):
-        attempted = self._writing
+        attempted, publish = self._writing
         self._writing = None
         self._record_rows = self.channel_records.get(self._record_id)
         if not ok:
             if self.channel_records.name_error:
-                self._pending_edits = [attempted]
-                self._name_conflict(self.channel_records.name_error)
+                self._review_rejected(attempted, self.channel_records.name_error)
             else:
                 self._record_status = "File edits could not be saved."
             return
+        names, changes, forget = attempted
+        if publish:
+            publish()
+        if forget:
+            self._saved_record = {}
+            self._snapshot_conflict = ""
+        self._edited_channels.update(set(names) | set(changes))
         self._name_error = ""
         if self._snapshot_conflict:
             # A conflicting union cannot be applied. Use the repaired
@@ -2164,16 +2218,31 @@ class FileExplorerApp(QMainWindow):
             self._read_snapshot()
             self._edited_channels.clear()
         if self._saved_record:
-            for name in self._edited_channels & self._saved_record.keys():
-                saved = self._saved_record[name]
-                current = self._record_rows.get(name, {})
-                if all(saved[k] == current.get(k) for k in ("display_name", "gain", "unit")):
-                    self._edited_channels.discard(name)
             self._offer_snapshot()
         else:
             self._record_status = "remembered for this file" if self._record_rows else ""
 
-    def _remember_channels(self, names, changes, forget, *, restore=False):
+    def _review_rejected(self, attempted, error):
+        # Display the current replica union, keeping rejected values only in
+        # the repair dialog. Never send this restoration back to the store.
+        self._pending_edits.clear()
+        self._rejected_edit = attempted
+        self._review_error = error
+        self._read_snapshot()
+        self._restore_rejected = not self._snapshot_conflict
+        self._resolve_channel_record()
+
+    def _restore_after_rejection(self):
+        names, changes, _ = self._rejected_edit
+        embedded = getattr(self._source_data, "display_names", {})
+        aliases = {k: embedded.get(k, "") for k in names}
+        aliases.update(self._snapshot_names())
+        gains = dict.fromkeys(changes)
+        gains.update({k: row if row["gain"] is not None else None
+                      for k, row in self._saved_record.items()})
+        self.set_channel_calibration(gains, names=aliases, action="rollback")
+
+    def _remember_channels(self, names, changes, forget, *, restore=False, publish=None):
         if self._verification or self._record_ready:
             self._pending_edits.append((names, changes, forget))
             self._record_status = "checking… · Record will be saved after file check. Keep this file open."
@@ -2183,26 +2252,28 @@ class FileExplorerApp(QMainWindow):
             try:
                 self._validate_record_names({})
             except ValueError as exc:
-                self._name_conflict(str(exc))
+                self._review_rejected((names, changes, forget), str(exc))
                 return
             self._pending_edits.clear()
-            if forget:
-                self._saved_record = {}
-                self._snapshot_conflict = ""
-            self._edited_channels.update(set(names) | set(changes))
-            self._writing = names, changes, forget
+            self._writing = (names, changes, forget), publish
             ok = self.channel_records.update(
                 self._record_id, names, changes, forget=forget, restore=restore,
                 originals=self._reserved_channels | set(self._source_data),
                 embedded=getattr(self._source_data, "display_names", {}))
             if ok is None:
                 self._record_status = "saving…"
+                self._show_calibration()
             else:
                 self._record_saved(ok)
                 if not ok:
                     self.statusBar.showMessage(self.channel_records.warning)
-        elif self._record_status:
+                self._show_calibration()
+            return
+        elif self._record_status and "File edits could not be saved." not in self._record_status:
             self._record_status += " · File edits could not be saved."
+
+        if publish:
+            publish()
 
     def edit_channel_units(self):
         self._edit_channels()
@@ -2210,8 +2281,20 @@ class FileExplorerApp(QMainWindow):
     def _edit_channels(self, review=False):
         if self._busy() or self.visualizer.data is None or self._editing_channels:
             return
+        if self.channel_records.busy:
+            self.statusBar.showMessage("Syncing channel records. Please try again after sync.")
+            return
         channels = self._source_channels(self._user_units(), self._local_units)
         dialog = self._channel_dialog = ChannelUnitsDialog(channels, self)
+        if review and self._rejected_edit:
+            names, changes, _ = self._rejected_edit
+            self._rejected_edit = None
+            for k in names.keys() & dialog.names.keys():
+                dialog.names[k].setText(names[k] or "")
+            for k in changes.keys() & dialog.gains.keys():
+                row = changes[k]
+                dialog.choices[k].setCurrentText(row["unit"] if row else "(none)")
+                dialog.gains[k].setText(str(row["gain"]) if row else "1")
         self._editing_channels = True
 
         def finish(result):
@@ -2238,10 +2321,13 @@ class FileExplorerApp(QMainWindow):
     def set_channel_calibration(self, changes, *, names=None, action="edit"):
         if self._busy() or self._source_data is None:
             return
+        if self.channel_records.busy:
+            self.statusBar.showMessage("Syncing channel records. Edit not applied. Please try again after sync.")
+            return False
         units = self._user_units().copy()
         local = self._local_units.copy()
         before = self._source_channels(units, local)
-        names = dict(names or {})
+        names = {k: v for k, v in (names or {}).items() if not _is_time_channel(k)}
         aliases = self._display_names.copy()
         changes = {k: v for k, v in changes.items() if k in before and not before[k].lock_reason}
         forget = ()
@@ -2249,8 +2335,8 @@ class FileExplorerApp(QMainWindow):
             forget = tuple(set(before) | set(self.data_processor.unloaded_channels))
             aliases = dict(getattr(self._source_data, "display_names", {}))
             local = dict.fromkeys(self._overflow_masks)
-        if action == "restore":
-            for name in self._saved_record:
+        if action in ("restore", "rollback"):
+            for name in changes:
                 local.pop(name, None)
                 if name in self._overflow_masks:
                     local[name] = None
@@ -2260,13 +2346,13 @@ class FileExplorerApp(QMainWindow):
                 continue
             if not info.file_only and action == "edit":
                 local.pop(name, None)  # A new valid edit replaces a file-local fallback.
-            target = local if info.file_only or action in ("apply", "restore") else units
+            target = local if info.file_only or action in ("apply", "restore", "rollback") else units
             change = changes[name]
             if change and change.get("unit"):
                 record = calibration(change.get("gain"), change["unit"])
                 target[name] = (record["unit"] if record["gain"] == 1 else
                                 dict(gain=record["gain"], unit=record["unit"]))
-            elif action != "restore":
+            elif action not in ("restore", "rollback"):
                 target.pop(name, None)
         if action == "edit" and not names and not changes:
             return
@@ -2283,7 +2369,24 @@ class FileExplorerApp(QMainWindow):
         def gains(mapping):
             return {k: v["gain"] for k, v in mapping.items()}
 
-        def publish(result=None):
+        def commit(result=None):
+            # Validate and compute first. Only publish a verified file edit
+            # once its own write succeeds, including the global preferences.
+            if action in ("apply", "rollback"):
+                return publish(result)
+            if action == "restore":
+                restored = self._saved_record
+                self._remember_channels({k: row["display_name"] for k, row in restored.items()},
+                                        {k: row if row["gain"] is not None else None
+                                         for k, row in restored.items()}, (), restore=True,
+                                        publish=lambda: publish(result))
+            else:
+                embedded = getattr(source, "display_names", {})
+                persisted = {k: v or ("" if k in embedded else None) for k, v in names.items()}
+                self._remember_channels(persisted, changes, forget, publish=lambda: publish(result))
+            return True
+
+        def publish(result):
             self._local_units = local
             if action == "edit":
                 self._manual_names.update(names)
@@ -2303,19 +2406,9 @@ class FileExplorerApp(QMainWindow):
                 config_failed = not self.config_manager.last_save_succeeded
             if action == "forget":
                 self._reserved_channels = self._reserved_original_names()
-            if action == "apply":
+            if action in ("apply", "restore"):
                 self._saved_record = {}
                 self._record_status = "remembered for this file"
-            elif action == "restore":
-                restored = self._saved_record
-                self._saved_record = {}
-                self._remember_channels({k: row["display_name"] for k, row in restored.items()},
-                                        {k: row if row["gain"] is not None else None
-                                         for k, row in restored.items()}, (), restore=True)
-            else:
-                embedded = getattr(source, "display_names", {})
-                persisted = {k: v or ("" if k in embedded else None) for k, v in names.items()}
-                self._remember_channels(persisted, changes, forget)
             if config_failed:
                 QMessageBox.warning(self, "Channel Calibration", "Could not save calibration for the next session.")
             self._show_calibration()
@@ -2331,7 +2424,7 @@ class FileExplorerApp(QMainWindow):
 
         same_gains = gains(records) == gains(self._calibration)
         if steps == self.processing_steps and same_gains:
-            return publish()
+            return commit()
         previous = self._calibrated_source
 
         def work():
@@ -2339,13 +2432,13 @@ class FileExplorerApp(QMainWindow):
             return calibrated, *run_chain(calibrated, steps, rate)
 
         if steps:
-            return self._start_job("process", work, publish, "Recalibrating…")
+            return self._start_job("process", work, commit, "Recalibrating…")
         try:
             calibrated = apply_calibration(source, records)
         except ValueError as exc:
             QMessageBox.warning(self, "Channel Calibration", str(exc))
             return False
-        return publish((calibrated, calibrated, "Calibration updated"))
+        return commit((calibrated, calibrated, "Calibration updated"))
 
     def analysis_context(self):
         return DataContext(self.visualizer.data, self.viz_controls_tab.sampling_rate_input.value(),

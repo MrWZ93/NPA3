@@ -20,6 +20,7 @@ class ChannelRecords(QObject):
         self._timer.timeout.connect(self._poll)
         self._future = None
         self._folder = ""
+        self._next_folder = None
         if folder:
             self.set_folder(folder)
 
@@ -28,8 +29,8 @@ class ChannelRecords(QObject):
         return self._future is not None
 
     def _submit(self, operation, *args, **kwargs):
-        # Only the last result is needed. The executor finishes all previous
-        # writes first, even if this window closes before the next timer tick.
+        if self.busy:
+            raise RuntimeError("A channel record update is still pending")
         self._future = self._worker.submit(operation, *args, **kwargs)
         self._timer.start(25)
 
@@ -43,11 +44,19 @@ class ChannelRecords(QObject):
             self.name_error = self._store.name_error
         except Exception:
             self.failed = True
+            self.name_error = ""
             self.warning = "Could not update channel records."
         self._future = None
         self.finished.emit()
+        if self._next_folder is not None and not self.busy:
+            folder, self._next_folder = self._next_folder, None
+            self.set_folder(folder)
 
     def set_folder(self, folder):
+        # Deliver the write result before a folder refresh mutates the store.
+        if self.busy:
+            self._next_folder = folder
+            return
         self._folder = folder
         self._submit(self._store.set_folder, folder)
 

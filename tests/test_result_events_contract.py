@@ -581,6 +581,27 @@ def test_kept_spectrum_after_file_switch(window, tmp_path, monkeypatch):
     dialog.close()
 
 
+def test_histogram_export_preserves_selected_channel(window, tmp_path, monkeypatch):
+    from gui.components.histogram.histogram_dialog import HistogramDialog
+
+    x = np.linspace(0, 1, 1000)
+    hist = HistogramDialog(window)
+    hist.set_data(DataContext({"Data/Current": x, "Data/Voltage": 1 + x}, 1000., str(tmp_path / "raw.h5")))
+    assert hist.data_manager.selected_channel == "Data/Current"
+    monkeypatch.setattr("gui.components.histogram.export_tools.choose_export_directory", lambda *a: str(tmp_path))
+
+    success, message = hist.integrated_exporter.export_comprehensive_data()
+    assert success, message
+    event = read(tmp_path)[-1]
+    assert event["type"] == "result.histogram_exported"
+    assert [ch["key"] for ch in event["channels"]] == ["Data/Current"]
+    assert event["parameters"]["channel"] == "Data/Current"
+    assert hist.data_manager.selected_channel == "Data/Current"
+    raw, = (Path(o["path"]) for o in event["outputs"] if o.get("role") == "raw")
+    assert "# Selected Channel: Data/Current" in raw.read_text(encoding="utf-8-sig").splitlines()
+    hist.close()
+
+
 def test_state_label_dialog_full_export(window, tmp_path, monkeypatch):
     from gui.components.histogram.histogram_dialog import HistogramDialog
     from gui.components.histogram.state_label.state_label_dialog import StateLabelExportDialog

@@ -11,6 +11,7 @@ from core.h5_save import _write_datasets
 from gui.channel_units import ChannelUnitsDialog
 from tests.test_b4_navigation import window
 from tests.test_b74_provenance import _open_while_verifying, _wait_until, slow_hash
+from tests.test_b78_fields import edit
 from tests.test_b78_fix1 import wait_sync
 from tests.test_b78_records import key
 from tests.test_b78_ui import RAW, load, seed, source
@@ -20,6 +21,7 @@ from tests.test_b78_ui import RAW, load, seed, source
 def test_back_to_back_edits(window, tmp_path, monkeypatch, cloud, conflict):
     path = source(tmp_path / "source.h5")
     seed(window, path)
+    before = FileChannelRecords().get(key(path))[RAW]
     folder = tmp_path / "sync"
     if cloud:
         folder.mkdir()
@@ -43,8 +45,8 @@ def test_back_to_back_edits(window, tmp_path, monkeypatch, cloud, conflict):
         monkeypatch.setattr(store, "update", delayed)
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))
     try:
-        window.set_channel_calibration({}, names={RAW: "Sensor"})
-        window.set_channel_calibration({RAW: dict(gain=5, unit="pA")})
+        edit(window, "Sensor")
+        edit(window, gain=5)
         ctx = window.analysis_context()
         assert ctx.channels[RAW].display_name == "Sensor" and ctx.data[RAW][0] == 1
         window.processing_tab.filename_input.setText("during")
@@ -57,7 +59,14 @@ def test_back_to_back_edits(window, tmp_path, monkeypatch, cloud, conflict):
 
     row = FileChannelRecords().get(key(path))[RAW]
     assert row["display_name"] == ("Current" if conflict else "Sensor")
-    assert row["gain"] == 5
+    if conflict:
+        assert row == before and row["gain"] == 10 and row["unit"] == "nA"
+    else:
+        assert row["gain"] == 5 and row["unit"] == "pA"
+    ctx = window.analysis_context()
+    assert ctx.channels[RAW].display_name == "Sensor"
+    assert ctx.channels[RAW].gain == 5 and ctx.channels[RAW].unit == "pA"
+    np.testing.assert_allclose(ctx.data[RAW], 1)
     assert not window.analysis_context().channels["Voltage"].display_name
     if conflict:
         assert window._name_error and window._editing_channels
@@ -71,8 +80,18 @@ def test_back_to_back_edits(window, tmp_path, monkeypatch, cloud, conflict):
     with h5py.File(tmp_path / "result.h5") as saved:
         assert saved[RAW].attrs["display_name"] == "Sensor"
         assert "display_name" not in saved["Voltage"].attrs
+        assert saved[RAW].attrs["calibration_gain"] == 5 and saved[RAW].attrs["unit_string"] == "pA"
+        np.testing.assert_allclose(saved[RAW][:], 1)
     assert "File saved" in window.statusBar.currentMessage()
     assert ("Not remembered for this file" in window.statusBar.currentMessage()) == conflict
+    if conflict:
+        for part in (RAW, "name", "gain", "unit"):
+            assert part in window.statusBar.currentMessage()
+        edit(window, "Probe")
+        wait_sync(window)
+        row = FileChannelRecords().get(key(path))[RAW]
+        assert (row["display_name"], row["gain"], row["unit"]) == ("Probe", 5, "pA")
+        assert window.analysis_context().channels[RAW].display_name == "Probe"
 
 
 def test_rejected_combined_edit(window, tmp_path, monkeypatch):

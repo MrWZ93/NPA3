@@ -180,7 +180,7 @@ class FileChannelRecords:
         except FileNotFoundError:
             return None
 
-    def _refresh(self, edit=None, edited_key=None, originals=(), embedded=None):
+    def _refresh(self, edit=None, edited_key=None, originals=(), embedded=None, offline_names=None):
         self.files = {}
         copies = {}
         readonly = False
@@ -208,6 +208,7 @@ class FileChannelRecords:
                 copies[path] = raw
             except OSError:
                 self._unavailable(path)
+        self.sync_available = self.sync in copies
         for key, channels in self.files.items():
             for name, row in channels.items():
                 pair = key, name
@@ -234,6 +235,10 @@ class FileChannelRecords:
                 if key == edited_key:
                     labels = {**(embedded or {}), **labels}
                     reserved.update(originals)
+                    # Quitting can interrupt replica I/O between a rejection
+                    # and its retry. Still check the last known conflict.
+                    if offline_names and self.sync and not self.sync_available:
+                        validate_names({**(embedded or {}), **offline_names}, reserved)
                 validate_names(labels, reserved)
             except ValueError as exc:
                 conflicts[key] = str(exc)
@@ -280,7 +285,8 @@ class FileChannelRecords:
         return {name: row for name, row in self.files.get(key, {}).items()
                 if any(row[k] is not None for k in _EMPTY)}
 
-    def update(self, key, names, calibrations, *, forget=(), originals=(), embedded=None, restore=False):
+    def update(self, key, names, calibrations, *, forget=(), originals=(), embedded=None,
+               restore=False, offline_names=None):
         if not _KEY.fullmatch(key):
             raise ValueError("Invalid file identity")
 
@@ -305,4 +311,4 @@ class FileChannelRecords:
                     history = sorted(old.get("history", []) + events, key=lambda e: _time(e["time"]))
                     channels[name] = dict(values, updated=now, history=history, revision=revision)
 
-        return self._refresh(edit, key, originals, embedded)
+        return self._refresh(edit, key, originals, embedded, offline_names)

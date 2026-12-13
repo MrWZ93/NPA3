@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from core.file_channels import FileChannelRecords
 from tests.test_b4_navigation import window
 from tests.test_b74_provenance import _open_while_verifying, _wait_until, slow_hash
+from tests.test_b78_fields import edit
 from tests.test_b78_fix1 import wait_sync
 from tests.test_b78_records import key
 from tests.test_b78_ui import RAW, GAIN, STEP, details, load, seed, source
@@ -180,15 +181,23 @@ def test_late_write_belongs_to_previous_file(window, tmp_path, monkeypatch, conf
         for path, alias, gain in ((first, "A", 5), (second, "B", 3)):
             if path == second:
                 load(window, path)
-            window.set_channel_calibration({RAW: dict(gain=gain, unit="pA")}, names={RAW: alias})
+            edit(window, alias, gain)
             window.processing_tab.filename_input.setText(alias + "-saved")
             window.save_processed_data()
+            for part in ("File saved", RAW, "name", "gain", "unit"):
+                assert part in window.statusBar.currentMessage()
         assert set(window.channel_records.pending_files) == {first.name, second.name}
     finally:
         release.set()
         wait_sync(window)
     assert not window._editing_channels and not window._name_error
-    assert "Not remembered" not in details(window) + window.statusBar.currentMessage()
+    assert "Not remembered" not in details(window)
+    if conflict:
+        window.statusBar.showMessage("Activity")
+        for part in ("Not remembered", first.name, RAW, "name", "gain", "unit"):
+            assert part in window.statusBar.currentMessage()
+    else:
+        assert "Not remembered" not in window.statusBar.currentMessage()
     assert window.analysis_context().channels[RAW].display_name == "B"
     assert window.analysis_context().channels[RAW].gain == 3
     for alias, gain, value in (("A", 5, 1.), ("B", 3, 1.2)):
@@ -198,7 +207,11 @@ def test_late_write_belongs_to_previous_file(window, tmp_path, monkeypatch, conf
     reopened = load(window, first)
     assert reopened.channels[RAW].display_name == ("Current" if conflict else "A")
     assert reopened.channels[RAW].gain == (10 if conflict else 5)
+    assert reopened.channels[RAW].unit == ("nA" if conflict else "pA")
+    np.testing.assert_allclose(reopened.data[RAW], 2 if conflict else 1)
+    assert ("Not remembered" in details(window)) == conflict
     assert load(window, second).channels[RAW].display_name == "B"
+    assert "Not remembered" not in window.statusBar.currentMessage()
 
 
 @pytest.mark.parametrize("blocked", ["read", "write"])
@@ -218,6 +231,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 from core import file_channels
 from gui.main_window import FileExplorerApp
 from tests.test_b78_ui import RAW, load
+from tests.test_b78_fields import edit
 from tests.test_b78_fix1 import wait_sync
 source, folder, blocked = sys.argv[1:]
 app = QApplication([])
@@ -238,8 +252,10 @@ if blocked == "read":
     Path.read_bytes = stall(Path.read_bytes)
 else:
     file_channels._write = stall(file_channels._write)
-window.set_channel_calibration({}, names={RAW: "Persisted"})
+edit(window, "Initial")
 assert entered.wait(3)
+edit(window, gain=4)
+edit(window, "Persisted", 5)
 asked = []
 def quit_now(*args):
     asked.append(True)
@@ -252,11 +268,14 @@ assert app.exec() == 0 and asked
     subprocess.run([sys.executable, "-c", """
 import sys
 from core.file_channels import FileChannelRecords
-assert FileChannelRecords().get(sys.argv[1])[sys.argv[2]]["display_name"] == "Persisted"
+row = FileChannelRecords().get(sys.argv[1])[sys.argv[2]]
+assert (row["display_name"], row["gain"], row["unit"]) == ("Persisted", 5, "pA")
+assert row["revision"] == 2
 """, key(path), RAW], env=env, check=True, timeout=10)
 
 
-def test_quit_does_not_retry_known_conflict(window, tmp_path, monkeypatch):
+@pytest.mark.parametrize("queued", ["gain", "rename", None])
+def test_quit_does_not_retry_known_conflict(window, tmp_path, monkeypatch, queued):
     from core import file_channels
 
     path = source(tmp_path / "names.h5")
@@ -286,11 +305,17 @@ def test_quit_does_not_retry_known_conflict(window, tmp_path, monkeypatch):
     monkeypatch.setattr(file_channels, "_write", stall)
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
     try:
-        window.set_channel_calibration({}, names={RAW: "Sensor"})
+        edit(window, "Sensor")
         assert entered.wait(2)
+        if queued:
+            edit(window, "Probe" if queued == "rename" else None, gain=5)
         window.close()
         _wait_until(lambda: not window.isVisible(), timeout=7)
-        assert FileChannelRecords().get(key(path)) == before
+        rows = FileChannelRecords().get(key(path))
+        if queued == "rename":
+            assert rows[RAW]["display_name"] == "Probe" and rows[RAW]["gain"] == 5
+        else:
+            assert rows == before
         assert remote.path.read_bytes() == cloud_before
     finally:
         release.set()

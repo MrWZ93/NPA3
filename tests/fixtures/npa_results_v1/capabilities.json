@@ -1,0 +1,45 @@
+{
+  "interface": "npa-results",
+  "interface_version": 1,
+  "npa_version": "4.1.0",
+  "npa_stage": "B9.0",
+  "commit": "0123abc",
+  "launch_options": [
+    "--start-dir",
+    "--title",
+    "--event-dir"
+  ],
+  "modules": {
+    "session": [
+      "session.started",
+      "session.ended"
+    ],
+    "main": [
+      "data.loaded",
+      "data.processed",
+      "data.reverted",
+      "result.h5_saved"
+    ],
+    "histogram": [
+      "result.histogram_exported"
+    ],
+    "state_label": [
+      "result.state_label_exported"
+    ],
+    "psd": [
+      "result.psd_exported"
+    ],
+    "fit": [
+      "result.fit_exported"
+    ],
+    "figure": [
+      "result.figure_exported"
+    ],
+    "spikes_workbench": [
+      "result.workbench_events_exported",
+      "result.workbench_records_exported",
+      "result.workbench_version_saved"
+    ],
+    "spikes_classic": []
+  }
+}

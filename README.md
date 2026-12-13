@@ -45,6 +45,18 @@ activate.bat
 python main.py
 ```
 
+## 外部程序集成
+
+外部程序可用 `npa-results/1` 启动 NPA 并接收处理和导出记录。先运行 `python npa_integration.py capabilities`，从返回的 JSON 查看接口版本和各模块支持的事件。探测不会启动 Qt 或访问用户配置。经典 Spikes 暂不产生事件。
+
+```sh
+python main.py --start-dir "$experiment" --title "Experiment A" --event-dir "$events"
+```
+
+三个参数均可省略，命令行优先于对应环境变量。用 `--start-dir`（`NPA_START_DIR`）指定本次浏览的绝对起始目录，不改变默认目录。`--title`（`NPA_WINDOW_TITLE`）追加到窗口标题。`--event-dir`（`NPA_EVENT_DIR`）指定事件目录，未提供时不写事件。每个进程在该目录追加一个 `npa-<session_id>.jsonl`。登记失败不影响已保存的结果。事件及启用登记后保存的 H5 来源信息可能包含绝对路径，分享前请检查。
+
+版本 1 只增不改，可新增类型、模块和可选字段，已有字段的名称、类型和含义保持不变。读取方应忽略未知字段和类型。定稿见 Lab Notebook 仓库的 `contracts/NPA_RESULT_EVENTS.md`。
+
 ## 配置和测试
 
 默认配置目录为用户主目录下的 `.npa`，包括配置、笔记和异常日志。启动前可用 `NPA_CONFIG_DIR` 指定其他目录。Spikes 分析库单独使用 `NPA_LIBRARY_DIR`，默认在用户主目录的 `.npa/analysis`。

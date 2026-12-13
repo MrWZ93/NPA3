@@ -11,6 +11,7 @@ PSD 为单边功率谱密度，单位 (数据单位)²/Hz，始终是绝对值�
 
 from gui.export_tools import choose_export_file
 import os
+from core import result_events
 import numpy as np
 
 from gui.styles import ANALYSIS_CSS
@@ -598,6 +599,8 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         fs = self.context.sampling_rate
         job = {
             "channel": self._channel_combo.currentText(),
+            "event_source": result_events.snapshot(self.context),
+            "event_channels": result_events.channels(self.context, self._channel_combo.currentData()),
             "unit": self._unit(),
             "custom": bool(self.context.channels[self._channel_combo.currentData()].custom_label),
             "fs": fs,
@@ -881,14 +884,23 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
             "time_range": f"{r['time_range'][0]:.6g}-{r['time_range'][1]:.6g} s",
         }
         ext = os.path.splitext(file_path)[1].lower()
+        if ext not in (".json", ".npy", ".csv"):
+            file_path += ".csv"
+        outputs = [result_events.output(file_path)]
         if ext == ".json":
-            export_psd_to_json(file_path, f, r["psd"], False, False, params, parent=self)
+            success = export_psd_to_json(file_path, f, r["psd"], False, False, params, parent=self)
         elif ext == ".npy":
-            export_psd_to_npy(file_path, f, r["psd"], params, parent=self)
+            outputs.append(result_events.output(os.path.splitext(file_path)[0] + "_metadata.json", "metadata"))
+            success = export_psd_to_npy(file_path, f, r["psd"], params, parent=self)
         else:
-            if ext != ".csv":
-                file_path += ".csv"
-            export_psd_to_csv(file_path, f, r["psd"], False, False, params, parent=self)
+            success = export_psd_to_csv(file_path, f, r["psd"], False, False, params, parent=self)
+        if success and result_events.enabled():
+            result_events.emit(
+                "result.psd_exported", "Export spectrum",
+                lambda: r.get("event_source") or result_events.snapshot(self.context), outputs=outputs,
+                channels=lambda: r.get("event_channels") or result_events.channels(self.context, r["channel"]),
+                parameters=dict(window=r["window"], nperseg=r["nperseg"], overlap=r["overlap"],
+                                detrend=r["detrend"], time_range_s=r["time_range"]))
 
     # ------------------------------------------------------------------
     # Settings persistence（修改即保存）

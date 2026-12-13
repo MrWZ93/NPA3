@@ -743,7 +743,7 @@ class StateLabelDialog(AnalysisSourceTitle, QDialog):
             hmm_result=hmm_res,
             state_params=self.current_params,
             fig=self.plot_canvas.fig,
-            metadata=metadata
+            metadata=metadata, context=self.context, channel=self.parent_dialog.data_manager.selected_channel
         )
         
         if res.get('success'):

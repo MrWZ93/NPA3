@@ -61,6 +61,7 @@ class IntegratedDataExporter:
     def export_comprehensive_data(self):
         """综合导出所有数据 - 改进版，创建文件夹并包含原文件路径"""
         try:
+            channel = self.dialog.data_manager.selected_channel
             source = getattr(self.dialog.data_manager, 'file_path', None)
             parent = choose_export_directory(
                 self.dialog, "Choose Parent Folder for Histogram Export",
@@ -169,7 +170,6 @@ class IntegratedDataExporter:
                     outputs = [result_events.output(folder_path, directory=True, existed=False)]
                     outputs.extend(result_events.output(path, role, existed=False) for path, role in files.items()
                                    if os.path.basename(path) in exported_files)
-                    channel = self.dialog.data_manager.selected_channel
 
                     def settings():
                         control = self.dialog.histogram_control
@@ -424,7 +424,7 @@ class IntegratedDataExporter:
                     time_seconds = i / self.dialog.data_manager.sampling_rate
                     row = [i, time_seconds]
                     for ch in channels:
-                        ch_data = self.dialog.data_manager.get_channel_data(ch)
+                        ch_data = self.dialog.data_manager.data.get(ch)
                         if ch_data is not None and i < len(ch_data):
                             value = ch_data[i]
                             # 只对选中的通道应用数据取反

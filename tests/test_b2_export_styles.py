@@ -27,7 +27,7 @@ def outputs(tmp_path, monkeypatch):
     values = np.array([0.2, -0.1, 0.4, 1.7])
     dm = NS(file_path='source,测试.csv', selected_channel='Current', sampling_rate=100,
             get_channels=lambda: ['Current', 'Other'],
-            get_channel_data=lambda ch: values if ch == 'Current' else values[:2])
+            data={'Current': values, 'Other': values[:2]})
     fit = dict(fit_index=1, amp=2., mu=.2, sigma=.1, fwhm=.235,
                x_range=(-.1, .4), delta=.1, delta_std=.2, is_baseline=False)
     dialog = NS(data_manager=dm, tab_widget=NS(currentIndex=lambda: 0),

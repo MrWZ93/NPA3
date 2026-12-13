@@ -1,6 +1,6 @@
 # NPA
 
-NPA 是用于查看、处理和分析纳米孔电信号的桌面工具。当前开发目标为 **4.1.0**（B9.0）。从主窗口打开记录，在 **View** 选择通道，在 **Process** 组合处理步骤，再用 Histogram、State Label、PSD 或 Curve Fit 分析当前结果。
+NPA 是用于查看、处理和分析纳米孔电信号的桌面工具。当前版本为 **4.1.0**（B9.0）。从主窗口打开记录，在 **View** 选择通道，在 **Process** 组合处理步骤，再用 Histogram、State Label、PSD 或 Curve Fit 分析当前结果。
 
 状态栏右下角只有在 HEAD 与正式标签 `v4.1.0` 一致且被跟踪文件无改动时才显示 `NPA v4.1.0`。其他检出以警示色显示 `4.1.0-dev` 和短提交号，有改动时追加 `modified`，无法核实时显示 `unverified`。在 Help → About 核对标签或提交号及期号，详见[发布规则](docs/RELEASE.md)。
 

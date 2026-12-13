@@ -347,6 +347,7 @@ def test_hidden_channel_name_reserved(window, tmp_path):
 def test_locked_name_override_and_blank(window, tmp_path):
     path = source(tmp_path / "locked.h5")
     with h5py.File(path, "a") as h:
+        h.attrs.update(npa_version="4", channels=json.dumps([RAW, "Voltage"]))
         h[RAW].attrs.update(unit_string="pA", unit_source="user", display_name="Embedded")
     seed(window, path)
     ctx = load(window, path)
@@ -360,9 +361,16 @@ def test_locked_name_override_and_blank(window, tmp_path):
 
 def test_merged_duplicate_names_never_apply_half_record(window, tmp_path):
     path = source(tmp_path / "duplicate.h5")
-    seed(window, path)
+    # Reproduce a legacy invalid merge on disk. New writes reject duplicates.
+    from core.file_channels import FileChannelRecords
     fid = f"{path.stat().st_size}:{hashlib.sha256(path.read_bytes()).hexdigest()}"
     assert window.channel_records.update(fid, {"Voltage": "Current"}, {})
+    store = FileChannelRecords()
+    doc = json.loads(store.path.read_bytes())
+    doc["files"][fid][RAW] = dict(doc["files"][fid]["Voltage"], gain=10, unit="nA")
+    store.path.write_text(json.dumps(doc))
+    window.set_records_folder("")
+    _wait_until(lambda: not window.channel_records.busy)
     ctx = load(window, path)
     assert ctx.data[RAW][0] == .2 and not ctx.channels[RAW].display_name
     assert "conflict" in details(window).lower()

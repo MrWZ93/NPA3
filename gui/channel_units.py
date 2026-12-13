@@ -4,6 +4,7 @@ from PyQt6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QGridLayout, 
                              QLabel, QScrollArea, QVBoxLayout, QWidget)
 
 from core.calibration import calibration
+from core.file_channels import validate_names
 from core.units import UNIT_SCALES
 
 
@@ -30,15 +31,6 @@ class UnitChoice:
         self._unknown = None if known else name
         with QSignalBlocker(selector):
             selector.setCurrentText(known or self._manual.get(name, self.fallback))
-
-
-def validate_names(names, reserved=()):
-    originals = set(names) | set(reserved)
-    used = set()
-    for original, alias in names.items():
-        if alias and ((alias != original and alias in originals) or alias in used):
-            raise ValueError("Names must be unique and cannot match another original channel.")
-        used.add(alias or original)
 
 
 class ChannelUnitsDialog(QDialog):
@@ -107,6 +99,12 @@ class ChannelUnitsDialog(QDialog):
         layout.addWidget(scroll)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
                                    QDialogButtonBox.StandardButton.Cancel)
+        self.saved_labels = QLabel()
+        self.overwrite = QLabel()
+        for label in (self.saved_labels, self.overwrite):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            layout.addWidget(label)
         self.error = QLabel()
         self.error.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.error)
@@ -114,12 +112,30 @@ class ChannelUnitsDialog(QDialog):
         self.forget_button = buttons.addButton("Forget for this file", role)
         self.forget_button.clicked.connect(lambda: self._choose("forget"))
         self.apply_button = buttons.addButton("Apply saved record", role)
-        self.apply_button.setVisible(bool(getattr(parent, "_saved_record", None)))
+        self.refresh_record()
         self.apply_button.clicked.connect(lambda: self._choose("apply"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.resize(940, min(520, 215 + 48 * len(channels)))
+
+    def refresh_record(self):
+        parent = self.parent()
+        snapshot = getattr(parent, "_saved_record", {})
+        rows = getattr(parent, "_record_rows", {})
+        labels = [f"{name} → {row['display_name']}" for name, row in rows.items() if row["display_name"]]
+        original = [f"{k} → {row['display_name'] or k}" for k, row in snapshot.items()
+                    if row["display_name"] != rows.get(k, {}).get("display_name")]
+        if original:
+            labels.append("Apply restores: " + ", ".join(original))
+        self.saved_labels.setText("Saved names: " + ", ".join(labels) if labels else "")
+        self.saved_labels.setVisible(bool(labels))
+        self.apply_button.setVisible(bool(snapshot))
+        self.apply_button.setEnabled(not getattr(parent, "_snapshot_conflict", ""))
+        overwritten = sorted(set(snapshot) & getattr(parent, "_edited_channels", set()))
+        self.overwrite.setText("Apply will overwrite edits to: " + ", ".join(overwritten) if overwritten else "")
+        self.overwrite.setVisible(bool(overwritten))
+        self.error.setText(getattr(parent, "_name_error", ""))
 
     def _preview(self, name):
         combo = self.choices[name]
@@ -149,13 +165,24 @@ class ChannelUnitsDialog(QDialog):
         return changes
 
     def _choose(self, action):
+        if action == "apply":
+            parent = self.parent()
+            try:
+                parent._validate_record_names(parent._snapshot_names())
+            except ValueError as exc:
+                self.error.setText(str(exc))
+                return
         self.action = action
         super().accept()
 
     def name_changes(self):
         names = {k: v.text().strip() for k, v in self.names.items()}
         validate_names(names, getattr(self.parent(), "_reserved_channels", ()))
-        return {k: v for k, v in names.items() if v != self.channels[k].display_name}
+        changes = {k: v for k, v in names.items() if v != self.channels[k].display_name}
+        check = getattr(self.parent(), "_validate_record_names", None)
+        if check:
+            check(changes)
+        return changes
 
     def accept(self):
         try:

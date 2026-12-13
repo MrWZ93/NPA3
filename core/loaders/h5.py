@@ -8,6 +8,7 @@ import numpy as np
 
 from core.calibration import checked_gain
 from core.data_context import FileUnit, H5Signals, normalize_unit, unit_from_channel_name
+from core.file_channels import validate_names
 from core.lda_recording import H5_SCHEMA, LdaRecording
 from core.provenance import read_provenance
 from .common import _is_time_channel, _LoadError
@@ -57,6 +58,17 @@ def _saved_order(h5, *, warn):
     return channels, clocks
 
 
+def _read_display_names(h5, data, unloaded, info):
+    aliases = {name: alias for name in (*data, *unloaded) if not _is_time_channel(name)
+               and (alias := _text(h5[name].attrs.get("display_name")))}
+    try:
+        validate_names(aliases, set(data) | set(unloaded) | set(getattr(data, "positions", {})))
+    except ValueError as exc:
+        info["Display names ignored"] = str(exc)
+    else:
+        data.display_names = {k: v for k, v in aliases.items() if k in data}
+
+
 def _load_h5(self, file_path, max_data_channels=None, *, stream=None, legacy_prefix=False):
     """Keep the historical prefix limit except for validated ordinary NPA results."""
     with h5py.File(stream if stream is not None else file_path, 'r') as h5file:
@@ -81,8 +93,7 @@ def _load_h5(self, file_path, max_data_channels=None, *, stream=None, legacy_pre
         unloaded = []
         if h5file.attrs.get("npa_schema") == H5_SCHEMA:
             recording, total = LdaRecording.from_h5(h5file, max_data_channels, unloaded=unloaded)
-            recording.display_names = {name: alias for name in recording
-                                       if name != "Time" and (alias := _text(h5file[name].attrs.get("display_name")))}
+            _read_display_names(h5file, recording, unloaded, self.file_info)
             recording.provenance = provenance
             self.replace_data(recording)
             self.file_info.update({"Schema": H5_SCHEMA, "Channels": total,
@@ -112,9 +123,6 @@ def _load_h5(self, file_path, max_data_channels=None, *, stream=None, legacy_pre
                             return
                     # A failed selected dataset invalidates the whole load.
                     self.current_data[name] = obj[:]
-                    alias = _text(obj.attrs.get("display_name"))
-                    if alias and not is_time:
-                        self.current_data.display_names[name] = alias
                     unit = _text(obj.attrs.get("unit_string"))
                     suffix = unit_from_channel_name(name)
                     origin = "user" if _text(obj.attrs.get("unit_source")) == "user" else "file"
@@ -143,6 +151,7 @@ def _load_h5(self, file_path, max_data_channels=None, *, stream=None, legacy_pre
             max_data_channels = None
             for name in channels + clocks:
                 extract_datasets(name, h5file[name])
+            _read_display_names(h5file, self.current_data, unloaded, self.file_info)
             self.current_data.saved_channels = channels
             count = len(channels)
             self.file_info["Loaded Channels"] = (

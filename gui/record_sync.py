@@ -14,6 +14,7 @@ class ChannelRecords(QObject):
         self._store = FileChannelRecords()
         self.warning = self._store.warning
         self.failed = False
+        self.name_error = ""
         self._worker = ThreadPoolExecutor(max_workers=1)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._poll)
@@ -39,6 +40,7 @@ class ChannelRecords(QObject):
         try:
             self.failed = self._future.result() is False
             self.warning = self._store.warning
+            self.name_error = self._store.name_error
         except Exception:
             self.failed = True
             self.warning = "Could not update channel records."
@@ -54,10 +56,11 @@ class ChannelRecords(QObject):
         assert not self.busy
         return self._store.get(key)
 
-    def update(self, key, names, changes, *, forget=()):
+    def update(self, key, names, changes, **options):
         if self._folder or self.busy:
-            self._submit(self._store.update, key, names, changes, forget=forget)
+            self._submit(self._store.update, key, names, changes, **options)
             return None
-        ok = self._store.update(key, names, changes, forget=forget)
+        ok = self._store.update(key, names, changes, **options)
         self.warning = self._store.warning
+        self.name_error = self._store.name_error
         return ok

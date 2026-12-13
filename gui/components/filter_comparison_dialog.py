@@ -90,7 +90,9 @@ class FilterComparisonDialog(QDialog):
         channel_label = QLabel("Channel:")
         channel_label.setStyleSheet(f"color: {COLORS['text']}; font-weight: bold;")
         self.channel_combo = QComboBox()
-        self.channel_combo.addItems(self.available_channels)
+        for name in self.available_channels:
+            info = self.channels.get(name)
+            self.channel_combo.addItem((info.display_name if info else "") or name, name)
         self.channel_combo.setMinimumWidth(160)
         self.channel_combo.currentIndexChanged.connect(self._on_channel_changed)
         top_row.addWidget(channel_label)
@@ -263,7 +265,7 @@ class FilterComparisonDialog(QDialog):
         return np.arange(length) / self.sampling_rate
 
     def _on_channel_changed(self, idx):
-        self.current_channel = self.channel_combo.currentText()
+        self.current_channel = self.channel_combo.currentData()
         self._update_metrics()
         self._plot()
 

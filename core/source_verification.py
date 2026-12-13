@@ -56,6 +56,8 @@ def loaded_data_too_large(source):
 def _same_recording(source, reread, cancelled):
     if type(source) is not type(reread) or list(source) != list(reread):
         return False
+    if getattr(source, "display_names", None) != getattr(reread, "display_names", None):
+        return False
     if getattr(source, "units", None) != getattr(reread, "units", None):
         return False
     if getattr(source, "provenance", None) != getattr(reread, "provenance", None):
@@ -81,8 +83,10 @@ class SourceVerification:
         self.cancelled = Event()
         self.finished = Event()
         self.result = ("", "verification_failed")
+        self.byte_count = None
 
     def _verify(self):
+        self.byte_count = os.path.getsize(self.path)
         before = provenance.fingerprint(self.path, None, self.cancelled)
         if before[1] or self.cancelled.is_set():
             return before
@@ -102,7 +106,10 @@ class SourceVerification:
             return "", "discarded"
         # Release the extra waveform arrays before the second full file pass.
         del reader, reread
-        return provenance.confirmed_fingerprint(self.path, None, before, self.cancelled)
+        result = provenance.confirmed_fingerprint(self.path, None, before, self.cancelled)
+        if not result[1] and os.path.getsize(self.path) != self.byte_count:
+            return "", provenance.SOURCE_CHANGED
+        return result
 
     def run(self):
         try:

@@ -1,0 +1,228 @@
+"""Content-addressed channel preferences. No source paths or host metadata."""
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
+
+from core import APP_VERSION
+from core.calibration import calibration
+
+_FILENAME = "file_channels.json"
+_DEFAULT = Path(__file__).resolve().parents[1] / "records"
+_EMPTY = dict(display_name=None, gain=None, unit=None)
+_KEY = re.compile(r"[0-9]+:[0-9a-f]{64}")
+
+
+def file_id(size, sha256):
+    """Combine byte count and a confirmed full-file digest supplied by the reader."""
+    key = f"{size}:{sha256}"
+    if not _KEY.fullmatch(key):
+        raise ValueError("Invalid file identity")
+    return key
+
+
+def _stamp():
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+
+
+def _time(value):
+    stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if stamp.tzinfo is None:
+        raise ValueError
+    return stamp
+
+
+def _decode(raw):
+    doc = json.loads(raw)
+    version = doc["schema_version"]
+    if type(version) is not int or version < 1:
+        raise ValueError
+    files = {}
+    if version > 1:
+        # Never interpret or rewrite a newer history format. Import readable
+        # channels independently so an extension cannot hide unrelated data.
+        if not isinstance(doc.get("files"), dict):
+            return version, files
+        for key, channels in doc["files"].items():
+            if not _KEY.fullmatch(key) or not isinstance(channels, dict):
+                continue
+            for name, row in channels.items():
+                if not isinstance(row, dict):
+                    continue
+                values = _EMPTY.copy()
+                if isinstance(row.get("display_name"), str):
+                    values["display_name"] = row["display_name"]
+                try:
+                    checked = calibration(row.get("gain"), row.get("unit"))
+                    values.update(gain=checked["gain"], unit=checked["unit"])
+                except ValueError:
+                    pass
+                try:
+                    updated = _time(row.get("updated")).isoformat()
+                except (AttributeError, TypeError, ValueError):
+                    updated = "1970-01-01T00:00:00+00:00"
+                files.setdefault(key, {})[name] = dict(values, updated=updated, history=[])
+        return version, files
+    for key, channels in doc["files"].items():
+        if not _KEY.fullmatch(key):
+            raise ValueError
+        files[key] = {}
+        for name, row in channels.items():
+            _time(row["updated"])
+            values = {k: row.get(k) for k in _EMPTY}
+            if values["display_name"] is not None and not isinstance(values["display_name"], str):
+                raise ValueError
+            if values["gain"] is not None or values["unit"] is not None:
+                calibration(values["gain"], values["unit"])
+            history = row.get("history", [])
+            if not isinstance(history, list):
+                raise ValueError
+            for event in history:
+                _time(event["time"])
+                if event.keys() != {"time", "field", "old", "new", "app_version"} or event["field"] not in _EMPTY:
+                    raise ValueError
+            files[key][name] = dict(values, updated=row["updated"], history=history)
+    return version, files
+
+
+def _merge(files, other):
+    for key, channels in other.items():
+        dest = files.setdefault(key, {})
+        for name, row in channels.items():
+            old = dest.get(name)
+            if old is None:
+                dest[name] = row
+                continue
+            # A deterministic tie break also converges for equal timestamps.
+            winner = max((old, row), key=lambda r: (_time(r["updated"]), json.dumps(
+                {k: r[k] for k in _EMPTY}, sort_keys=True)))
+            events = {json.dumps(e, sort_keys=True): e for e in old["history"] + row["history"]}
+            order = sorted(events, key=lambda k: (_time(events[k]["time"]), k))
+            dest[name] = dict(winner, history=[events[k] for k in order])
+
+
+def _write(path, raw, output):
+    if raw == output:
+        return
+    if raw is not None:
+        backups = path.parent / "backups"
+        backups.mkdir(exist_ok=True)
+        (backups / f"file_channels-{_stamp()}.json").write_bytes(raw)
+        for old in sorted(backups.glob("file_channels-*.json"))[:-10]:
+            old.unlink()
+    handle = tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False)
+    temp = Path(handle.name)
+    try:
+        with handle:
+            handle.write(output)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+class FileChannelRecords:
+    """Read both copies at startup and before each edit. Never create a missing mount."""
+
+    def __init__(self, sync_folder=""):
+        self.path = Path(os.environ.get("NPA_RECORDS_DIR") or _DEFAULT) / _FILENAME
+        self._corrupt = set()
+        self.set_folder(sync_folder)
+
+    def set_folder(self, sync_folder):
+        self.sync = Path(sync_folder) / _FILENAME if isinstance(sync_folder, str) and sync_folder else None
+        self._refresh()
+
+    def _refresh(self, edit=None):
+        self.files = {}
+        copies = {}
+        readonly = False
+        self.warning = ""
+        for path in dict.fromkeys((self.path, self.sync)):
+            if not path:
+                continue
+            try:
+                if path == self.path:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                elif not path.parent.is_dir():
+                    raise FileNotFoundError
+                try:
+                    raw = path.read_bytes()
+                except FileNotFoundError:
+                    copies[path] = None
+                    continue
+                try:
+                    version, files = _decode(raw)
+                except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+                    if path not in self._corrupt:
+                        shutil.copyfile(path, f"{path}.corrupt-{_stamp()}.bak")
+                        self._corrupt.add(path)
+                    self.warning = "Corrupt channel records. Backup created, original left untouched."
+                    continue
+                _merge(self.files, files)
+                if version > 1:
+                    readonly = True
+                copies[path] = raw
+            except OSError:
+                self._unavailable(path)
+        if readonly:
+            self.warning = "Newer channel record format. Records are read-only."
+            return False
+        if self.path not in copies:
+            return False
+        if edit:
+            previous = self.files
+            self.files = {key: channels.copy() for key, channels in previous.items()}
+            edit(self.files)
+        elif len(copies) < 2:
+            return True
+        output = (json.dumps(dict(schema_version=1, files=self.files), ensure_ascii=False,
+                             indent=2, sort_keys=True) + "\n").encode()
+        for path, raw in copies.items():
+            try:
+                _write(path, raw, output)
+            except OSError:
+                self._unavailable(path)
+                if path == self.path:
+                    if edit:
+                        self.files = previous
+                    return False
+        return True
+
+    def _unavailable(self, path):
+        self.warning = ("Channel records unavailable. Changes cannot be saved." if path == self.path
+                        else "Records sync folder unavailable. Using local records only.")
+
+    def get(self, key):
+        # Nulls are a tombstone. An explicit empty string hides an embedded H5 alias.
+        return {name: row for name, row in self.files.get(key, {}).items()
+                if any(row[k] is not None for k in _EMPTY)}
+
+    def update(self, key, names, calibrations, *, forget=()):
+        if not _KEY.fullmatch(key):
+            raise ValueError("Invalid file identity")
+
+        def edit(files):
+            channels = files.setdefault(key, {})
+            now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            for name in set(names) | set(calibrations) | set(forget):
+                old = channels.get(name, _EMPTY)
+                values = {k: old[k] for k in _EMPTY}
+                if name in forget:
+                    values = _EMPTY.copy()
+                if name in names:
+                    values["display_name"] = names[name]
+                if name in calibrations:
+                    item = calibrations[name]
+                    record = calibration(item["gain"], item["unit"]) if item is not None else {}
+                    values.update(gain=record.get("gain"), unit=record.get("unit"))
+                events = [dict(time=now, field=k, old=old[k], new=v, app_version=APP_VERSION)
+                          for k, v in values.items() if old[k] != v]
+                if events:
+                    channels[name] = dict(values, updated=now, history=old.get("history", []) + events)
+
+        return self._refresh(edit)

@@ -583,9 +583,15 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         calibrated = isinstance(data, LdaRecording)
         s = self._config.config.get(self._SETTINGS_KEY, {})
         visible = self.context.defaults(data)
-        voltage = next((c for c in visible if "volt" in c.lower()), visible[0]) if visible else None
+        def guess_channel(keyword, index):
+            if not visible:
+                return None
+            return next((c for c in visible if keyword in (self.context.channels[c].display_name or c).lower()),
+                        visible[index])
+
+        voltage = guess_channel("volt", 0)
         fallback = 1 if len(visible) > 1 and voltage == visible[0] else 0
-        current = next((c for c in visible if "curr" in c.lower()), visible[fallback]) if visible else None
+        current = guess_channel("curr", fallback)
         for combo, units, guess, key in (
             (self._v_combo, self.V_UNITS, voltage, "v_channel"),
             (self._i_combo, self.I_UNITS, current, "i_channel"),
@@ -622,7 +628,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
             (self._i_combo, self._i_unit, self._i_hint, self._i_choice),
             (self._v_combo, self._v_unit, self._v_hint, self._v_choice),
         ):
-            name = channel.currentText()
+            name = channel.currentData() or channel.currentText()
             unit = self._known_unit(name)
             known = selector.findText(unit) >= 0
             if changed is None or changed is channel:
@@ -634,7 +640,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
             hint.setVisible(mismatch)
 
     def _get_channel(self, data, combo):
-        ch = combo.currentText()
+        ch = combo.currentData() or combo.currentText()
         if isinstance(data, dict) and ch in data:
             return np.asarray(data[ch], dtype=float)
         if isinstance(data, np.ndarray):
@@ -854,8 +860,8 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
         return {
             "v_unit":       self._v_choice.fallback,
             "i_unit":       self._i_choice.fallback,
-            "v_channel":    self._v_combo.currentText(),
-            "i_channel":    self._i_combo.currentText(),
+            "v_channel":    self._v_combo.currentData() or self._v_combo.currentText(),
+            "i_channel":    self._i_combo.currentData() or self._i_combo.currentText(),
             "invert_v":     self._inv_v.isChecked(),
             "invert_i":     self._inv_i.isChecked(),
             "kappa":        self._kappa.value(),

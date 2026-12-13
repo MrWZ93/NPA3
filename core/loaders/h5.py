@@ -81,6 +81,8 @@ def _load_h5(self, file_path, max_data_channels=None, *, stream=None, legacy_pre
         unloaded = []
         if h5file.attrs.get("npa_schema") == H5_SCHEMA:
             recording, total = LdaRecording.from_h5(h5file, max_data_channels, unloaded=unloaded)
+            recording.display_names = {name: alias for name in recording
+                                       if name != "Time" and (alias := _text(h5file[name].attrs.get("display_name")))}
             recording.provenance = provenance
             self.replace_data(recording)
             self.file_info.update({"Schema": H5_SCHEMA, "Channels": total,
@@ -110,6 +112,9 @@ def _load_h5(self, file_path, max_data_channels=None, *, stream=None, legacy_pre
                             return
                     # A failed selected dataset invalidates the whole load.
                     self.current_data[name] = obj[:]
+                    alias = _text(obj.attrs.get("display_name"))
+                    if alias and not is_time:
+                        self.current_data.display_names[name] = alias
                     unit = _text(obj.attrs.get("unit_string"))
                     suffix = unit_from_channel_name(name)
                     origin = "user" if _text(obj.attrs.get("unit_source")) == "user" else "file"

@@ -23,6 +23,7 @@ def _load_tdms(self, file_path, max_data_channels=None, *, stream=None):
     """加载TDMS文件（默认仅读取 Time 与前 max_data_channels 个数据通道）"""
     self.replace_data(AcquisitionSignals())
     increments = []
+    unloaded = []
     total_channels = 0
     total_data_channels = 0
     loaded_data_channels = 0
@@ -30,7 +31,7 @@ def _load_tdms(self, file_path, max_data_channels=None, *, stream=None):
 
     with nptdms.TdmsFile.open(stream if stream is not None else file_path) as tdms_file:
         if tdms_file.properties.get("schema") == SCHEMA:
-            recording, rate, info = read_lda_tdms(tdms_file, max_data_channels)
+            recording, rate, info = read_lda_tdms(tdms_file, max_data_channels, unloaded=unloaded)
             self.replace_data(recording)
             self.sampling_rate = rate
             self._update_processors_sampling_rate()
@@ -40,7 +41,7 @@ def _load_tdms(self, file_path, max_data_channels=None, *, stream=None):
                 "Modified Time": datetime.fromtimestamp(os.path.getmtime(file_path)).strftime('%Y-%m-%d %H:%M:%S'),
                 "Sampling Rate": f"{rate:.10g} Hz", **info,
             }
-            return
+            return tuple(unloaded)
         groups = tdms_file.groups()
         group_count = len(groups)
         for group in groups:
@@ -66,6 +67,8 @@ def _load_tdms(self, file_path, max_data_channels=None, *, stream=None):
                         self.current_data.raw_units[channel_name] = unit.strip()
                     if not is_time:
                         loaded_data_channels += 1
+                else:
+                    unloaded.append(channel_name)
 
     self.file_info = {
         "File Type": "TDMS",
@@ -88,3 +91,4 @@ def _load_tdms(self, file_path, max_data_channels=None, *, stream=None):
         self.sampling_rate = rate
         self._update_processors_sampling_rate()
         self.file_info["Sampling Rate"] = f"{self.sampling_rate:.10g} Hz"
+    return tuple(unloaded)

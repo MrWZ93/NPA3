@@ -6,6 +6,10 @@ NPA 是用于查看、处理和分析纳米孔电信号的桌面工具。当前�
 - 图像查看支持 TIFF、PNG、JPEG 和 BMP。图像模式不提供时序分析。
 - LDA TDMS 使用 Spikes 工作台。其他时序格式使用 Classic Spikes。
 
+**按文件记住名称和标定。** 在 **View → Channel Calibration…** 填写 Name、Gain 和 Unit。Name 留空使用原始通道名。重开文件或其副本时，先显示数据，等 Info 的 checking… 结束再核对标定。已处理时可点 **Apply saved record** 重算。**Forget for this file** 清除本文件设置，按名称保存的全局标定仍有效。源文件保持只读。
+
+记录主副本在程序目录的 `records/file_channels.json`（可用 `NPA_RECORDS_DIR` 指定其他目录）。**需要自己提交 `records/file_channels.json`**，程序不会自动提交。提交前检查原始通道名、显示名和修改历史，避免在名称中填写私人信息。可通过 **File → Records Sync Folder…** 选择已有的同步目录，例如 iCloud。**Clear Records Sync Folder** 停止同步，保留两份文件。
+
 **跨文件比较前先核对通道标定。** 在 View 页点击 **Calibration…** 或通过 **View → Channel Calibration…** 设置乘数和物理单位。程序在处理前计算物理值 = 原始值 × gain。例如 0.2 V 乘 10 nA/V 得到 2 nA。gain = 1 等同只标单位。主图、分析和导出使用相同的标定值，已打开的分析窗口需点击 **Refresh**。旧电压除数 10 在单位相同时应填乘数 0.1。详见[已知局限](docs/KNOWN_LIMITATIONS.md)。
 
 ## 安装和启动

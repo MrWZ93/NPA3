@@ -57,7 +57,7 @@ def _load_csv(self, file_path, max_data_channels=None):
                 if rate is not None and rate > 0:
                     self.sampling_rate = rate
                     self._update_processors_sampling_rate()
-                return
+                return tuple(k for k in data_dict if k not in limited_data)
 
         # 如果不是示波器格式或示波器加载器不可用，继续使用标准CSV加载
         # 先读取文件内容来分析文件结构
@@ -223,6 +223,7 @@ def _load_csv(self, file_path, max_data_channels=None):
                 logger.warning("Could not process CSV time column (%s)", type(e).__name__)
         
         # 将所有数值列加载为数据通道（默认仅加载前 max_data_channels 个非时间通道）
+        unloaded = []
         data_channels_count = 0
         total_data_channels = 0
         for col in df.columns:
@@ -238,6 +239,8 @@ def _load_csv(self, file_path, max_data_channels=None):
                         # 将NaN值替换为0
                         self.current_data[col] = numeric_data.fillna(0).values
                         data_channels_count += 1
+                    else:
+                        unloaded.append(col)
                 else:
                     logger.warning("Skipping nonnumeric CSV column")
             except Exception as e:
@@ -255,6 +258,7 @@ def _load_csv(self, file_path, max_data_channels=None):
             if data_channels_count < total_data_channels
             else data_channels_count
         )
+        return tuple(unloaded)
             
     finally:
         # 恢复原始pandas设置

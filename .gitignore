@@ -13,3 +13,7 @@ run_packages/
 /notes_index.json
 .pytest_cache/
 .DS_Store
+
+/records/backups/
+/records/*.corrupt-*.bak
+/records/*.tmp

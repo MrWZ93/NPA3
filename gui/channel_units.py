@@ -32,11 +32,22 @@ class UnitChoice:
             selector.setCurrentText(known or self._manual.get(name, self.fallback))
 
 
+def validate_names(names, reserved=()):
+    originals = set(names) | set(reserved)
+    used = set()
+    for original, alias in names.items():
+        if alias and ((alias != original and alias in originals) or alias in used):
+            raise ValueError("Names must be unique and cannot match another original channel.")
+        used.add(alias or original)
+
+
 class ChannelUnitsDialog(QDialog):
     def __init__(self, channels, parent):
         super().__init__(parent)
         self.setWindowTitle("Channel Calibration")
         self.channels = channels
+        self.names = {}
+        self.action = "edit"
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Physical value = raw value × gain. Unknown acquisition units assume V.\n"
                                 "Locked files already contain physical values. Recalibrate the original source before saving."))
@@ -54,10 +65,14 @@ class ChannelUnitsDialog(QDialog):
             grid.addWidget(label, row, column)
             return label
 
-        for column, heading in enumerate(("Channel", "Raw unit", "Gain", "Unit", "Preview")):
+        for column, heading in enumerate(("Original channel", "Raw unit", "Gain", "Unit", "Preview", "Name")):
             cell(0, column, heading)
         for row, (name, info) in enumerate(channels.items(), 1):
             label = cell(row, 0, name)
+            field = self.names[name] = QLineEdit(info.display_name)
+            field.setPlaceholderText(name)
+            field.setToolTip("Original channel: " + name)
+            grid.addWidget(field, row, 5)
             if info.lock_reason:
                 cell(row, 1, info.raw_unit if info.gain else "—")
                 cell(row, 2, str(info.gain) if info.gain else "—")
@@ -92,10 +107,19 @@ class ChannelUnitsDialog(QDialog):
         layout.addWidget(scroll)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
                                    QDialogButtonBox.StandardButton.Cancel)
+        self.error = QLabel()
+        self.error.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.error)
+        role = QDialogButtonBox.ButtonRole.ActionRole
+        self.forget_button = buttons.addButton("Forget for this file", role)
+        self.forget_button.clicked.connect(lambda: self._choose("forget"))
+        self.apply_button = buttons.addButton("Apply saved record", role)
+        self.apply_button.setVisible(bool(getattr(parent, "_saved_record", None)))
+        self.apply_button.clicked.connect(lambda: self._choose("apply"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.resize(780, min(520, 185 + 48 * len(channels)))
+        self.resize(940, min(520, 215 + 48 * len(channels)))
 
     def _preview(self, name):
         combo = self.choices[name]
@@ -124,7 +148,21 @@ class ChannelUnitsDialog(QDialog):
             changes[name] = calibration(text, unit) if unit else None
         return changes
 
+    def _choose(self, action):
+        self.action = action
+        super().accept()
+
+    def name_changes(self):
+        names = {k: v.text().strip() for k, v in self.names.items()}
+        validate_names(names, getattr(self.parent(), "_reserved_channels", ()))
+        return {k: v for k, v in names.items() if v != self.channels[k].display_name}
+
     def accept(self):
+        try:
+            self.name_changes()
+        except ValueError as exc:
+            self.error.setText(str(exc))
+            return
         try:
             self.calibrations()
         except ValueError as exc:

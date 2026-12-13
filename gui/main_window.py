@@ -25,7 +25,7 @@ from gui.styles import (app_style, main_window_style, STATUS_BAR_STYLE,
                         PREVIEW_VERSION_STYLE, UI, GAP, empty_state)
 from gui import APP_VERSION, APP_STAGE
 from PyQt6.QtCore import Qt, QDir, QSize, QFileInfo, QTimer, QPointF, pyqtSignal, QEvent, QThreadPool
-from gui.channel_units import ChannelUnitsDialog
+from gui.channel_units import ChannelUnitsDialog, validate_names
 from gui.background_job import BackgroundJob
 
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
@@ -34,6 +34,8 @@ from core.processing_ops import ProcessingOp
 from core.calibration import (apply_calibration, calibration, rebind_conductance,
                               uses_legacy_voltage_gain, validate_conductance)
 from core.data_context import DataContext
+from core.file_channels import file_id
+from gui.record_sync import ChannelRecords
 from core.data_processor import FileDataProcessor
 from core.processing_chain import run_chain
 from core.provenance import LOADED_TOO_LARGE
@@ -87,6 +89,18 @@ def _detect_release_branch():
         return branch if branch and branch != 'HEAD' else None
     except Exception:
         return None
+
+
+def _reload_stamp(path):
+    """Invalidate session-only edits if the file changed across a View reload.
+
+    Never used to look up or persist records. Those require a verified digest.
+    """
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def _uses_spikes_workbench(path):
@@ -259,6 +273,11 @@ class FileExplorerApp(QMainWindow):
     def _configure_window(self):
         # 创建配置管理器
         self.config_manager = ConfigManager()
+        self.channel_records = ChannelRecords(self, self.config_manager.config.get("records_sync_folder"))
+        self.channel_records.finished.connect(self._records_synced)
+        self._saving = self._editing_channels = False
+        self._display_names = {}
+        self._record_ready = False
         
         # 设置应用图标
         self.setWindowIcon(QIcon.fromTheme("accessories-text-editor", QIcon.fromTheme("text-x-generic")))
@@ -1264,6 +1283,7 @@ class FileExplorerApp(QMainWindow):
                 self.load_finished.emit(path, success)
             else:
                 self.processing_finished.emit(kind, success)
+            self._resolve_channel_record()
             if self._close_pending:
                 self._close_pending = False
                 self.close()
@@ -1273,7 +1293,11 @@ class FileExplorerApp(QMainWindow):
             return
         if loaded_data_too_large(source):
             processor._fingerprint = ("", LOADED_TOO_LARGE)
+            self._record_status = LOADED_TOO_LARGE
+            self._show_calibration()
             return
+        self._record_status = "checking…"
+        self._show_calibration()
         check = SourceVerification(processor, source)
         processor._fingerprint = ("", "pending")
         self._verification = check
@@ -1290,6 +1314,15 @@ class FileExplorerApp(QMainWindow):
         self._verification = None
         if check.owner is self.data_processor and check.source is self._source_data:
             check.owner._fingerprint = check.result
+            if check.owner.source_sha256 and check.byte_count is not None:
+                self._record_id = file_id(check.byte_count, check.owner.source_sha256)
+                self._record_ready = True
+                self._resolve_channel_record()
+            else:
+                self._record_status = "Not verified · " + check.result[1]
+                if self._pending_edits:
+                    self._record_status += " · File edits could not be saved."
+                self._show_calibration()
         if self._verification_dialog is not None:
             self._verification_dialog.accept()
 
@@ -1332,17 +1365,23 @@ class FileExplorerApp(QMainWindow):
         def work():
             if image:
                 return load_image(file_path)
-            return processor.load_file(file_path, compute_fingerprint=False)
+            stamp = _reload_stamp(file_path)
+            result = processor.load_file(file_path, compute_fingerprint=False)
+            return result, stamp if stamp == _reload_stamp(file_path) else None
 
         def apply(result):
+            if not image:
+                result, stamp = result
             success, data, info = result
             if not success:
                 raise RuntimeError(f"Cannot load file: {info.get('Error', 'Unknown error')}")
             if image:
                 self._apply_image(file_path, data, info)
             else:
+                carry = local_units if stamp and stamp == getattr(self, "_load_stamp", None) else None
                 self._apply_timeseries(file_path, data, info, is_processed,
-                                       processor=processor, local_units=local_units)
+                                       processor=processor, local_units=carry)
+                self._load_stamp = stamp
             # Failed opens leave the previous recording and its check active.
             self._discard_verification()
             if not image:
@@ -1387,6 +1426,9 @@ class FileExplorerApp(QMainWindow):
         self._reset_processing(data)
         self._file_details = info
         self._local_units = local_units
+        # Only explicit, session-local B7.6 edits survive a channel-limit
+        # reload. A stored preference must wait for a fresh identity check.
+        self._manual_local = {k for k, v in local_units.items() if v is not None}
         self._calibration = records
         data = self._calibrated_source = calibrated
         self.data_processor.replace_data(data)
@@ -1464,6 +1506,14 @@ class FileExplorerApp(QMainWindow):
 
     def _reset_processing(self, source):
         self._source_data = self._calibrated_source = source
+        self._record_id = None
+        self._record_ready = False
+        self._record_status = ""
+        self._saved_record = {}
+        self._pending_edits = []
+        self._display_names = dict(getattr(source, "display_names", {}))
+        self._reserved_channels = self._reserved_original_names()
+        self._restore_after_edit = False
         self._local_units = {}
         self._calibration = {}
         self.processing_steps = []
@@ -1673,7 +1723,16 @@ class FileExplorerApp(QMainWindow):
         self._update_data_ui(data_replaced=True)
 
     def save_processed_data(self):
-        """保存处理后数据"""
+        # A modal save (including the verification wait) pumps Qt events. Keep
+        # arrays, units and names from the same generation throughout.
+        self._saving = True
+        try:
+            self._save_processed_data()
+        finally:
+            self._saving = False
+            self._resolve_channel_record()
+
+    def _save_processed_data(self):
         if self._busy():
             return
         if self.processed_data is None:
@@ -1741,7 +1800,7 @@ class FileExplorerApp(QMainWindow):
         success, message = self.data_processor.save_processed_data(
             self.processed_data, save_path, user_units=self._user_units(),
             local_units=self._local_units, steps=self.processing_steps, cancelled_wait=not waited,
-            calibration=self._calibration)
+            calibration=self._calibration, display_names=self._display_names)
 
         if success:
             if warn_loss:
@@ -1820,7 +1879,7 @@ class FileExplorerApp(QMainWindow):
             and not self.processing_steps
         ):
             self._load_timeseries_file(self.current_file_path, is_processed=self._current_is_processed,
-                                       local_units=self._local_units.copy())
+                                       local_units={k: self._local_units[k] for k in self._manual_local})
             return
 
         self.statusBar.showMessage(
@@ -1849,7 +1908,7 @@ class FileExplorerApp(QMainWindow):
     def update_channel_selector(self, data, keep_selection=False):
         """更新处理标签页的通道选择器"""
         combo = self.processing_tab.channel_combo
-        previous = combo.currentText() if keep_selection else None
+        previous = (combo.currentData() or combo.currentText()) if keep_selection else None
         combo.clear()
         
         # 始终添加"All Channels"选项
@@ -1868,9 +1927,10 @@ class FileExplorerApp(QMainWindow):
             channels = [f"Channel {i+1}" for i in range(data.shape[1])]
         
         # 添加所有通道到下拉菜单
-        combo.addItems(channels)
+        for name in channels:
+            combo.addItem(self._display_names.get(name) or name, name)
         if previous in channels:
-            combo.setCurrentText(previous)
+            combo.setCurrentIndex(combo.findData(previous))
         
         # 通道变了：Conductance 的电流/电压下拉框需要按新数据重建
         self.processing_tab.set_channel_data(data, self.visualizer.channel_infos)
@@ -1917,7 +1977,8 @@ class FileExplorerApp(QMainWindow):
 
     def _source_channels(self, units, local):
         source = self._source_data if self._source_data is not None else self.data_processor.current_data
-        return DataContext(source, self.data_processor.sampling_rate, user_units=units, local_units=local).channels
+        return DataContext(source, self.data_processor.sampling_rate, user_units=units, local_units=local,
+                           display_names=self._display_names).channels
 
     @staticmethod
     def _records(channels):
@@ -1927,37 +1988,155 @@ class FileExplorerApp(QMainWindow):
 
     def _show_calibration(self):
         details = dict(self._file_details)
+        if self._record_status:
+            details["Channel record"] = self._record_status
+        if self.channel_records.warning:
+            details["Records"] = self.channel_records.warning
         for name, info in self._source_channels(self._user_units(), self._local_units).items():
-            details[f"Calibration · {name}"] = info.calibration_text
+            original = f" · Original: {name}" if info.display_name else ""
+            details[f"Calibration · {info.display_name or name}"] = info.calibration_text + original
         history = getattr(self._source_data, "provenance", None)
         if history:
             details["Processing history"] = json.dumps(history["processing"], ensure_ascii=False)
         self.details_tab.update_info(details)
+
+    def choose_records_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "Records Sync Folder")
+        if folder:
+            self.set_records_folder(folder)
+
+    def set_records_folder(self, folder):
+        self.config_manager.update_config("records_sync_folder", folder)
+        if not self.config_manager.last_save_succeeded:
+            self.statusBar.showMessage("Could not save records sync folder.")
+            return
+        self.channel_records.set_folder(folder)
+        self.statusBar.showMessage("Records sync folder set." if folder else "Records sync folder cleared.")
+
+    def _records_synced(self):
+        if self.channel_records.warning:
+            self.statusBar.showMessage(self.channel_records.warning)
+        if self._source_data is not None:
+            if self._record_status == "saving…":
+                self._record_status = self._record_save_status(not self.channel_records.failed)
+            self._show_calibration()
+            self._resolve_channel_record()
+
+    def _reserved_original_names(self):
+        source = self._source_data
+        names = set(self.data_processor.unloaded_channels)
+        names.update(getattr(source, "positions", {}))
+        if isinstance(source, dict):
+            names.update(k for k in source if k.lower() == "time")
+        return names
+
+    def _resolve_channel_record(self):
+        # Only publish on the GUI thread, once the overlapping operation has
+        # committed or rolled back. A successful file switch resets this flag.
+        if (not self._record_ready or self._job or self._saving or self._editing_channels
+                or self.channel_records.busy):
+            return
+        self._record_ready = False
+        saved = self.channel_records.get(self._record_id)
+        self._saved_record = {k: v for k, v in saved.items() if k in self._source_data}
+        self._reserved_channels.update(row["display_name"] for k, row in saved.items()
+                                       if k not in self._source_data and row["display_name"])
+        edited = bool(self._pending_edits)
+        self._record_status = ""
+        for names, changes, forget in self._pending_edits:
+            if forget:
+                self._reserved_channels = self._reserved_original_names()
+                self._saved_record = {}
+            self._remember_channels(names, changes, forget)
+        self._pending_edits.clear()
+        if self._saved_record:
+            # An early edit is now on disk. If the user explicitly restores
+            # the previous snapshot later, persist that choice as a new edit.
+            self._restore_after_edit = edited
+            # Independent edits on two replicas can introduce duplicate labels.
+            aliases = {k: row["display_name"] for k, row in self._saved_record.items()
+                       if row["display_name"] is not None}
+            try:
+                validate_names({**self._display_names, **aliases},
+                               self._reserved_channels | set(self._source_data))
+            except ValueError:
+                self._saved_record = {}
+                self._record_status = "Saved names conflict. Review names in Channel Calibration."
+                self._show_calibration()
+                return
+            if not self.processing_steps and not edited:
+                if self._apply_saved_channels():
+                    return
+            self._record_status = "A saved channel record exists for this file. Apply it in Channel Calibration."
+            self.statusBar.showMessage(self._record_status)
+        self._show_calibration()
+
+    def _apply_saved_channels(self):
+        names = {k: row["display_name"] for k, row in self._saved_record.items()
+                 if row["display_name"] is not None}
+        changes = {k: row for k, row in self._saved_record.items() if row["gain"] is not None}
+        return self.set_channel_calibration(changes, names=names, action="apply")
+
+    def _record_save_status(self, ok):
+        if not ok:
+            return "File edits could not be saved."
+        return "remembered for this file" if self.channel_records.get(self._record_id) else ""
+
+    def _remember_channels(self, names, changes, forget):
+        if self._verification or self._record_ready:
+            self._pending_edits.append((names, changes, forget))
+            self._record_status = "checking… · Record will be saved after file check. Keep this file open."
+        elif self._record_id:
+            ok = self.channel_records.update(self._record_id, names, changes, forget=forget)
+            self._record_status = "saving…" if ok is None else self._record_save_status(ok)
+            if ok is False:
+                self.statusBar.showMessage(self.channel_records.warning)
+        elif self._record_status:
+            self._record_status += " · File edits could not be saved."
 
     def edit_channel_units(self):
         if self._busy() or self.visualizer.data is None:
             return
         channels = self._source_channels(self._user_units(), self._local_units)
         dialog = ChannelUnitsDialog(channels, self)
-        if dialog.exec():
-            self.set_channel_calibration(dialog.calibrations())
-        dialog.deleteLater()
+        self._editing_channels = True
+        try:
+            if dialog.exec():
+                if dialog.action == "apply":
+                    self._apply_saved_channels()
+                elif dialog.action == "forget":
+                    self.set_channel_calibration({}, action="forget")
+                else:
+                    self.set_channel_calibration(dialog.calibrations(), names=dialog.name_changes())
+        finally:
+            self._editing_channels = False
+            dialog.deleteLater()
+            self._resolve_channel_record()
 
     def set_channel_units(self, changes):
-        self.set_channel_calibration({k: dict(gain=1, unit=v) for k, v in changes.items()})
+        self.set_channel_calibration({k: dict(gain=1, unit=v) if v else None for k, v in changes.items()})
 
-    def set_channel_calibration(self, changes):
+    def set_channel_calibration(self, changes, *, names=None, action="edit"):
         if self._busy() or self._source_data is None:
             return
         units = self._user_units().copy()
         local = self._local_units.copy()
         before = self._source_channels(units, local)
+        names = dict(names or {})
+        aliases = self._display_names.copy()
+        changes = {k: v for k, v in changes.items() if k in before and not before[k].lock_reason}
+        forget = ()
+        if action == "forget":
+            forget = tuple(set(before) | set(self.data_processor.unloaded_channels))
+            aliases = dict(getattr(self._source_data, "display_names", {}))
+            local.clear()
+        aliases.update(names)
         for name, info in before.items():
             if info.lock_reason or name not in changes:
                 continue
-            if not info.file_only:
+            if not info.file_only and action == "edit":
                 local.pop(name, None)  # A new valid edit replaces a file-local fallback.
-            target = local if info.file_only else units
+            target = local if info.file_only or action == "apply" else units
             change = changes[name]
             if change and change.get("unit"):
                 record = calibration(change.get("gain"), change["unit"])
@@ -1965,7 +2144,7 @@ class FileExplorerApp(QMainWindow):
                                 dict(gain=record["gain"], unit=record["unit"]))
             else:
                 target.pop(name, None)
-        if units == self._user_units() and local == self._local_units:
+        if action == "edit" and not names and not changes:
             return
         after = self._source_channels(units, local)
         records = self._records(after)
@@ -1982,7 +2161,22 @@ class FileExplorerApp(QMainWindow):
 
         def publish(result=None):
             self._local_units = local
+            if action == "edit":
+                self._manual_local.update(changes)
+                self._manual_local.intersection_update(local)
+            else:
+                self._manual_local.difference_update(set(changes) | set(forget))
+            self._display_names = aliases
             self._calibration = records
+            if action == "forget":
+                self._reserved_channels = self._reserved_original_names()
+            if action == "apply" and not self._restore_after_edit:
+                self._record_status = "remembered for this file"
+            else:
+                embedded = getattr(source, "display_names", {})
+                persisted = {k: v or ("" if k in embedded else None) for k, v in names.items()}
+                self._remember_channels(persisted, changes, forget)
+            self._saved_record = {}
             if units != self._user_units():
                 self.config_manager.update_config("channel_units", units)
                 if not self.config_manager.last_save_succeeded:
@@ -2020,7 +2214,7 @@ class FileExplorerApp(QMainWindow):
         return DataContext(self.visualizer.data, self.viz_controls_tab.sampling_rate_input.value(),
                            self.current_file_path, visible=self.visualizer.visible_channels,
                            source=self._source_data, user_units=self._user_units(),
-                           local_units=self._local_units)
+                           local_units=self._local_units, display_names=self._display_names)
 
     def open_curve_fitter(self):
         """打开曲线拟合工具"""

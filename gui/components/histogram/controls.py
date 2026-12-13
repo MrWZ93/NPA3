@@ -339,7 +339,7 @@ class FileChannelControl(QWidget):
     def on_channel_changed(self, channel_name):
         """处理通道变更"""
         if channel_name and channel_name != "Select a channel":
-            self.channel_changed.emit(channel_name)
+            self.channel_changed.emit(self.channel_combo.currentData() or channel_name)
     
     def update_channels(self, channels):
         """更新通道列表"""
@@ -354,10 +354,12 @@ class FileChannelControl(QWidget):
     
     def get_selected_channel(self):
         """获取选择的通道名称"""
-        return self.channel_combo.currentText()
+        return self.channel_combo.currentData() or self.channel_combo.currentText()
     
     def set_selected_channel(self, channel_name):
         """设置选择的通道"""
-        index = self.channel_combo.findText(channel_name)
+        index = self.channel_combo.findData(channel_name)
+        if index < 0:
+            index = self.channel_combo.findText(channel_name)
         if index >= 0:
             self.channel_combo.setCurrentIndex(index)

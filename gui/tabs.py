@@ -373,7 +373,7 @@ class VisualizationControlsTab(QWidget):
             item = QListWidgetItem(info.label(channel) if info else channel)
             item.setData(Qt.ItemDataRole.UserRole, channel)
             if info:
-                item.setToolTip(info.unit_hint)
+                item.setToolTip(f"Original: {channel}\n{info.unit_hint}" if info.display_name else info.unit_hint)
             self.channel_list.addItem(item)
             item.setSelected(channel in selected)  # 必须在加入列表之后设置才生效
         self.channel_list.blockSignals(blocked)
@@ -875,7 +875,8 @@ class ProcessingTab(QWidget):
 
     def _data_channel_names(self):
         """当前数据里的通道名（不含 All Channels 和时间轴通道）"""
-        names = [self.channel_combo.itemText(i) for i in range(self.channel_combo.count())]
+        names = [self.channel_combo.itemData(i) or self.channel_combo.itemText(i)
+                 for i in range(self.channel_combo.count())]
         return [n for n in names
                 if n != "All Channels" and n.split("/")[-1].strip().lower() != "time"]
     
@@ -1167,7 +1168,7 @@ class ProcessingTab(QWidget):
             return self._conductance_parameters(params)
         
         # 添加通道选择参数
-        selected_channel = self.channel_combo.currentText()
+        selected_channel = self.channel_combo.currentData() or self.channel_combo.currentText()
         if selected_channel != "All Channels":
             params["channel"] = selected_channel
         

@@ -4,9 +4,9 @@
 
 **项目名称：** NPA3 - Neural Physics Data Visualization and Analysis Tool  
 **开发者：** MrWZ93<br>
-**当前版本：** `4.0.0rc1`（候选版，期号 `B8.0`，待整合审查和用户真屏验收）<br>
+**当前版本：** `4.0.0`（期号 `B8.0`，2026-12-13 用户验收后定版）<br>
 **项目性质：** 个人持续优化项目  
-**发布状态：** 合入 main 后保留候选标识，用户确认发布后再改为 `4.0.0` 并打标签。见 [发布流程](docs/RELEASE.md)。<br>
+**发布状态：** 已在本地合入 main 并打本地标签 `v4.0.0`；推送、公开范围和是否公开发布待用户逐项确认。见 [发布流程](docs/RELEASE.md)。<br>
 **开发语言：** Python 3.13  
 
 > **B 线（分支 `arch-ux`）说明，2026-12-13。** 本文件下方多为 v3.x 和 NPA4 的历史说明。当前架构、数据流和各模块职责以 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 为准，进度与恢复入口见 [docs/HANDOFF.md](docs/HANDOFF.md) 和 [docs/project/ROADMAP.md](docs/project/ROADMAP.md)，安装与测试命令见 [README.md](README.md)。

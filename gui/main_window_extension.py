@@ -61,8 +61,10 @@ def setup_menu_bar(self):
 
 def show_about(self):
     from PyQt6.QtWidgets import QMessageBox
-    from gui import APP_NAME, APP_VERSION, APP_STAGE
+    from gui import APP_NAME, APP_STAGE
+    info = self.version_info
+    ref = f'v{info.release}' if info.is_release else info.commit or 'unverified'
     QMessageBox.about(self, f'About {APP_NAME}',
-                     f'<h2>{APP_NAME}</h2><p>Version {APP_VERSION} · {APP_STAGE}</p>'
+                     f'<h2>{APP_NAME}</h2><p>Version {info.display} · {ref} · {APP_STAGE}</p>'
                      '<p>Scientific data visualization and analysis for TDMS, HDF5, '
                      'ABF, CSV, and microscopy images.</p>')

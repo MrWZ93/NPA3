@@ -9,7 +9,8 @@ import pytest
 from core.data_processor import FileDataProcessor
 from core.lda_recording import LdaRecording
 from core.processing_chain import replay_saved_h5, run_chain
-from gui import APP_STAGE, APP_VERSION
+from gui import APP_STAGE
+from core.version_info import current_version
 
 
 @pytest.mark.parametrize("is_lda", [False, True], ids=["ordinary", "lda"])
@@ -47,7 +48,7 @@ def test_saved_metadata(tmp_path, write_lda, is_lda):
     # Exact inventory catches new metadata at either level.
     with h5py.File(target, "r") as h:
         attrs = {"source_file", "source_type", "processed_date", "sampling_rate",
-                 "channels", "processing_json", "source_sha256", "npa_version", "npa_stage"}
+                 "channels", "processing_json", "source_sha256", "npa_version", "npa_commit", "npa_stage"}
         if is_lda:
             attrs.update({"signal_order", "npa_schema"})
             assert h.attrs["npa_schema"] == "NPA/LDA-1"
@@ -59,7 +60,8 @@ def test_saved_metadata(tmp_path, write_lda, is_lda):
         assert set(h.attrs) == attrs
         assert h.attrs["source_file"] == source.name
         assert h.attrs["source_sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
-        assert h.attrs["npa_version"] == APP_VERSION
+        assert h.attrs["npa_version"] == current_version().display
+        assert h.attrs["npa_commit"] == (current_version().commit or "")
         assert h.attrs["npa_stage"] == APP_STAGE
         assert json.loads(h.attrs["channels"]) == [k for k in processed if k != "Time"]
         assert json.loads(h.attrs["processing_json"]) == dict(version=1, steps=steps, parent=None)
@@ -252,3 +254,18 @@ def test_h5_non_waveform_metadata_consumes_no_channel_slots(tmp_path):
     assert ok, info
     assert list(data) == ["Signal"]
     np.testing.assert_array_equal(data["Signal"], [0., 0.])
+
+
+@pytest.mark.parametrize("display,commit", [
+    ("4.1.0", "1234567"), ("4.1.0-dev", "abcdef0"), ("4.1.0-dev", None),
+])
+def test_version_attrs_and_legacy_read(monkeypatch, display, commit):
+    from types import SimpleNamespace
+    from core import provenance
+
+    info = SimpleNamespace(display=display, commit=commit)
+    monkeypatch.setattr(provenance, "current_version", lambda: info)
+    attrs = provenance.provenance_attrs("in.csv", ("", None), {}, [], None)
+    assert attrs["npa_version"] == display
+    assert attrs.pop("npa_commit") == (commit or "")
+    assert provenance.read_provenance(attrs)["npa_version"] == display

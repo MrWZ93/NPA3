@@ -40,10 +40,10 @@
 | 含 `(raw)`、`(na)`、带分组的时间通道及 H5 冲突记录 | 重载、直接确认列表外记忆、清除、解决或保留冲突后连续另存两次 | 普通括号可补单位，分组时间通道仍可选。直接确认保留记忆，只有明确清除才移除。未解决冲突保留原证据，已解决按用户选择读回 | [test_b73_review.py](../tests/test_b73_review.py) · `test_non_unit_suffix_can_be_annotated`、`test_unlisted_unit_survives_accept`、`test_grouped_time_remains_available`、`test_conflict_survives_save_until_resolved` |
 | 有效全零记录 | 分别读普通与示波器 CSV、H5、TDMS、模拟 ABF | 保留原零波形，不因振幅为零拒绝文件 | [test_b7_provenance.py](../tests/test_b7_provenance.py) · `test_zero_waveform_is_valid` |
 | 同名通道、两种文件格式 | 在 View 改选择，先不 Apply，再 Apply 并切换格式 | 只有 Apply 改变显示和保存偏好。返回原格式后恢复选择 | [test_b4_navigation.py](../tests/test_b4_navigation.py) · `test_channels_only_applied_and_saved_on_apply` |
-| `main` | 启动后查看状态栏右下角，在 Help → About 核对期号 | 只显示 `NPA v4.0.0`，无警示色。About 显示 `Version 4.0.0 · B8.0` | [test_b1_channel.py](../tests/test_b1_channel.py) · `test_startup_channel_text_color_and_single_detection` |
-| `stable` | 启动后查看状态栏右下角 | 显示 `NPA v4.0.0 · Stable B8.0`，无警示色 | [test_b1_channel.py](../tests/test_b1_channel.py) · `test_startup_channel_text_color_and_single_detection` |
-| 其他已识别分支 | 启动后查看状态栏右下角，再触发状态消息 | 显示 `NPA v4.0.0 · Test B8.0`，使用警示色。分支只在启动时探测一次 | [test_b1_channel.py](../tests/test_b1_channel.py) · `test_startup_channel_text_color_and_single_detection` |
-| 无法识别分支、分离头、无 Git 或无 `.git` | 启动后查看状态栏右下角，在 Help → About 核对期号 | 只显示 `NPA v4.0.0`，无警示色。About 显示 `Version 4.0.0 · B8.0` | [test_b1_channel.py](../tests/test_b1_channel.py) · `test_startup_channel_text_color_and_single_detection`、`test_unpacked_release_ignores_enclosing_repository` |
+| 正式标签与 HEAD 一致，被跟踪文件无改动 | 分别用轻量标签、附注标签和分离头工作树启动，保留未跟踪文件 | 右下角显示 `NPA v4.1.0`，无警示色。Help → About 显示 `Version 4.1.0 · v4.1.0 · B9.0` | [test_version_info.py](../tests/test_version_info.py) · `test_matching_tag_ignores_untracked_files`、`test_detached_worktree` |
+| 无标签、版本不符或标签后新提交 | 在任意分支启动，触发状态消息并查看 About | 警示色 `NPA v4.1.0-dev · 1a2b3c4`，短提交号与 HEAD 一致。About 显示 `Version 4.1.0-dev · 1a2b3c4 · B9.0`，启动只探测一次 | [test_b1_channel.py](../tests/test_b1_channel.py) · `test_startup_channel_text_color_and_single_detection` |
+| 标签上有被跟踪文件改动 | 分别在暂存前后启动 | 警示色 `NPA v4.1.0-dev · 1a2b3c4 · modified` | [test_version_info.py](../tests/test_version_info.py) · `test_modified_tag` |
+| 无 Git、无 `.git` 或探测失败 | 查看右下角与 About | 警示色 `NPA v4.1.0-dev · unverified`，About 中提交号为 `unverified` | [test_version_info.py](../tests/test_version_info.py) · `test_git_failure`、`test_unpacked_release_ignores_enclosing_repository` |
 | 主窗口初始化在建好菜单栏后中断 | 关闭窗口 | 关闭事件被接受，不抛异常。更早阶段中断的情况未覆盖 | [test_main_window_init.py](../tests/test_main_window_init.py) · `test_close_after_menu_setup_interrupted` |
 
 ## 自动覆盖 · 处理、撤销与保存
@@ -104,7 +104,7 @@
 | 真屏、外接鼠标或触控板、Histogram 可见游标 | 在不同缩放比例和窗口尺寸下拖动，Shift 选区、右拖缩放、双击复位 | 不抢焦点、不误移动游标，能复位，标签与手势提示可读 |
 | 两份合成记录、并排打开分析窗口 | 切换文件并检查来源、横幅和 Refresh，调整窗口大小 | 用户能区分当前数据与旧快照，按钮、比较项和图轴不被截断 |
 | 含已知频率信号的 PSD，另有一条 I–V 拟合 | Shift 拖频带，复制 Curve Fit 结果到文本编辑器 | 频带和 RMS 单位可读，粘贴文本与屏幕 G 值及 nS 单位一致 |
-| 目标桌面的候选构建 | 从实际入口启动，查看状态栏右下角和 Help → About，再试载有效记录和坏文件 | 状态栏符合上方对应的分支规则，About 显示 `Version 4.0.0 · B8.0`。错误提示可读，原图仍可操作，退出无残留对话框 |
+| 目标桌面的候选构建 | 从实际入口启动，查看状态栏右下角和 Help → About，再试载有效记录和坏文件 | 状态栏符合上方标签与改动规则，About 的版本、提交或标签和期号均与候选记录一致。错误提示可读，原图仍可操作，退出无残留对话框 |
 
 记录候选提交、系统、显示比例、通过项与偏差。发布前还需执行[发布清单](RELEASE.md)中的真实数据复跑和独立审查。
 

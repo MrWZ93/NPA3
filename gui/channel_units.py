@@ -206,10 +206,18 @@ class ChannelUnitsDialog(QDialog):
         if action == "apply":
             parent = self.parent()
             try:
-                parent._validate_record_names(parent._snapshot_names())
+                parent._validate_record_names(parent._snapshot_names(), applying=True)
             except ValueError as exc:
                 self.error.setText(str(exc))
                 return
+            rejected = parent._rejected_fields()
+            if rejected:
+                buttons = QMessageBox.StandardButton
+                answer = QMessageBox.question(self, "Apply saved record",
+                                              "Apply the disk record and discard these unremembered edits?\n"
+                                              + rejected, buttons.Yes | buttons.No, buttons.No)
+                if answer != buttons.Yes:
+                    return
         self.action = action
         super().accept()
 

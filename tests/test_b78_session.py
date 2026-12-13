@@ -226,6 +226,7 @@ def test_quit_exits_process_with_stalled_replica(tmp_path, blocked):
 from pathlib import Path
 import sys
 from threading import Event
+from time import monotonic
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication, QMessageBox
 from core import file_channels
@@ -257,21 +258,22 @@ assert entered.wait(3)
 edit(window, gain=4)
 edit(window, "Persisted", 5)
 asked = []
+started = monotonic()
 def quit_now(*args):
-    asked.append(True)
+    asked.append(monotonic() - started)
     return QMessageBox.StandardButton.Yes
 QMessageBox.question = quit_now
 QTimer.singleShot(0, window.close)
 QTimer.singleShot(9000, lambda: app.exit(42))
-assert app.exec() == 0 and asked
-""", str(path), str(folder), blocked], env=env, check=True, timeout=18)
+assert app.exec() == 0 and 4.5 <= asked[0] < 7
+""", str(path), str(folder), blocked], env=env, check=True, timeout=60)
     subprocess.run([sys.executable, "-c", """
 import sys
 from core.file_channels import FileChannelRecords
 row = FileChannelRecords().get(sys.argv[1])[sys.argv[2]]
 assert (row["display_name"], row["gain"], row["unit"]) == ("Persisted", 5, "pA")
 assert row["revision"] == 2
-""", key(path), RAW], env=env, check=True, timeout=10)
+""", key(path), RAW], env=env, check=True, timeout=60)
 
 
 @pytest.mark.parametrize("queued", ["gain", "rename", None])

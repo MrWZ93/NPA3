@@ -24,6 +24,8 @@ def window(monkeypatch):
     win._job = None
     for dialog in win.findChildren(QDialog):
         dialog.close()
+    # Discard any unconfirmed test-only edits during fixture cleanup.
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Yes)
     win.close()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()

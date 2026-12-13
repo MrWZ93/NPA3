@@ -9,7 +9,7 @@ from threading import Event, Thread
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
-from core.file_channels import FileChannelRecords, record_names
+from core.file_channels import FileChannelRecords, compose_record, record_names
 
 
 @dataclass(frozen=True)
@@ -106,6 +106,7 @@ def _replica_io(stop, operation, *args):
 
 
 class ChannelRecords(QObject):
+    submitted = pyqtSignal(object)
     finished = pyqtSignal(object)
 
     def __init__(self, parent, folder):
@@ -133,6 +134,11 @@ class ChannelRecords(QObject):
     def pending_files(self):
         return sorted(state.filename for state in self._states.values() if state.pending)
 
+    def pending_descriptions(self):
+        return [f"{state.filename} — {state.pending.describe()}" +
+                (f" (not remembered: {state.error})" if state.error else "")
+                for state in self._states.values() if state.pending]
+
     def finish_locally(self):
         self._stop_sync.set()
 
@@ -140,7 +146,14 @@ class ChannelRecords(QObject):
         return self._states.get(key)
 
     def get(self, key):
-        return self._snapshot.get(key)
+        """Effective preferences, excluding history and revision-only changes."""
+        state = self.state(key)
+        edits = state.pending.values() if state and not state.error else ({}, {}, ())
+        rows = compose_record(self._snapshot.get(key), *edits)
+        return {k: row for k, row in rows.items() if any(v is not None for v in row.values())}
+
+    def queued(self, key):
+        return key in self._queue
 
     def set_folder(self, folder):
         self._queue.append(partial(self._store.set_folder, folder))
@@ -155,6 +168,7 @@ class ChannelRecords(QObject):
         state.pending.edit(names, changes, forget, restore)
         if not state.pending:
             return True
+        self.submitted.emit(key)
         if key not in self._queue:
             self._queue.append(key)
         return self._start_next()
@@ -203,7 +217,7 @@ class ChannelRecords(QObject):
         if key is not None:
             state = self._states[key]
             if conflict and self._store.sync_available:
-                state.known_names = record_names(self.get(key))
+                state.known_names = record_names(self._snapshot.get(key))
             state.conflict = conflict
             state.error = "" if ok else conflict or self.warning or "Record update failed."
             if ok:
@@ -215,8 +229,7 @@ class ChannelRecords(QObject):
                     del self._states[key]
                 elif key not in self._queue:
                     self._queue.append(key)
-        # A superseded attempt must not launch a stale rename dialog.
-        if key not in self._queue:
-            self.finished.emit(key)
+        # Even a superseded request may have merged another file's rows.
+        self.finished.emit(key)
         self._start_next()
         return ok

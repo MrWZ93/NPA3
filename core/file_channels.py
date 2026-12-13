@@ -111,6 +111,23 @@ def _decode(raw):
     return version, files
 
 
+def compose_record(rows, names, calibrations, forget=()):
+    """Return new channel values without mutating the merged rows or their history.
+
+    The caller has already retained only the latest field per group and
+    removed any fields older than a Forget. Keep tombstones for the writer.
+    """
+    result = {name: {k: row[k] for k in _EMPTY} for name, row in rows.items()}
+    for name in forget:
+        result[name] = _EMPTY.copy()
+    for name, alias in names.items():
+        result.setdefault(name, _EMPTY.copy())["display_name"] = alias
+    for name, item in calibrations.items():
+        record = calibration(item["gain"], item["unit"]) if item is not None else {}
+        result.setdefault(name, _EMPTY.copy()).update(gain=record.get("gain"), unit=record.get("unit"))
+    return result
+
+
 def _merge(files, other):
     for key, channels in other.items():
         dest = files.setdefault(key, {})
@@ -293,17 +310,10 @@ class FileChannelRecords:
         def edit(files):
             channels = files.setdefault(key, {})
             now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            composed = compose_record(channels, names, calibrations, forget)
             for name in set(names) | set(calibrations) | set(forget):
                 old = channels.get(name, _EMPTY)
-                values = {k: old[k] for k in _EMPTY}
-                if name in forget:
-                    values = _EMPTY.copy()
-                if name in names:
-                    values["display_name"] = names[name]
-                if name in calibrations:
-                    item = calibrations[name]
-                    record = calibration(item["gain"], item["unit"]) if item is not None else {}
-                    values.update(gain=record.get("gain"), unit=record.get("unit"))
+                values = composed[name]
                 events = [dict(time=now, field=k, old=old[k], new=v, app_version=APP_VERSION)
                           for k, v in values.items() if old[k] != v]
                 if events or restore or (name in forget and (key, name) in self._seen):

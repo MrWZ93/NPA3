@@ -248,7 +248,7 @@ def test_lookup_and_close_files(window, tmp_path, monkeypatch):
 
     def answer(parent, title, message, *args):
         prompts.append(message)
-        return QMessageBox.StandardButton.No
+        return QMessageBox.StandardButton.No if len(prompts) == 1 else QMessageBox.StandardButton.Yes
 
     monkeypatch.setattr(QMessageBox, "question", answer)
     with blocked(window, monkeypatch):
@@ -260,6 +260,7 @@ def test_lookup_and_close_files(window, tmp_path, monkeypatch):
         _wait_until(lambda: bool(prompts), timeout=7)
         assert a.name in prompts[0] and b.name in prompts[0] and c.name not in prompts[0]
     _wait_until(lambda: not window.isVisible())
+    assert len(prompts) == 2 and a.name in prompts[1] and b.name not in prompts[1]
 
 
 def test_retry_reopened_file(window, tmp_path, monkeypatch):

@@ -84,6 +84,7 @@ class SourceVerification:
         self.finished = Event()
         self.result = ("", "verification_failed")
         self.byte_count = None
+        self.verified_stamp = None
 
     def _verify(self):
         self.byte_count = os.path.getsize(self.path)
@@ -104,6 +105,8 @@ class SourceVerification:
             return "", provenance.SOURCE_CHANGED
         if self.cancelled.is_set():
             return "", "discarded"
+        # Capture the reread identity, not a later stat when the GUI receives the digest.
+        self.verified_stamp = reader.event_input.stamp
         # Release the extra waveform arrays before the second full file pass.
         del reader, reread
         result = provenance.confirmed_fingerprint(self.path, None, before, self.cancelled)

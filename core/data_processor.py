@@ -5,6 +5,7 @@
 import logging
 import os
 from contextlib import nullcontext
+from dataclasses import replace
 from itertools import islice
 
 import numpy as np
@@ -14,7 +15,7 @@ from scipy import signal
 from core.data_context import H5Signals
 from core.h5_save import save_error_reason, save_verified_h5
 from core.lda_recording import H5_SCHEMA, SCHEMA, LdaRecording, read_lda_tdms
-from core import provenance
+from core import provenance, result_events
 from core.processing_ops import ProcessingOp
 from core.processing.base import DataProcessorBase
 from core.processing.baseline import BaselineCorrectionProcessor
@@ -57,6 +58,8 @@ class FileDataProcessor:
         self.file_info = {}
         self.file_path = None
         self.source_record = None
+        self.event_input = result_events.Source()
+        self.previous_event = None
         self.source_channels = None
         self._fingerprint = ("", "source_not_loaded")
         self.unloaded_channels = ()
@@ -149,6 +152,9 @@ class FileDataProcessor:
                 reason = "Check the file format and integrity."
             return False, None, {"Error": f"Cannot read {suffix[1:].upper()} file. {reason}"}
 
+        self.event_input = replace(result_events.Source.capture(file_path),
+                                   **getattr(self.current_data, "event_input", {}))
+        self.previous_event = None
         self.source_record = getattr(self.current_data, "provenance", None)
         self.source_channels = getattr(self.current_data, "saved_channels", None)
         self._fingerprint = digest
@@ -295,15 +301,20 @@ class FileDataProcessor:
     def source_sha256(self):
         return self._fingerprint[0]
 
+    @property
+    def event_source(self):
+        return replace(self.event_input, sha256=self.source_sha256 or None, previous_event=self.previous_event)
+
     def save_processed_data(self, data, save_path, *, user_units=None, local_units=None, steps=None,
-                            cancelled_wait=False, calibration=None, display_names=None):
+                            cancelled_wait=False, calibration=None, display_names=None, event_attrs=None):
         """保存处理后的数据为H5格式"""
         try:
             fingerprint = ("", provenance.CANCELLED_WAIT) if cancelled_wait else self._fingerprint
             save_verified_h5(data, save_path, self.file_path, self.file_type, self.sampling_rate,
                              user_units=user_units, local_units=local_units, steps=steps,
                              parent=self.source_record, fingerprint_result=fingerprint, calibration=calibration,
-                             source_channels=self.source_channels, display_names=display_names)
+                             source_channels=self.source_channels, display_names=display_names,
+                             event_attrs=event_attrs)
             return True, "Data saved successfully"
         except Exception as e:
             return False, f"Save error: {save_error_reason(e)}"

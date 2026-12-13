@@ -138,7 +138,7 @@ def verify_replay_arrays(h5, data):
 
 def save_verified_h5(data, destination, source, source_type, sampling_rate, *,
                      user_units, local_units, steps, parent, fingerprint_result, calibration=None,
-                     source_channels=None, display_names=None):
+                     source_channels=None, display_names=None, event_attrs=None):
     with _save_stage("permission_check"):
         destination = Path(os.path.realpath(destination))
         existing = destination.exists()
@@ -159,6 +159,7 @@ def save_verified_h5(data, destination, source, source_type, sampling_rate, *,
             default_mode = stat.S_IMODE(temporary.stat().st_mode)
             temporary.chmod(0o600)
             attrs = {
+                **(event_attrs or {}),
                 **provenance_attrs(source, fingerprint_result, data, steps, parent, calibration),
                 "source_type": source_type,
                 "processed_date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),

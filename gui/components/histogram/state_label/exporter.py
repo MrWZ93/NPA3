@@ -7,6 +7,7 @@ State Label Exporter - 一键导出分析数据与图表模块
 
 from gui.export_tools import export_dataframe_csv
 import os
+from core import result_events
 import time
 import pandas as pd
 
@@ -15,7 +16,8 @@ class StateLabelExporter:
     """State Label 分析数据与图像导出器"""
 
     @staticmethod
-    def export_all(target_dir, time_axis, raw_data, hmm_result, state_params, fig, metadata=None):
+    def export_all(target_dir, time_axis, raw_data, hmm_result, state_params, fig, metadata=None,
+                   *, context=None, channel=None):
         """一键导出全部文件至指定文件夹
         
         Args:
@@ -33,12 +35,21 @@ class StateLabelExporter:
         if not target_dir:
             return {'success': False, 'message': 'Invalid target directory path.'}
             
+        directory = result_events.output(target_dir, directory=True)
+        csv_data_path = os.path.join(target_dir, "raw_and_fitted_data.csv")
+        csv_stats_path = os.path.join(target_dir, "state_statistics.csv")
+        tc_path = os.path.join(target_dir, "transition_counts.csv")
+        tr_path = os.path.join(target_dir, "transition_rates_per_s.csv")
+        summary_path = os.path.join(target_dir, "analysis_summary.txt")
+        png_path = os.path.join(target_dir, "state_label_plot.png")
+        pdf_path = os.path.join(target_dir, "state_label_plot.pdf")
+        targets = {path: result_events.output(path, "summary" if path == summary_path else None)
+                   for path in (csv_data_path, csv_stats_path, tc_path, tr_path, summary_path, png_path, pdf_path)}
         os.makedirs(target_dir, exist_ok=True)
         saved_files = []
         
         try:
             # 1. 导出 CSV 数据文件 (raw_and_fitted_data.csv)
-            csv_data_path = os.path.join(target_dir, "raw_and_fitted_data.csv")
             
             df_dict = {
                 'Time_s': time_axis,
@@ -55,7 +66,6 @@ class StateLabelExporter:
             
             # 2. 导出统计指标 CSV 文件 (state_statistics.csv)
             if hmm_result and 'stats' in hmm_result:
-                csv_stats_path = os.path.join(target_dir, "state_statistics.csv")
                 stats_list = hmm_result['stats']
                 
                 stats_rows = []
@@ -82,17 +92,14 @@ class StateLabelExporter:
                 st_names = [s.get('name', f"State {s['id']+1}") for s in hmm_result.get('stats', [])]
                 if len(st_names) == tc.shape[0]:
                     df_tc = pd.DataFrame(tc, index=st_names, columns=st_names)
-                    tc_path = os.path.join(target_dir, "transition_counts.csv")
                     export_dataframe_csv(tc_path, df_tc)
                     saved_files.append(tc_path)
                     
                     df_tr = pd.DataFrame(tr, index=st_names, columns=st_names)
-                    tr_path = os.path.join(target_dir, "transition_rates_per_s.csv")
                     export_dataframe_csv(tr_path, df_tr, float_format='%.4f')
                     saved_files.append(tr_path)
                 
             # 3. 导出文本摘要报告 (analysis_summary.txt)
-            summary_path = os.path.join(target_dir, "analysis_summary.txt")
             with open(summary_path, 'w', encoding='utf-8') as f:
                 f.write("====================================================\n")
                 f.write("          STATE LABEL HMM ANALYSIS REPORT           \n")
@@ -124,8 +131,6 @@ class StateLabelExporter:
             
             # 4. 导出高分辨率图像与矢量图 (state_label_plot.png & .pdf)
             if fig is not None and hasattr(fig, 'canvas') and fig.canvas is not None:
-                png_path = os.path.join(target_dir, "state_label_plot.png")
-                pdf_path = os.path.join(target_dir, "state_label_plot.pdf")
                 
                 fig.canvas.print_figure(png_path, dpi=300, bbox_inches='tight')
                 fig.canvas.print_figure(pdf_path, bbox_inches='tight')
@@ -134,6 +139,12 @@ class StateLabelExporter:
                 saved_files.append(png_path)
                 saved_files.append(pdf_path)
                 
+            if result_events.enabled():
+                result_events.emit(
+                    "result.state_label_exported", "Export results and plot", lambda: result_events.snapshot(context),
+                    channels=lambda: result_events.channels(context, channel) if context else [],
+                    parameters=lambda: dict(n_states=len(state_params) if state_params is not None else 0, method="hmm"),
+                    outputs=lambda: [directory, *(targets[path] for path in saved_files)])
             return {
                 'success': True,
                 'target_dir': target_dir,

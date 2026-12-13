@@ -11,6 +11,7 @@ import time
 
 import numpy as np
 
+from core import result_events
 from core.analysis import corrections, lda_file, matching, records, review, trace_tools
 from core.analysis.corrections import EditError
 from core.analysis.exchange import ActorNotAllowed, PackageError, import_package
@@ -644,7 +645,12 @@ class Service:
 
     def save_version(self, run_id, name, note="", actor_kind="user", actor_name="user"):
         self._user(actor_kind)
-        return self._edit(self.library.save_version, run_id, name, note, actor_name)
+        result = self._edit(self.library.save_version, run_id, name, note, actor_name)
+        if result_events.enabled():
+            result_events.emit("result.workbench_version_saved", "Save version",
+                               lambda: result_events.run_source(self.library, run_id), outputs=[],
+                               parameters=dict(run_id=run_id, version_name=name.strip()))
+        return result
 
     def unconfirm_run(self, run_id, actor_kind="user", actor_name="user"):
         self._user(actor_kind)
@@ -661,10 +667,15 @@ class Service:
     def export_records(self, folder, path, actor_kind="user", actor_name="user"):
         """Write the records of the recordings below `folder` to the JSON file `path`. Returns counts."""
         self._user(actor_kind)
+        target = result_events.output(path)
         try:
-            return records.write_records(self.library, folder, path)
+            counts = records.write_records(self.library, folder, path)
         except OSError as error:
             raise invalid(f"Cannot write the file: {error}") from None
+
+        result_events.emit("result.workbench_records_exported", "Export records",
+                           lambda: result_events.records_source(path, counts), outputs=[target])
+        return counts
 
     def import_records(self, path, actor_kind="user", actor_name="user"):
         """Read an exported records file into the library; what is already there is skipped. Returns counts."""

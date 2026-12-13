@@ -9,6 +9,7 @@ import logging
 from gui.export_tools import (open_csv, csv_writer, choose_export_directory,
                               copy_pixmap_to_clipboard)
 import os
+from core import result_events
 import io
 import numpy as np
 from datetime import datetime
@@ -161,6 +162,25 @@ class IntegratedDataExporter:
             progress.close()
             
             if exported_files:
+                if result_events.enabled():
+                    files = {metadata_file: "metadata", hist_stats_file: "stats", fits_file: "fit",
+                             raw_data_file: "raw", main_image_file: "main_view", hist_image_file: "histogram_view"}
+                    # Exclusive mkdir above guarantees that every target was new.
+                    outputs = [result_events.output(folder_path, directory=True, existed=False)]
+                    outputs.extend(result_events.output(path, role, existed=False) for path, role in files.items()
+                                   if os.path.basename(path) in exported_files)
+                    channel = self.dialog.data_manager.selected_channel
+
+                    def settings():
+                        control = self.dialog.histogram_control
+                        return dict(channel=channel, bins=control.get_bins(),
+                                    log_scale=control.log_y_check.isChecked(), kde=control.kde_check.isChecked())
+
+                    result_events.emit(
+                        "result.histogram_exported", "Export histogram data",
+                        lambda: result_events.snapshot(self.dialog.context),
+                        outputs=outputs, complete=len(exported_files) == len(files),
+                        channels=lambda: result_events.channels(self.dialog.context, channel), parameters=settings)
                 file_list = "\n".join([f"  - {f}" for f in exported_files])
                 return True, f"Successfully exported {len(exported_files)} files to folder:\n{folder_path}\n\nFiles:\n{file_list}"
             else:

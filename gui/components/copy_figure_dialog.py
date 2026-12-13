@@ -5,6 +5,7 @@
 """
 
 import os
+from core import result_events
 
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer
@@ -217,6 +218,8 @@ class CopyFigureDialog(QDialog):
         self.resize(1120, 720)
 
         self._slices = list(slices)
+        self._event_source = (parent.data_processor.event_source if hasattr(parent, "data_processor")
+                              else result_events.Source())
         self._initial_config = FigureExportConfig.from_dict(config.to_dict())
         self._channel_editors: dict[str, ChannelUnitEditor] = {}
         self._preview_pixmap: QPixmap | None = None
@@ -645,10 +648,16 @@ class CopyFigureDialog(QDialog):
             else:
                 path += ".png"
 
+        target = result_events.output(path)
+        if target["format"] not in {"png", "svg", "pdf"}:
+            target["format"] = "png"
         try:
             save_figure_to_file(fig, path, cfg.dpi)
         except Exception as exc:
             QMessageBox.warning(self, "Export Error", f"Failed to save figure:\n{exc}")
+        else:
+            result_events.emit("result.figure_exported", "Export file", self._event_source, outputs=[target],
+                               parameters=lambda: dict(preset=self.preset_combo.currentText(), dpi=cfg.dpi))
 
     def save_settings(self) -> None:
         self.config_saved = True

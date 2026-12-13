@@ -11,6 +11,7 @@ Nanopipette IV-Curve Fitter (v3.4 单窗口版)
 
 from gui.export_tools import choose_export_directory, export_array_csv, copy_text_to_clipboard
 import os
+from core import result_events
 from typing import Callable, NamedTuple
 import numpy as np
 from scipy import optimize
@@ -951,6 +952,7 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
             idx += 1
         G_nS = self._last_fit_data["popt"][0]
         curve = {"name": f"{base_name}_{idx}",
+                 "event_source": result_events.snapshot(self.context),
                  "text": self._last_result_text,
                  "data": dict(self._last_fit_data)}
         self._pinned_curves.append(curve)
@@ -981,11 +983,13 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
             return
 
         exported = 0
-        for item in selected_items:
-            curve = item.data(Qt.ItemDataRole.UserRole)
+        curves = [item.data(Qt.ItemDataRole.UserRole) for item in selected_items]
+        targets = [result_events.output(os.path.join(folder, curve["name"] + ".csv")) for curve in curves]
+        saved = []
+        for index, (curve, target) in enumerate(zip(curves, targets), 1):
             name = curve["name"]
             data = curve["data"]
-            fname = os.path.join(folder, f"{name}.csv")
+            fname = target["path"]
             try:
                 # 按表头标注的单位导出（内部以 V / nA 存储）
                 arr = np.column_stack((data["v_fit"] / data["v_scale"],
@@ -993,7 +997,17 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
                 header = f"Voltage ({data['v_unit']}),Current ({data['i_unit']})"
                 export_array_csv(fname, arr, header=header)
                 exported += 1
+                saved.append((index, curve, target))
             except Exception as e:
                 QMessageBox.warning(self, "Export Error", f"Failed to export {name}:\n{e}")
 
+        reported = set()
+        for index, curve, target in saved:
+            path = os.path.normcase(os.path.realpath(target["path"]))
+            if path in reported:
+                target["overwrote"] = False
+            reported.add(path)
+            result_events.emit("result.fit_exported", "Export CSV", curve.get("event_source") or result_events.Source(),
+                               outputs=[target], complete=len(saved) == len(curves),
+                               parameters=dict(curve=curve["name"], curve_index=index, model="linear"))
         QMessageBox.information(self, "Export Complete", f"Exported {exported} curves to {folder}")

@@ -1083,7 +1083,8 @@ class Session:
             for name in row:
                 if name not in names:
                     names.append(name)
-        with open(path, "w", newline="", encoding="utf-8") as handle:
+        from core.result_events import workbench_csv
+        with workbench_csv(self, layer, path), open(path, "w", newline="", encoding="utf-8") as handle:
             handle.write(f"# dataset: {self.dataset.fingerprint}\n# run: {layer.run_title} ({layer.run_id})\n"
                          f"# layer: {layer.name} ({layer.id}), kind {layer.kind}\n"
                          f"# sample_rate_hz: {self.sample_rate}\n")

@@ -6,6 +6,7 @@
 
 ## 4.1.0（开发中）
 
+- 新增 [外部程序集成](README.md#外部程序集成) `npa-results/1`。支持能力探测、临时起始目录、标题和可选事件目录。主窗口、Histogram、State Label、PSD、Curve Fit、图形导出及 Spikes 工作台可登记操作结果。H5 保存事件 ID 和跨代来源信息。经典 Spikes 暂不登记。
 - 状态栏仅在当前提交与正式标签一致且被跟踪文件无改动时显示正式版号。开发版以警示色显示 `-dev` 和短提交号，有改动时追加 `modified`，无法核实时显示 `unverified`。Help → About 同步显示版本来源与期号。
 - H5 根属性 `npa_version` 记录界面版本，新增 `npa_commit` 记录短提交号。新增发布检查脚本，核对版本号、更新日志和标签。
 

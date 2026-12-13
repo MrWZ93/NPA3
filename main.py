@@ -4,17 +4,56 @@
 主应用入口文件
 """
 
+import argparse
 import logging
+import os
+from core import result_events
 import sys
 import signal
 from PyQt6.QtWidgets import QApplication, QSplashScreen, QMessageBox
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPixmap
 from gui.main_window import FileExplorerApp
 from gui.styles import app_style, light_palette, StyleHelper
 from gui.error_guard import install_error_guard
 
 logger = logging.getLogger(__name__)
+
+
+def launch_options(argv):
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--start-dir", default=os.getenv("NPA_START_DIR"))
+    parser.add_argument("--title", default=os.getenv("NPA_WINDOW_TITLE", ""))
+    parser.add_argument("--event-dir", default=os.getenv("NPA_EVENT_DIR"))
+    return parser.parse_known_args(argv)
+
+
+class IntegrationWarnings(QObject):
+    # Service calls may originate outside the GUI thread.
+    warning = pyqtSignal(str)
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.warning.connect(self.show_warning)
+
+    def show_warning(self, text):
+        box = QMessageBox(QMessageBox.Icon.Warning, "NPA", text, parent=self.parent())
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.setWindowModality(Qt.WindowModality.NonModal)
+        box.show()
+
+
+def create_window(options):
+    folder = options.start_dir
+    if folder and not (os.path.isabs(folder) and os.path.isdir(folder)
+                       and os.access(folder, os.R_OK | os.X_OK)):
+        folder = None
+    window = FileExplorerApp(start_dir=folder, title=options.title)
+    warnings = IntegrationWarnings(window)
+    if options.start_dir and not folder:
+        warnings.warning.emit("Cannot open the start directory. Using the default folder.")
+    result_events.start(options.event_dir, folder, options.title, warnings.warning.emit)
+    return window
 
 
 def check_dependencies():
@@ -52,6 +91,8 @@ if __name__ == "__main__":
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     
     # 创建应用程序
+    options, remaining = launch_options(sys.argv[1:])
+    sys.argv[1:] = remaining
     app = QApplication(sys.argv)
     app.setStyle("Fusion")  # 使用Fusion样式，它在所有平台上看起来都很现代
     # 固定浅色调色板：不随 macOS 深色模式变化（否则未被样式表覆盖的部分会变成黑底）
@@ -87,7 +128,8 @@ if __name__ == "__main__":
         )
     
     # 显示主窗口
-    window = FileExplorerApp()
+    window = create_window(options)
+    app.aboutToQuit.connect(result_events.stop)
     
     # 等待一小段时间后关闭闪屏
     QTimer.singleShot(1500, splash.close)

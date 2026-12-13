@@ -29,6 +29,7 @@ from gui.background_job import BackgroundJob
 
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
+from core import result_events
 from core.processing_ops import ProcessingOp
 from core.calibration import (apply_calibration, calibration, rebind_conductance,
                               uses_legacy_voltage_gain, validate_conductance)
@@ -282,8 +283,10 @@ class FileExplorerApp(QMainWindow):
         elif not self._exit_approved:
             self._record_close_timer.start(5000)
 
-    def __init__(self):
+    def __init__(self, *, start_dir=None, title=""):
         super(FileExplorerApp, self).__init__()
+        self._start_dir = start_dir
+        self._title_suffix = f" · {title}" if title else ""
         self._window_configured = False
         self._panels_assembled = False
         self._view_settings_restored = False
@@ -468,10 +471,10 @@ class FileExplorerApp(QMainWindow):
         self.navigation_history = {}  # {parent_path: last_selected_child_path}
         
         # 设置初始文件夹路径
-        self.current_folder = self.get_initial_folder()
+        self.current_folder = self._start_dir or self.get_initial_folder()
         self.folder_path.setText(self.current_folder)
         # 加载当前文件夹内容
-        self.load_folder_contents(self.current_folder)
+        self.load_folder_contents(self.current_folder, remember=not self._start_dir)
         
         self.left_layout.addLayout(files_header)
         self.left_layout.addWidget(self.folder_path)
@@ -687,7 +690,7 @@ class FileExplorerApp(QMainWindow):
         self._update_file_summary()
         path = self.current_file_path
         name = os.path.basename(path) if path else None
-        self.setWindowTitle(f"NPA - {name}" if name else "NPA")
+        self.setWindowTitle((f"NPA - {name}" if name else "NPA") + self._title_suffix)
         if not path and self.visualizer.data is None:
             self.center_stack.setCurrentWidget(self.empty_state)
         label = ('Spikes Detector' if not path else
@@ -1097,7 +1100,7 @@ class FileExplorerApp(QMainWindow):
         # 将工具栏添加到主布局
         self.central_layout.addWidget(toolbar_widget)
     
-    def load_folder_contents(self, folder_path, highlight_path=None):
+    def load_folder_contents(self, folder_path, highlight_path=None, *, remember=True):
         """加载文件夹内容到列表小部件
         
         Args:
@@ -1157,7 +1160,8 @@ class FileExplorerApp(QMainWindow):
                 if highlight_path and file_path == highlight_path:
                     self.file_list.setCurrentItem(list_item)
 
-            self.config_manager.add_recent_folder(os.path.abspath(folder_path))
+            if remember:
+                self.config_manager.add_recent_folder(os.path.abspath(folder_path))
             self._refresh_recent_folders()
         except Exception as e:
             QMessageBox.warning(self, "Error", f"Failed to load folder contents: {str(e)}")
@@ -1406,6 +1410,7 @@ class FileExplorerApp(QMainWindow):
         if check.owner is self.data_processor and check.source is self._source_data:
             check.owner._fingerprint = check.result
             if check.owner.source_sha256 and check.byte_count is not None:
+                result_events.register_verified(check.verified_stamp, check.owner.source_sha256)
                 self._record_id = file_id(check.byte_count, check.owner.source_sha256)
                 self._record_ready = True
                 self._resolve_channel_record()
@@ -1505,6 +1510,8 @@ class FileExplorerApp(QMainWindow):
         self.statusBar.showMessage(
             f"Loaded image: {os.path.basename(file_path)} ({image_data.width}×{image_data.height})")
         self._update_data_ui(data_replaced=True)
+        result_events.emit("data.loaded", "Load file", result_events.Source.capture(file_path),
+                           file_type=os.path.splitext(file_path)[1][1:].lower(), channels=[], sampling_rate=None)
 
     def _load_timeseries_file(self, file_path, is_processed=False, *, local_units=None):
         """True means accepted; load_finished reports completion on the GUI thread."""
@@ -1606,6 +1613,11 @@ class FileExplorerApp(QMainWindow):
             self.notes_tab.load_file_note(file_path)
         self.statusBar.showMessage(f"Loaded file: {os.path.basename(file_path)}")
         self._update_data_ui(data_replaced=True)
+        if result_events.enabled():
+            self.data_processor.previous_event = result_events.emit(
+                "data.loaded", "Load file", self.data_processor.event_source,
+                file_type=os.path.splitext(file_path)[1][1:].lower(), sampling_rate=float(sampling_rate),
+                channels=lambda: result_events.channels(self.analysis_context()))
         if skipped:
             QMessageBox.warning(
                 self, "Channel Calibration",
@@ -1665,10 +1677,10 @@ class FileExplorerApp(QMainWindow):
             return False
         steps = self.processing_steps.copy()
         steps.pop(index)
-        return self._replay(steps)
+        return self._replay(steps, reverting=True)
 
     def clear_processing_steps(self):
-        return self._replay([]) if self.processing_steps else False
+        return self._replay([], reverting=True) if self.processing_steps else False
 
     def _presets(self):
         presets = self.config_manager.config.get("process_presets", {})
@@ -1763,7 +1775,7 @@ class FileExplorerApp(QMainWindow):
         step = {"operation": operation, "params": params}
         return self._replay([*self.processing_steps, step], preview)
 
-    def _replay(self, steps, preview=False):
+    def _replay(self, steps, preview=False, *, reverting=False):
         if self._busy():
             return False
         current = self.data_processor.current_data
@@ -1811,6 +1823,20 @@ class FileExplorerApp(QMainWindow):
                 self._source_data = self._calibrated_source = source
             self._session_revision += 1
             self._apply_processed_result(steps, data, message)
+            if result_events.enabled():
+                processor = self.data_processor
+                if reverting or not steps:
+                    event_id = result_events.emit("data.reverted", "Undo processing step",
+                                                  processor.event_source,
+                                                  chain=lambda: result_events.chain(steps))
+                else:
+                    last = steps[-1]
+                    label = next(name for name, op in self.processing_tab.operation_mappings.items()
+                                 if op == steps[-1]["operation"])
+                    event_id = result_events.emit("data.processed", label, processor.event_source,
+                                                  operation=last["operation"].value, parameters=last["params"],
+                                                  chain=lambda: result_events.chain(steps))
+                processor.previous_event = event_id
             return True
 
         kind = "preview" if preview else "process"
@@ -1909,7 +1935,8 @@ class FileExplorerApp(QMainWindow):
         # The H5 loader recorded skipped channels before applying the View limit.
         skipped = self.data_processor.unloaded_channels
         warn_loss = False
-        if os.path.exists(save_path):
+        target = result_events.output(save_path)
+        if target["overwrote"]:
             prompt = f'"{filename}.h5" already exists in the selected folder.\nOverwrite it?'
             source = self.current_file_path
             warn_loss = bool(skipped and source and os.path.exists(source) and os.path.samefile(source, save_path))
@@ -1936,12 +1963,19 @@ class FileExplorerApp(QMainWindow):
         # Update processor sampling rate with current UI value
         self.data_processor.sampling_rate = self.viz_controls_tab.sampling_rate_input.value()
 
+        source = processor.event_source
+        attrs = result_events.h5_attributes(source)
         success, message = self.data_processor.save_processed_data(
             self.processed_data, save_path, user_units=self._user_units(),
             local_units=self._local_units, steps=self.processing_steps, cancelled_wait=not waited,
-            calibration=self._calibration, display_names=self._display_names)
+            calibration=self._calibration, display_names=self._display_names, event_attrs=attrs)
 
         if success:
+            if result_events.enabled():
+                result_events.emit("result.h5_saved", "Save results", source, event_id=attrs["npa_event_id"],
+                                   chain=lambda: result_events.chain(self.processing_steps), outputs=[target],
+                                   sampling_rate=float(processor.sampling_rate),
+                                   channels=lambda: result_events.channels(self.analysis_context()))
             if warn_loss:
                 self.data_processor.unloaded_channels = ()
             # 添加到处理后文件列表
@@ -2549,6 +2583,7 @@ class FileExplorerApp(QMainWindow):
     def analysis_context(self):
         return DataContext(self.visualizer.data, self.viz_controls_tab.sampling_rate_input.value(),
                            self.current_file_path, visible=self.visualizer.visible_channels,
+                           event_source=self.data_processor.event_source,
                            source=self._source_data, user_units=self._user_units(),
                            local_units=self._local_units, display_names=self._display_names)
 

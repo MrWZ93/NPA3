@@ -1,0 +1,2 @@
+{"schema":"npa-results/1","id":"74d32d78ce754f8ea200e04a7a1e968f","session_id":"b1a1c118d174437ab47f8ecd6740b15f","seq":1,"time":"2026-12-23T08:00:00.000000-05:00","type":"session.started","module":"session","label":"Session started","npa":{"version":"4.1.0","stage":"B9.0","commit":"0123abc"},"start_dir":"/data/Experiment-A","title":"Experiment-A"}
+{"schema":"npa-results/1","id":"1b9c9fc451c9416c8cc08f9a4043

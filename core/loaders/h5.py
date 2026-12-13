@@ -11,6 +11,7 @@ from core.data_context import FileUnit, H5Signals, normalize_unit, unit_from_cha
 from core.file_channels import validate_names
 from core.lda_recording import H5_SCHEMA, LdaRecording
 from core.provenance import read_provenance
+from core.result_events import h5_input
 from .common import _is_time_channel, _LoadError
 
 logger = logging.getLogger(__name__)
@@ -95,6 +96,7 @@ def _load_h5(self, file_path, max_data_channels=None, *, stream=None, legacy_pre
             recording, total = LdaRecording.from_h5(h5file, max_data_channels, unloaded=unloaded)
             _read_display_names(h5file, recording, unloaded, self.file_info)
             recording.provenance = provenance
+            recording.event_input = h5_input(h5file.attrs)
             self.replace_data(recording)
             self.file_info.update({"Schema": H5_SCHEMA, "Channels": total,
                                    "XE observations": len(self.current_data.elapsed)})
@@ -103,6 +105,7 @@ def _load_h5(self, file_path, max_data_channels=None, *, stream=None, legacy_pre
         # 加载主要数据集
         self.replace_data(H5Signals())
         self.current_data.provenance = provenance
+        self.current_data.event_input = h5_input(h5file.attrs)
         order = None
         if not legacy_prefix and "npa_version" in h5file.attrs:
             order = _saved_order(h5file, warn=self.warn_invalid_h5_order)

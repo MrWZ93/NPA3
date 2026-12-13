@@ -6,6 +6,7 @@ import re
 import numpy as np
 
 from core.calibration import calibration
+from core.result_events import Source
 from core.lda_recording import LdaRecording
 from core.units import normalize_unit, unit_quantity
 
@@ -172,6 +173,7 @@ class DataContext:
     user_units: InitVar[dict | None] = None
     local_units: InitVar[dict | None] = None
     display_names: InitVar[dict | None] = None
+    event_source: Source | None = None
     channels: dict[str, ChannelInfo] = field(init=False)
     array_shape: tuple | None = field(init=False)
     visible_names: tuple[str, ...] = field(init=False)

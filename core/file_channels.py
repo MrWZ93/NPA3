@@ -151,7 +151,8 @@ def _write(path, raw, output):
 class FileChannelRecords:
     """Read both copies at startup and before each edit. Never create a missing mount."""
 
-    def __init__(self, sync_folder=""):
+    def __init__(self, sync_folder="", *, sync_io=None):
+        self._sync_io = sync_io
         self.path = Path(os.environ.get("NPA_RECORDS_DIR") or _DEFAULT) / _FILENAME
         self._corrupt = set()
         self._seen = {}
@@ -160,6 +161,24 @@ class FileChannelRecords:
     def set_folder(self, sync_folder):
         self.sync = Path(sync_folder) / _FILENAME if isinstance(sync_folder, str) and sync_folder else None
         self._refresh()
+
+    def _io(self, operation, path, *args):
+        # Only replica I/O can be abandoned. Validation, merging and the
+        # atomic local replace stay in the serial record worker.
+        if path != self.path and self._sync_io:
+            return self._sync_io(operation, path, *args)
+        return operation(path, *args)
+
+    @staticmethod
+    def _read(path, local):
+        if local:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        elif not path.parent.is_dir():
+            raise OSError("Sync directory unavailable")
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:
+            return None
 
     def _refresh(self, edit=None, edited_key=None, originals=(), embedded=None):
         self.files = {}
@@ -171,20 +190,15 @@ class FileChannelRecords:
             if not path:
                 continue
             try:
-                if path == self.path:
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                elif not path.parent.is_dir():
-                    raise FileNotFoundError
-                try:
-                    raw = path.read_bytes()
-                except FileNotFoundError:
+                raw = self._io(self._read, path, path == self.path)
+                if raw is None:
                     copies[path] = None
                     continue
                 try:
                     version, files = _decode(raw)
                 except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
                     if path not in self._corrupt:
-                        shutil.copyfile(path, f"{path}.corrupt-{_stamp()}.bak")
+                        self._io(shutil.copyfile, path, f"{path}.corrupt-{_stamp()}.bak")
                         self._corrupt.add(path)
                     self.warning = "Corrupt channel records. Backup created, original left untouched."
                     continue
@@ -245,7 +259,7 @@ class FileChannelRecords:
             encoded = (json.dumps(dict(schema_version=1, files=output), ensure_ascii=False,
                                   indent=2, sort_keys=True) + "\n").encode()
             try:
-                _write(path, raw, encoded)
+                self._io(_write, path, raw, encoded)
             except OSError:
                 self._unavailable(path)
                 if path == self.path:

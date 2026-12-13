@@ -42,38 +42,37 @@ def test_back_to_back_edits(window, tmp_path, monkeypatch, cloud, conflict):
 
         monkeypatch.setattr(store, "update", delayed)
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))
-    window.processing_tab.filename_input.setText("result")
-    output = tmp_path / "result.h5"
-    gain = {RAW: dict(gain=5, unit="pA")}
     try:
         window.set_channel_calibration({}, names={RAW: "Sensor"})
-        window.set_channel_calibration(gain)
-        message = window.statusBar.currentMessage()
-        if cloud:
-            window.save_processed_data()
+        window.set_channel_calibration({RAW: dict(gain=5, unit="pA")})
+        ctx = window.analysis_context()
+        assert ctx.channels[RAW].display_name == "Sensor" and ctx.data[RAW][0] == 1
+        window.processing_tab.filename_input.setText("during")
+        window.save_processed_data()
+        with h5py.File(tmp_path / "during.h5") as h:
+            assert h[RAW].attrs["display_name"] == "Sensor" and h[RAW][0] == 1
     finally:
         release.set()
         wait_sync(window)
 
+    row = FileChannelRecords().get(key(path))[RAW]
+    assert row["display_name"] == ("Current" if conflict else "Sensor")
+    assert row["gain"] == 5
+    assert not window.analysis_context().channels["Voltage"].display_name
     if conflict:
-        info = window.analysis_context().channels[RAW]
-        assert info.display_name == "Current" and info.gain == 10
         assert window._name_error and window._editing_channels
         dialog = window._channel_dialog
         assert dialog.names[RAW].text() == "Sensor" and dialog.error.text()
         dialog.reject()
-    if cloud:
-        assert "try again" in message.lower()
-        assert not output.exists()
-        window.set_channel_calibration(gain)
-        wait_sync(window)
-    row = FileChannelRecords().get(key(path))[RAW]
-    assert row["display_name"] == ("Current" if conflict else "Sensor")
-    assert row["gain"] == 5 and window.analysis_context().data[RAW][0] == 1
+        window.statusBar.showMessage("Other activity")
+        assert "Not remembered for this file" in window.statusBar.currentMessage()
     window.processing_tab.filename_input.setText("result")
     window.save_processed_data()
-    with h5py.File(output) as saved:
-        assert saved[RAW].attrs["display_name"] == row["display_name"]
+    with h5py.File(tmp_path / "result.h5") as saved:
+        assert saved[RAW].attrs["display_name"] == "Sensor"
+        assert "display_name" not in saved["Voltage"].attrs
+    assert "File saved" in window.statusBar.currentMessage()
+    assert ("Not remembered for this file" in window.statusBar.currentMessage()) == conflict
 
 
 def test_rejected_combined_edit(window, tmp_path, monkeypatch):
@@ -90,8 +89,8 @@ def test_rejected_combined_edit(window, tmp_path, monkeypatch):
     window.set_channel_calibration({RAW: dict(gain=4, unit="pA")}, names={RAW: "Sensor"})
     wait_sync(window)
     dlg = window._channel_dialog
-    assert window.analysis_context().data[RAW][0] == 2
-    assert window.analysis_context().channels[RAW].unit == "nA"
+    assert window.analysis_context().data[RAW][0] == .8
+    assert window.analysis_context().channels[RAW].unit == "pA"
     assert dlg.names[RAW].text() == "Sensor" and float(dlg.gains[RAW].text()) == 4
     dlg.names[RAW].setText("Probe")
     dlg.accept()

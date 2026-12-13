@@ -1001,7 +1001,12 @@ class SimpleFitterDialog(AnalysisSourceTitle, QDialog):
             except Exception as e:
                 QMessageBox.warning(self, "Export Error", f"Failed to export {name}:\n{e}")
 
+        reported = set()
         for index, curve, target in saved:
+            path = os.path.normcase(os.path.realpath(target["path"]))
+            if path in reported:
+                target["overwrote"] = False
+            reported.add(path)
             result_events.emit("result.fit_exported", "Export CSV", curve.get("event_source") or result_events.Source(),
                                outputs=[target], complete=len(saved) == len(curves),
                                parameters=dict(curve=curve["name"], curve_index=index, model="linear"))

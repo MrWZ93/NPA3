@@ -474,7 +474,7 @@ class FileExplorerApp(QMainWindow):
         self.current_folder = self._start_dir or self.get_initial_folder()
         self.folder_path.setText(self.current_folder)
         # 加载当前文件夹内容
-        self.load_folder_contents(self.current_folder)
+        self.load_folder_contents(self.current_folder, remember=not self._start_dir)
         
         self.left_layout.addLayout(files_header)
         self.left_layout.addWidget(self.folder_path)
@@ -1100,7 +1100,7 @@ class FileExplorerApp(QMainWindow):
         # 将工具栏添加到主布局
         self.central_layout.addWidget(toolbar_widget)
     
-    def load_folder_contents(self, folder_path, highlight_path=None):
+    def load_folder_contents(self, folder_path, highlight_path=None, *, remember=True):
         """加载文件夹内容到列表小部件
         
         Args:
@@ -1160,7 +1160,8 @@ class FileExplorerApp(QMainWindow):
                 if highlight_path and file_path == highlight_path:
                     self.file_list.setCurrentItem(list_item)
 
-            self.config_manager.add_recent_folder(os.path.abspath(folder_path))
+            if remember:
+                self.config_manager.add_recent_folder(os.path.abspath(folder_path))
             self._refresh_recent_folders()
         except Exception as e:
             QMessageBox.warning(self, "Error", f"Failed to load folder contents: {str(e)}")
@@ -1409,6 +1410,7 @@ class FileExplorerApp(QMainWindow):
         if check.owner is self.data_processor and check.source is self._source_data:
             check.owner._fingerprint = check.result
             if check.owner.source_sha256 and check.byte_count is not None:
+                result_events.register_verified(check.verified_stamp, check.owner.source_sha256)
                 self._record_id = file_id(check.byte_count, check.owner.source_sha256)
                 self._record_ready = True
                 self._resolve_channel_record()

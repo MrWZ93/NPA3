@@ -2,6 +2,7 @@
 from datetime import datetime
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -19,6 +20,7 @@ from core import APP_STAGE
 from core.data_context import DataContext
 from core.version_info import current_version
 from core.processing_ops import ProcessingOp
+from tests.test_b74_provenance import _open_while_verifying, _wait_until, slow_hash
 from tests.test_b76_calibration import verified_load
 from tests.test_process_ui import recording
 from tests.test_spikes_session import session
@@ -223,7 +225,14 @@ def test_first_step(window, tmp_path, monkeypatch, wait_for_background, session,
         assert event["parameters"]["time_range_s"] == [0., 1.]
     assert event["outputs"][1]["role"] == "metadata" and event["outputs"][1]["path"].endswith("_metadata.json")
 
-    export_curves(w, tmp_path, monkeypatch, ctx)
+    fit = pinned_curves(w, tmp_path, monkeypatch, ctx)
+    for prior in (False, True):
+        assert (tmp_path / "shared.csv").exists() is prior
+        fit._export_data()
+        pair = read(tmp_path)[-2:]
+        assert [e["source_rel"] for e in pair] == ["first.h5", "raw.h5"]
+        assert [e["parameters"]["curve_index"] for e in pair] == [1, 2]
+        assert [e["outputs"][0]["overwrote"] for e in pair] == [prior, False]
     outside = tmp_path.parent / (tmp_path.name + "-figure.svg")
     monkeypatch.setattr("gui.components.copy_figure_dialog.choose_export_file", lambda *a: (str(outside), ""))
     figure = CopyFigureDialog([ChannelViewSlice("Current", x, x, (0., 1.), (0., 1.), 0.)], FigureExportConfig(), w)
@@ -251,7 +260,7 @@ def test_first_step(window, tmp_path, monkeypatch, wait_for_background, session,
     assert_contract(rows, tmp_path)
 
 
-def export_curves(w, root, monkeypatch, ctx):
+def pinned_curves(w, root, monkeypatch, ctx):
     from gui.components.fitter_dialog.simple_fitter import SimpleFitterDialog
 
     fit = SimpleFitterDialog(w)
@@ -268,12 +277,17 @@ def export_curves(w, root, monkeypatch, ctx):
         item.setData(Qt.ItemDataRole.UserRole, curve)
         item.setSelected(True)
     monkeypatch.setattr("gui.components.fitter_dialog.simple_fitter.choose_export_directory", lambda *a: str(root))
-    for prior in (False, True):
-        fit._export_data()
-        pair = read(root)[-2:]
-        assert [e["source_rel"] for e in pair] == ["first.h5", "raw.h5"]
-        assert [e["parameters"]["curve_index"] for e in pair] == [1, 2]
-        assert [e["outputs"][0]["overwrote"] for e in pair] == [prior, prior]
+    return fit
+
+
+def test_fit_shared_new_target(window, tmp_path, monkeypatch):
+    ctx = verified_load(window, recording(tmp_path / "first.h5"))
+    fit = pinned_curves(window, tmp_path, monkeypatch, ctx)
+    assert not (tmp_path / "shared.csv").exists()
+    fit._export_data()
+    pair = read(tmp_path)[-2:]
+    assert [e["outputs"][0]["rel"] for e in pair] == ["shared.csv", "shared.csv"]
+    assert [e["outputs"][0]["overwrote"] for e in pair] == [False, False]
 
 
 def test_retry_and_gap(window, tmp_path, wait_for_background):
@@ -435,3 +449,166 @@ def test_registration_metadata_failure_is_not_save_failure(window, tmp_path, mon
     assert UUID(saved).version == 4 and origin["name"] == "input.h5"
     assert read(tmp_path)[-1]["type"] == "data.loaded"
     assert target.name in window.processed_files_widget.file_paths
+
+
+def test_start_dir_not_in_recents_until_browsed(tmp_path, monkeypatch):
+    from core import result_events
+    from main import create_window, launch_options
+    from utils.config_manager import ConfigManager
+
+    app = QApplication.instance() or QApplication([])
+    env, cli = tmp_path / "env", tmp_path / "cli"
+    env.mkdir()
+    cli.mkdir()
+    monkeypatch.setenv("NPA_START_DIR", str(env))
+    monkeypatch.delenv("NPA_EVENT_DIR", raising=False)
+    before = ConfigManager().get_recent_folders()
+    options, _ = launch_options(["--start-dir", str(cli)])
+    w = create_window(options)
+    try:
+        assert w.current_folder == str(cli)
+        assert ConfigManager().get_recent_folders() == before
+        w._open_recent_folder(str(env))
+        w._open_recent_folder(str(cli))
+        assert ConfigManager().get_recent_folders()[:2] == [str(cli), str(env)]
+    finally:
+        result_events.stop()
+        w.close()
+        app.processEvents()
+
+
+def test_pending_snapshot_only_uses_matching_verified_digest(window, tmp_path, slow_hash, monkeypatch):
+    from core.result_events import Source
+    from gui.components.psd_analyzer import psd_analyzer_dialog as psd
+    from tests.test_b3_context import _compute_spectrum
+
+    path = tmp_path / "raw.h5"
+    link = tmp_path / "linked.h5"
+    link.symlink_to(recording(path))
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    entered, release = slow_hash
+    _open_while_verifying(window, link, entered)
+    dialog = psd.PSDAnalyzerDialog(window)
+    assert dialog.set_data(window.analysis_context())
+    _compute_spectrum(dialog)
+    assert dialog._result["event_source"].sha256 is None
+    monkeypatch.setattr(psd, "choose_export_file", lambda *a: (str(tmp_path / "spectrum.csv"), ""))
+
+    def export():
+        dialog.export_psd()
+        row = read(tmp_path)[-1]
+        assert row["type"] == "result.psd_exported"
+        assert row["origin"]["sha256"] == row["source_sha256"]
+        return row["source_sha256"]
+
+    assert export() is None
+    release.set()
+    _wait_until(lambda: window._verification is None)
+    assert window.data_processor.source_sha256 == digest
+    assert export() == digest
+    stat = path.stat()
+    other = tmp_path / "other.h5"
+    other.write_bytes(path.read_bytes())
+    os.utime(other, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    original = dialog._result["event_source"]
+    dialog._result["event_source"] = Source.capture(other)
+    assert export() is None  # Same size and modification time, different path.
+    dialog._result["event_source"] = original
+    with path.open("r+b") as stream:
+        stream.write(b"changed")
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 2_000_000_000))
+    assert export() is None  # Same size, different modification time.
+    with path.open("ab") as stream:
+        stream.write(b"x")
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert export() is None  # Same modification time, different size.
+    dialog.close()
+
+
+def test_image_loaded(window, tmp_path, wait_for_background):
+    from PyQt6.QtGui import QImage
+
+    path = tmp_path / "image.png"
+    image = QImage(16, 16, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.white)
+    assert image.save(str(path))
+    assert window._start_file_load(str(path), image=True)
+    wait_for_background(window)
+    event = read(tmp_path)[-1]
+    assert event["type"] == "data.loaded" and event["file_type"] == "png"
+    assert event["source"] == str(path.resolve()) and event["source_rel"] == path.name
+    assert event["sampling_rate"] is None and event["channels"] == []
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_records_without_single_source(window, tmp_path, library, count, make_package, write_lda):
+    from api.service import Service
+    from core.analysis.exchange import import_package
+
+    service = Service(library)
+    for i in range(count):
+        source = write_lda(tmp_path / f"source{i}.tdms", seed=i)
+        directory, _ = make_package(lda=source)
+        run = import_package(directory, library)
+        service.save_version(run["run_id"], "reviewed")
+    assert service.export_records(tmp_path, tmp_path / "bundle.json")["datasets"] == count
+    event = read(tmp_path)[-1]
+    assert event["type"] == "result.workbench_records_exported"
+    for key in ("source", "source_rel", "source_sha256", "origin", "input_save_id", "previous_event"):
+        assert event[key] is None
+
+
+def test_kept_spectrum_after_file_switch(window, tmp_path, monkeypatch):
+    from gui.components.psd_analyzer import psd_analyzer_dialog as psd
+    from tests.test_b3_context import _compute_spectrum
+
+    first = verified_load(window, recording(tmp_path / "a.h5"))
+    dialog = psd.PSDAnalyzerDialog(window)
+    dialog.set_data(first)
+    _compute_spectrum(dialog)
+    dialog._keep_btn.click()
+    dialog.set_data(verified_load(window, recording(tmp_path / "b.h5", offset=5)))
+    _compute_spectrum(dialog)
+    assert dialog.context.source_name == "b.h5"
+    monkeypatch.setattr(psd.QMenu, "exec", lambda menu, pos: menu.actions()[0])
+    monkeypatch.setattr(psd, "choose_export_file", lambda *a: (str(tmp_path / "kept.csv"), ""))
+    items = dialog._kept_list
+    dialog._kept_menu(items.visualItemRect(items.item(0)).center())
+    event = read(tmp_path)[-1]
+    assert event["type"] == "result.psd_exported" and event["source_rel"] == "a.h5"
+    assert event["source_sha256"] == first.event_source.sha256
+    assert event["previous_event"] == first.event_source.previous_event
+    dialog.close()
+
+
+def test_state_label_dialog_full_export(window, tmp_path, monkeypatch):
+    from gui.components.histogram.histogram_dialog import HistogramDialog
+    from gui.components.histogram.state_label.state_label_dialog import StateLabelExportDialog
+
+    source = tmp_path / "levels.h5"
+    with h5py.File(source, "w") as h:
+        h.attrs["sampling_rate"] = 1000.
+        h["Current"] = np.tile(np.repeat([1., 2.], 200), 5) + np.random.default_rng(7).normal(0., .03, 2000)
+    hist = HistogramDialog(window)
+    hist.set_data(verified_load(window, source))
+    hist.open_state_label_dialog()
+    dialog = hist.state_label_dialog
+    dialog.run_hmm_analysis()
+    assert dialog.plot_canvas.hmm_result is not None
+    folder = tmp_path / "analysis"
+    monkeypatch.setattr(StateLabelExportDialog, "exec", lambda self: self.DialogCode.Accepted)
+    monkeypatch.setattr(StateLabelExportDialog, "get_export_path", lambda self: str(folder))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a: pytest.fail(str(a[-1])))
+    dialog.export_analysis_results()
+    event = read(tmp_path)[-1]
+    assert event["type"] == "result.state_label_exported" and event["complete"]
+    assert event["source"] == str(source.resolve()) and event["channels"][0]["key"] == "Current"
+    assert event["parameters"] == {"n_states": len(dialog.current_params), "method": "hmm"}
+    outputs = event["outputs"]
+    assert outputs[0]["kind"] == "dir" and outputs[0]["path"] == str(folder.resolve())
+    assert {Path(o["path"]).name for o in outputs[1:]} == {
+        "raw_and_fitted_data.csv", "state_statistics.csv", "transition_counts.csv",
+        "transition_rates_per_s.csv", "analysis_summary.txt", "state_label_plot.png", "state_label_plot.pdf"}
+    assert all(Path(o["path"]).stat().st_size > 0 for o in outputs[1:])
+    dialog.close()
+    hist.close()

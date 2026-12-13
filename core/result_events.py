@@ -1,6 +1,6 @@
 """npa-results/1 writer. Only the application entry point starts a session."""
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 import json
 import logging
@@ -63,6 +63,13 @@ class Source:
     inherited: dict | None = None
     previous_event: str | None = None
     saved: bool = False
+    mtime_ns: int | None = None
+
+    @property
+    def stamp(self):
+        if self.path and self.size is not None and self.mtime_ns is not None:
+            return self.path, self.size, self.mtime_ns
+        return None
 
     @classmethod
     def capture(cls, path, digest=None):
@@ -70,10 +77,10 @@ class Source:
             return cls()
         path = os.path.realpath(path)
         try:
-            size = os.path.getsize(path)
+            stat = os.stat(path)
         except OSError:
-            size = None
-        return cls(path, size, digest or None)
+            return cls(path, sha256=digest or None)
+        return cls(path, stat.st_size, digest or None, mtime_ns=stat.st_mtime_ns)
 
     def origin(self):
         if self.saved:
@@ -173,6 +180,15 @@ class _Session:
         self.started = False
         self.ended = False
         self.partial_line = False
+        self.verified = {}  # Latest verified (stamp, digest) per resolved source path.
+
+    def _backfill(self, source):
+        if source.sha256 is not None or source.stamp is None:
+            return source
+        entry = self.verified.get(source.path)
+        if entry and entry[0] == source.stamp == Source.capture(source.path).stamp:
+            return replace(source, sha256=entry[1])
+        return source
 
     def append(self, kind, label, event_id, source, fields):
         self.seq += 1
@@ -182,6 +198,9 @@ class _Session:
         if source is not None:
             if callable(source):
                 source = source()
+            # Main uses the processor directly. Analysis tools retain earlier snapshots.
+            if kind.startswith("result.") and kind != "result.h5_saved":
+                source = self._backfill(source)
             row.update(source.fields())
         # Collect optional metadata inside the same failure boundary as disk I/O.
         row.update({k: value() if callable(value) else value for k, value in fields.items()})
@@ -240,6 +259,14 @@ def start(directory=None, start_dir=None, title="", notify=None):
     _start_dir = os.path.realpath(start_dir) if start_dir else None
     _session = _Session(directory, title, notify) if directory else None
     return emit("session.started", "Session started")
+
+
+def register_verified(stamp, digest):
+    """Publish only successful main-window checks, scoped to the active session."""
+    session = _session
+    if session and stamp and digest:
+        with session.lock:
+            session.verified[stamp[0]] = (stamp, digest)
 
 
 def enabled():

@@ -1,4 +1,5 @@
 """Check the version before tagging or verify a tagged checkout."""
+import argparse
 import re
 import sys
 from pathlib import Path
@@ -10,6 +11,10 @@ from core.version_info import current_version, valid_release
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-tag", action="store_true",
+                        help="Require a clean checkout at the exact release tag")
+    args = parser.parse_args()
     info = current_version()
     print(info.status_text)
     errors = []
@@ -29,6 +34,8 @@ def main():
     for tag in info.version_tags:
         if tag != f"v{info.release}":
             errors.append(f"Unexpected tag on HEAD: {tag} (expected v{info.release})")
+    if args.require_tag and not info.is_release and not errors:
+        errors.append(f"Missing required tag v{info.release} on HEAD")
     for error in errors:
         print(error, file=sys.stderr)
     return int(bool(errors))

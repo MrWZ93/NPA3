@@ -26,13 +26,11 @@ def valid_release(version: str) -> bool:
 
 def _git(root, *args):
     # A parent process (e.g. a hook) may point Git at a different checkout.
-    env = os.environ.copy()
-    for key in ("GIT_INDEX_FILE", "GIT_COMMON_DIR"):
-        env.pop(key, None)
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     return subprocess.run(
         ["git", "--no-optional-locks", "--git-dir=.git", "--work-tree=.", *args],
         cwd=root, env=env,
-        check=True, capture_output=True, text=True, timeout=1,
+        check=True, capture_output=True, text=True, timeout=3,
     ).stdout.strip()
 
 
@@ -58,7 +56,7 @@ def _snapshot(root):
         # Version detection must never prevent startup or saving.
         commit, tags, modified = None, (), False
 
-    release = valid_release(APP_VERSION) and f"v{APP_VERSION}" in tags and not modified
+    release = valid_release(APP_VERSION) and tags == (f"v{APP_VERSION}",) and not modified
     display = APP_VERSION if release else f"{APP_VERSION}-dev"
     status = f"NPA v{display}"
     if not release:

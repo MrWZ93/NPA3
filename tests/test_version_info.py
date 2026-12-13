@@ -86,6 +86,25 @@ def test_wrong_tag_and_same_named_branch(repo):
     check_version(repo)
 
 
+def test_conflicting_version_tags_are_not_a_release(repo):
+    git(repo, "tag", f"v{APP_VERSION}")
+    git(repo, "tag", "v0.0.1", "-m", "conflict")
+    check_version(repo)
+
+
+def test_git_environment_cannot_redirect_checkout(repo, monkeypatch):
+    from core.version_info import current_version
+
+    git(repo, "tag", f"v{APP_VERSION}")
+    commit = git(repo, "rev-parse", "HEAD")[:7]
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", str(repo / "missing-objects"))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(repo / "other-index"))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "invalid")
+    info = current_version(repo)
+    assert info.is_release and info.commit == commit
+    assert info.status_text == f"NPA v{APP_VERSION}"
+
+
 def test_process_snapshot(repo):
     from core.version_info import current_version
 
@@ -114,7 +133,7 @@ def test_unresolved_head(repo, monkeypatch, output):
 
 
 @pytest.mark.parametrize("failure", [
-    FileNotFoundError("git"), subprocess.TimeoutExpired("git", 1), RuntimeError("unavailable"),
+    FileNotFoundError("git"), subprocess.TimeoutExpired("git", 3), RuntimeError("unavailable"),
     subprocess.CalledProcessError(1, "git"),
 ])
 def test_git_failure(repo, monkeypatch, failure):
@@ -128,7 +147,23 @@ def test_git_failure(repo, monkeypatch, failure):
     check_version(repo, verified=False)
     assert len(calls) == 1
     assert Path(calls[0]["cwd"]) == repo
-    assert 0 < calls[0]["timeout"] <= 1
+    assert calls[0]["timeout"] == 3
+
+
+def test_status_timeout_after_tag_match_is_unverified(repo, monkeypatch):
+    git(repo, "tag", f"v{APP_VERSION}")
+    run = subprocess.run
+    timeouts = []
+
+    def timeout_on_status(command, **kwargs):
+        timeouts.append(kwargs["timeout"])
+        if "status" in command:
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", timeout_on_status)
+    check_version(repo, verified=False)
+    assert timeouts == [3, 3, 3]
 
 
 def test_import_does_not_probe_or_load_qt():
@@ -139,17 +174,19 @@ def fail(*args, **kwargs):
 subprocess.Popen = fail
 import core.version_info
 assert 'PyQt6' not in sys.modules
-"""], check=True)
+"""], cwd=Path(__file__).resolve().parents[1], check=True)
 
 
-def run_check(repo, version=APP_VERSION):
+def run_check(repo, version=APP_VERSION, *, require_tag=False):
     source = Path(__file__).resolve().parents[1]
     for name in ("core/version_info.py", "scripts/check_release_version.py"):
         (repo / name).parent.mkdir(exist_ok=True)
         shutil.copyfile(source / name, repo / name)
     (repo / "core/__init__.py").write_text(f'APP_VERSION = "{version}"\nAPP_STAGE = "B9.0"\n')
-    return subprocess.run([sys.executable, str(repo / "scripts/check_release_version.py")],
-                          capture_output=True, text=True, cwd=repo.parent)
+    command = [sys.executable, str(repo / "scripts/check_release_version.py")]
+    if require_tag:
+        command.append("--require-tag")
+    return subprocess.run(command, capture_output=True, text=True, cwd=repo.parent)
 
 
 @pytest.mark.parametrize("tags,success", [
@@ -162,9 +199,32 @@ def test_check_head_tags(repo, tags, success):
     result = run_check(repo)
     assert (result.returncode == 0) is success, result.stderr
     expected = f"NPA v{APP_VERSION}"
-    if f"v{APP_VERSION}" not in tags:
+    if tags != [f"v{APP_VERSION}"]:
         expected += f'-dev · {git(repo, "rev-parse", "HEAD")[:7]}'
     assert expected in result.stdout.splitlines()
+
+
+def test_require_tag_rejects_clean_untagged_commit(repo):
+    result = run_check(repo, require_tag=True)
+    assert result.returncode != 0
+    assert f"v{APP_VERSION}" in result.stderr
+    assert f"NPA v{APP_VERSION}-dev" in result.stdout
+
+
+def test_require_tag_accepts_clean_release(repo):
+    git(repo, "tag", f"v{APP_VERSION}", "-m", "release")
+    result = run_check(repo, require_tag=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"NPA v{APP_VERSION}"
+
+
+def test_require_tag_rejects_modified_release(repo):
+    git(repo, "tag", f"v{APP_VERSION}")
+    (repo / "CHANGELOG.md").write_text(f"## {APP_VERSION}\n")
+    result = run_check(repo, require_tag=True)
+    assert result.returncode != 0
+    assert "uncommitted" in result.stderr
+    assert " · modified" in result.stdout
 
 
 @pytest.mark.parametrize("version,heading,error", [

@@ -9,7 +9,6 @@ import os
 import json
 import secrets
 import sys
-import subprocess
 from copy import deepcopy
 import numpy as np
 
@@ -23,7 +22,7 @@ from PyQt6.QtGui import QFont, QIcon, QAction, QPainter, QPixmap, QColor, QPen
 # 导入样式
 from gui.styles import (app_style, main_window_style, STATUS_BAR_STYLE,
                         PREVIEW_VERSION_STYLE, UI, GAP, empty_state)
-from gui import APP_VERSION, APP_STAGE
+from core.version_info import current_version
 from PyQt6.QtCore import Qt, QDir, QSize, QFileInfo, QTimer, QPointF, pyqtSignal, QEvent, QThreadPool
 from gui.channel_units import ChannelUnitsDialog
 from gui.background_job import BackgroundJob
@@ -70,26 +69,6 @@ from gui.main_window_extension import setup_menu_bar, show_about
 logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
-
-
-def _detect_release_branch():
-    """Best-effort startup probe, independent of the launch working directory."""
-    try:
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        # Don't inherit a containing repository's branch in unpacked releases.
-        if not os.path.exists(os.path.join(root, '.git')):
-            return None
-        result = subprocess.run(
-            ['git', 'rev-parse', '--abbrev-ref', 'HEAD'],
-            cwd=root,
-            capture_output=True, text=True, timeout=1,
-        )
-        if result.returncode != 0:
-            return None
-        branch = result.stdout.strip()
-        return branch if branch and branch != 'HEAD' else None
-    except Exception:
-        return None
 
 
 def _reload_stamp(path):
@@ -663,15 +642,9 @@ class FileExplorerApp(QMainWindow):
         self.statusBar.setSizeGripEnabled(False)
         
         # 状态栏右侧固定显示版本
-        branch = _detect_release_branch()
-        version_text = f"NPA v{APP_VERSION}"
-        preview = branch and branch not in ('main', 'stable')
-        if branch == 'stable':
-            version_text += f" · Stable {APP_STAGE}"
-        elif preview:
-            version_text += f" · Test {APP_STAGE}"
-        version_label = QLabel(version_text)
-        if preview:
+        self.version_info = current_version()
+        version_label = QLabel(self.version_info.status_text)
+        if not self.version_info.is_release:
             version_label.setStyleSheet(PREVIEW_VERSION_STYLE)
         self.statusBar.addPermanentWidget(version_label)
         

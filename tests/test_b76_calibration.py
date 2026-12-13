@@ -440,6 +440,8 @@ def test_local_reload_round_trip(window, tmp_path, wait_for_background):
     names = ("A", "B", "I (nA)", "ai0")
     for file in ("first.h5", "second.h5"):
         with h5py.File(tmp_path / file, "w") as h:
+            # Distinct acquisitions must differ in bytes, since copies share a record.
+            h.attrs["acquisition"] = int(file == "second.h5")
             for name in names:
                 h[name] = np.full(32, .2)
             h["I (nA)"].attrs["unit_string"] = "pA"

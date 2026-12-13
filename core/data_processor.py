@@ -295,14 +295,14 @@ class FileDataProcessor:
         return self._fingerprint[0]
 
     def save_processed_data(self, data, save_path, *, user_units=None, local_units=None, steps=None,
-                            cancelled_wait=False, calibration=None):
+                            cancelled_wait=False, calibration=None, display_names=None):
         """保存处理后的数据为H5格式"""
         try:
             fingerprint = ("", provenance.CANCELLED_WAIT) if cancelled_wait else self._fingerprint
             save_verified_h5(data, save_path, self.file_path, self.file_type, self.sampling_rate,
                              user_units=user_units, local_units=local_units, steps=steps,
                              parent=self.source_record, fingerprint_result=fingerprint, calibration=calibration,
-                             source_channels=self.source_channels)
+                             source_channels=self.source_channels, display_names=display_names)
             return True, "Data saved successfully"
         except Exception as e:
             return False, f"Save error: {save_error_reason(e)}"

@@ -81,7 +81,7 @@ class HistogramController:
             )
             
             if channel_name:
-                self.view.status_bar.showMessage(f"Selected channel: {channel_name}")
+                self.view.status_bar.showMessage(f"Selected channel: {info.display_name or channel_name}")
                 
         except Exception as e:
             ErrorHandler.handle_error(

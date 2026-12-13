@@ -12,8 +12,14 @@ class AnalysisSourceTitle:
     def describe_channels(self, *combos):
         for combo in combos:
             for i in range(combo.count()):
-                info = self.context.channels[combo.itemText(i)]
+                name = combo.itemText(i)
+                info = self.context.channels[name]
+                combo.setItemData(i, name)
+                if info.display_name:
+                    combo.setItemText(i, info.display_name)
                 hint = "Visible in View" if info.visible else "Hidden in View"
+                if info.display_name:
+                    hint += f" · Original: {name}"
                 if info.unit_hint:
                     hint += f" · {info.unit_hint}"
                 combo.setItemData(i, hint, Qt.ItemDataRole.ToolTipRole)

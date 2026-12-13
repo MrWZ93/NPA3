@@ -111,6 +111,7 @@ class ChannelViewSlice:
     raw_stride: int = 1
     points_only: bool = False
     data_unit: str | None = None
+    display_name: str = ""
 
 
 # ------------------------------------------------------------------------------
@@ -234,7 +235,8 @@ class ResolvedChannel:
     label: str
 
 
-def resolve_channel(raw_name: str, ov: "ChannelOverride | None", data_unit: str | None = None) -> ResolvedChannel:
+def resolve_channel(raw_name: str, ov: "ChannelOverride | None", data_unit: str | None = None,
+                    display_name: str = "") -> ResolvedChannel:
     """合并通道名推断与用户覆盖，得到导出所需的单位、倍数与标签。"""
     guess_q, guess_unit = guess_channel_quantity(raw_name, data_unit)
     if ov is None:
@@ -253,7 +255,9 @@ def resolve_channel(raw_name: str, ov: "ChannelOverride | None", data_unit: str 
         display_unit = data_unit
     custom_symbol = ov.symbol.strip() if same_quantity else ""
 
-    if quantity == "other":
+    if display_name:
+        symbol = custom_symbol or display_name
+    elif quantity == "other":
         symbol = custom_symbol or re.sub(r"\s*[\(\[][^\)\]]*[\)\]]\s*$", "", clean_channel_label(raw_name))
     else:
         symbol = custom_symbol or spec["symbol"]
@@ -537,6 +541,10 @@ def extract_visible_slices(
     heights = getattr(visualizer, "subplot_heights", {}) or {}
     time_fallback = getattr(visualizer, "current_time_axis", None)
 
+    def display_name(name):
+        info = getattr(visualizer, "channel_infos", {}).get(name)
+        return info.display_name if info else ""
+
     def resolved_unit(name):
         info = getattr(visualizer, "channel_infos", {}).get(name)
         return info.unit if info and (info.unit or info.conflict) else None
@@ -577,6 +585,7 @@ def extract_visible_slices(
             slices.append(
                 ChannelViewSlice(
                     raw_name=str(ch),
+                    display_name=display_name(ch),
                     data_unit=resolved_unit(ch),
                     x=xs,
                     y=ys,
@@ -601,6 +610,7 @@ def extract_visible_slices(
             return [
                 ChannelViewSlice(
                     raw_name="Data",
+                    display_name=display_name("Channel 1"),
                     data_unit=resolved_unit("Channel 1"),
                     x=xs,
                     y=ys,
@@ -627,6 +637,7 @@ def extract_visible_slices(
                 slices.append(
                     ChannelViewSlice(
                         raw_name=str(name),
+                        display_name=display_name(name),
                         data_unit=resolved_unit(name),
                         x=xs,
                         y=ys,
@@ -873,7 +884,7 @@ def render_publication_figure(
     for s in slices:
         ov = config.channel_overrides.get(s.raw_name)
         if ov is None or ov.visible:
-            active.append((s, ov, resolve_channel(s.raw_name, ov, s.data_unit)))
+            active.append((s, ov, resolve_channel(s.raw_name, ov, s.data_unit, s.display_name)))
     if not active:
         raise ValueError("No visible channels selected for export")
 

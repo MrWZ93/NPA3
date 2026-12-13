@@ -30,6 +30,8 @@ def setup_menu_bar(self):
     undo_key = self.undo_processing_action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
     self.processing_tab.undo_button.setText(f'Undo  {undo_key}')
     action(file_menu, 'Set Default Path', self.set_default_path)
+    action(file_menu, 'Records Sync Folder…', self.choose_records_folder)
+    action(file_menu, 'Clear Records Sync Folder', lambda: self.set_records_folder(""))
     file_menu.addSeparator()
     action(file_menu, 'Quit', self.close, QKeySequence.StandardKey.Quit, QAction.MenuRole.QuitRole)
 

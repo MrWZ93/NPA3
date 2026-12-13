@@ -22,11 +22,14 @@ class LdaRecording(dict):
 
     def __init__(self, signals, elapsed=(), positions=None):
         super().__init__(signals)
+        self.display_names = {}
         self.elapsed = np.asarray(elapsed, dtype=float)
         self.positions = positions if positions is not None else {}
 
     def with_signals(self, signals):
-        return LdaRecording(signals, self.elapsed, self.positions)
+        result = LdaRecording(signals, self.elapsed, self.positions)
+        result.display_names = self.display_names.copy()
+        return result
 
     def currents_in_na(self):
         factors = {"pA": 0.001, "nA": 1.0, "μA": 1e3, "mA": 1e6, "A": 1e9}
@@ -134,7 +137,7 @@ def _physical_values(channel, samples, history):
     return data
 
 
-def read_lda_tdms(tdms, limit):
+def read_lda_tdms(tdms, limit, *, unloaded=None):
     props = tdms.properties
     groups = {group.name: group for group in tdms.groups()}
     if "Raw" not in groups or not groups["Raw"].channels():
@@ -167,6 +170,12 @@ def read_lda_tdms(tdms, limit):
         else:
             values = _physical_values(channel, samples, history)
         signals[label] = values
+    if unloaded is not None and limit is not None:
+        for channel in (channels + commands)[limit:]:
+            label = f"{channel.name} ({channel.properties.get('physical_unit', '')})"
+            if label in signals or label in unloaded:
+                label = f"{channel.properties.get('channel_id', '')}/{label}"
+            unloaded.append(label)
     signals["Time"] = (samples - int(props.get("start_sample", 0))) / rate
     elapsed, positions = _read_stage(groups.get("XE Stage"))
     info = {"Schema": SCHEMA, "Sample Points": count, "Groups": len(groups),

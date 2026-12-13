@@ -416,7 +416,8 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         # 默认选电流通道（如果能从名字判断）
         self.describe_channels(self._channel_combo)
         choices = context.defaults(channels)
-        self._channel_combo.setCurrentText(next((c for c in choices if "curr" in c.lower()), choices[0]))
+        selected = next((c for c in choices if "curr" in (context.channels[c].display_name or c).lower()), choices[0])
+        self._channel_combo.setCurrentIndex(self._channel_combo.findData(selected))
         self._loading = False
 
         self._source_lbl.setText(source_name)
@@ -425,13 +426,13 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         return True
 
     def _channel(self):
-        return self._data.get(self._channel_combo.currentText())
+        return self._data.get(self._channel_combo.currentData())
 
     def _curve_color(self):
         return trace_color(self._channel_combo.currentText())
 
     def _unit(self):
-        info = self.context.channels[self._channel_combo.currentText()]
+        info = self.context.channels[self._channel_combo.currentData()]
         return info.unit or info.custom_label
 
     def _analysis_slice(self):
@@ -598,7 +599,7 @@ class PSDAnalyzerDialog(AnalysisSourceTitle, QDialog):
         job = {
             "channel": self._channel_combo.currentText(),
             "unit": self._unit(),
-            "custom": bool(self.context.channels[self._channel_combo.currentText()].custom_label),
+            "custom": bool(self.context.channels[self._channel_combo.currentData()].custom_label),
             "fs": fs,
             "nperseg": int(nperseg),
             "window": self._window_combo.currentText(),

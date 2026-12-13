@@ -41,3 +41,4 @@ def _load_abf(self, file_path, max_data_channels=None):
     # Store the sampling rate
     self.sampling_rate = abf.dataRate
     self._update_processors_sampling_rate()
+    return tuple(f"Channel {i+1}" for i in range(count, abf.channelCount))

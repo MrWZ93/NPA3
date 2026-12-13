@@ -4,6 +4,7 @@ from PyQt6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QGridLayout, 
                              QLabel, QScrollArea, QVBoxLayout, QWidget)
 
 from core.calibration import calibration
+from core.file_channels import validate_names
 from core.units import UNIT_SCALES
 
 
@@ -37,6 +38,8 @@ class ChannelUnitsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Channel Calibration")
         self.channels = channels
+        self.names = {}
+        self.action = "edit"
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Physical value = raw value × gain. Unknown acquisition units assume V.\n"
                                 "Locked files already contain physical values. Recalibrate the original source before saving."))
@@ -54,10 +57,14 @@ class ChannelUnitsDialog(QDialog):
             grid.addWidget(label, row, column)
             return label
 
-        for column, heading in enumerate(("Channel", "Raw unit", "Gain", "Unit", "Preview")):
+        for column, heading in enumerate(("Original channel", "Raw unit", "Gain", "Unit", "Preview", "Name")):
             cell(0, column, heading)
         for row, (name, info) in enumerate(channels.items(), 1):
             label = cell(row, 0, name)
+            field = self.names[name] = QLineEdit(info.display_name)
+            field.setPlaceholderText(name)
+            field.setToolTip("Original channel: " + name)
+            grid.addWidget(field, row, 5)
             if info.lock_reason:
                 cell(row, 1, info.raw_unit if info.gain else "—")
                 cell(row, 2, str(info.gain) if info.gain else "—")
@@ -92,10 +99,43 @@ class ChannelUnitsDialog(QDialog):
         layout.addWidget(scroll)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
                                    QDialogButtonBox.StandardButton.Cancel)
+        self.saved_labels = QLabel()
+        self.overwrite = QLabel()
+        for label in (self.saved_labels, self.overwrite):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        self.error = QLabel()
+        self.error.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.error)
+        role = QDialogButtonBox.ButtonRole.ActionRole
+        self.forget_button = buttons.addButton("Forget for this file", role)
+        self.forget_button.clicked.connect(lambda: self._choose("forget"))
+        self.apply_button = buttons.addButton("Apply saved record", role)
+        self.refresh_record()
+        self.apply_button.clicked.connect(lambda: self._choose("apply"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.resize(780, min(520, 185 + 48 * len(channels)))
+        self.resize(940, min(520, 215 + 48 * len(channels)))
+
+    def refresh_record(self):
+        parent = self.parent()
+        snapshot = getattr(parent, "_saved_record", {})
+        rows = getattr(parent, "_record_rows", {})
+        labels = [f"{name} → {row['display_name']}" for name, row in rows.items() if row["display_name"]]
+        original = [f"{k} → {row['display_name'] or k}" for k, row in snapshot.items()
+                    if row["display_name"] != rows.get(k, {}).get("display_name")]
+        if original:
+            labels.append("Apply restores: " + ", ".join(original))
+        self.saved_labels.setText("Saved names: " + ", ".join(labels) if labels else "")
+        self.saved_labels.setVisible(bool(labels))
+        self.apply_button.setVisible(bool(snapshot))
+        self.apply_button.setEnabled(not getattr(parent, "_snapshot_conflict", ""))
+        overwritten = sorted(set(snapshot) & getattr(parent, "_edited_channels", set()))
+        self.overwrite.setText("Apply will overwrite edits to: " + ", ".join(overwritten) if overwritten else "")
+        self.overwrite.setVisible(bool(overwritten))
+        self.error.setText(getattr(parent, "_name_error", ""))
 
     def _preview(self, name):
         combo = self.choices[name]
@@ -124,7 +164,32 @@ class ChannelUnitsDialog(QDialog):
             changes[name] = calibration(text, unit) if unit else None
         return changes
 
+    def _choose(self, action):
+        if action == "apply":
+            parent = self.parent()
+            try:
+                parent._validate_record_names(parent._snapshot_names())
+            except ValueError as exc:
+                self.error.setText(str(exc))
+                return
+        self.action = action
+        super().accept()
+
+    def name_changes(self):
+        names = {k: v.text().strip() for k, v in self.names.items()}
+        validate_names(names, getattr(self.parent(), "_reserved_channels", ()))
+        changes = {k: v for k, v in names.items() if v != self.channels[k].display_name}
+        check = getattr(self.parent(), "_validate_record_names", None)
+        if check:
+            check(changes)
+        return changes
+
     def accept(self):
+        try:
+            self.name_changes()
+        except ValueError as exc:
+            self.error.setText(str(exc))
+            return
         try:
             self.calibrations()
         except ValueError as exc:

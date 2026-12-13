@@ -1,5 +1,5 @@
 """Analysis snapshots. Replay replaces arrays, so only the channel map needs copying."""
-from dataclasses import InitVar, dataclass, field
+from dataclasses import InitVar, dataclass, field, replace
 import os
 import re
 
@@ -35,6 +35,7 @@ class ChannelInfo:
     raw_unit: str = "V"
     assumed: bool = False
     lock_reason: str = ""
+    display_name: str = ""
 
     @property
     def calibration_text(self):
@@ -59,6 +60,7 @@ class ChannelInfo:
         return hint
 
     def label(self, name):
+        name = self.display_name or name
         suffix = unit_from_channel_name(name)
         if suffix and normalize_unit(suffix) == normalize_unit(self.unit):
             return name
@@ -80,10 +82,13 @@ class H5Signals(dict):
 
     def __init__(self, signals=(), units=None):
         super().__init__(signals)
+        self.display_names = {}
         self.units = units if units is not None else {}
 
     def with_signals(self, signals):
-        return H5Signals(signals, {k: v for k, v in self.units.items() if k in signals})
+        result = H5Signals(signals, {k: v for k, v in self.units.items() if k in signals})
+        result.display_names = self.display_names.copy()
+        return result
 
 
 def bare_name(name):
@@ -166,11 +171,12 @@ class DataContext:
     source: InitVar[dict | np.ndarray | None] = None
     user_units: InitVar[dict | None] = None
     local_units: InitVar[dict | None] = None
+    display_names: InitVar[dict | None] = None
     channels: dict[str, ChannelInfo] = field(init=False)
     array_shape: tuple | None = field(init=False)
     visible_names: tuple[str, ...] = field(init=False)
 
-    def __post_init__(self, visible, source, user_units, local_units):
+    def __post_init__(self, visible, source, user_units, local_units, display_names):
         signals = signal_map(self.data)
         shape = self.data.shape if isinstance(self.data, np.ndarray) else None
         # The canvas calls a single vector "Data". Matrix selections preserve View order.
@@ -183,6 +189,9 @@ class DataContext:
                             visible=visible is None or k in visible)
             for k in signals
         }
+        aliases = {**getattr(metadata, "display_names", {}), **(display_names or {})}
+        for name in channels.keys() & aliases.keys():
+            channels[name] = replace(channels[name], display_name=aliases[name])
         names = visible if shape and visible else signals
         object.__setattr__(self, "array_shape", shape)
         object.__setattr__(self, "visible_names", tuple(k for k in names if k in channels and channels[k].visible))

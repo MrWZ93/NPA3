@@ -32,10 +32,13 @@ def wait_for_background():
 
 def pytest_configure(config):
     """Protect collection/module fixtures too, before application imports run."""
+    config._record_file = Path(__file__).resolve().parents[1] / 'records/file_channels.json'
+    config._record_before = _record_snapshot(config._record_file)
     config._npa_sandbox = tempfile.TemporaryDirectory(prefix='npa-pytest-')
     config._npa_env = pytest.MonkeyPatch()
     root = Path(config._npa_sandbox.name)
     for key, value in {
+        'NPA_RECORDS_DIR': root / 'records',
         'HOME': root,
         'NPA_CONFIG_DIR': root / '.npa',
         'NPA_LIBRARY_DIR': root / '.npa' / 'analysis',
@@ -44,6 +47,14 @@ def pytest_configure(config):
         'QT_QPA_PLATFORM': 'offscreen',
     }.items():
         config._npa_env.setenv(key, str(value))
+
+
+def _record_snapshot(path):
+    return (path.read_bytes(), path.stat().st_mtime_ns) if path.exists() else None
+
+
+def pytest_sessionfinish(session, exitstatus):
+    assert _record_snapshot(session.config._record_file) == session.config._record_before
 
 
 def pytest_unconfigure(config):
@@ -58,6 +69,7 @@ def isolated_user_data(tmp_path, monkeypatch):
     home, work, directory = tmp_path / 'home', tmp_path / 'work', tmp_path / 'config'
     for path in (home, work, directory):
         path.mkdir(exist_ok=True)
+    monkeypatch.setenv('NPA_RECORDS_DIR', str(tmp_path / 'records'))
     monkeypatch.setenv('HOME', str(home))
     monkeypatch.setenv('NPA_CONFIG_DIR', str(directory))
     monkeypatch.setenv('NPA_LIBRARY_DIR', str(directory / 'analysis'))

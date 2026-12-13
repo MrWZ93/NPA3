@@ -68,12 +68,14 @@ def _unit_attrs(info, record=None):
     return {}
 
 
-def _write_datasets(h5, data, user_units, local_units, calibration):
+def _write_datasets(h5, data, user_units, local_units, calibration, display_names=None):
     """Retain references to the original arrays and expected unit attributes."""
-    if isinstance(data, LdaRecording):
-        return data.write_h5(h5)
+    aliases = getattr(data, "display_names", {}) if display_names is None else display_names
     datasets = {}
-    if isinstance(data, dict):
+    if isinstance(data, LdaRecording):
+        h5.attrs.update(data.h5_root_attrs())
+        datasets = data.h5_datasets()
+    elif isinstance(data, dict):
         for name, values in data.items():
             if isinstance(values, np.ndarray):
                 saved = None if name.lower() == "time" else user_units
@@ -88,6 +90,9 @@ def _write_datasets(h5, data, user_units, local_units, calibration):
     if not datasets:
         raise _SaveError("No data to save")
     for name, (values, attrs) in datasets.items():
+        key = "Channel 1" if isinstance(data, np.ndarray) and data.ndim == 1 else name
+        if aliases.get(key):
+            attrs["display_name"] = aliases[key]
         h5.create_dataset(name, data=values).attrs.update(attrs)
     return datasets
 
@@ -132,7 +137,7 @@ def verify_replay_arrays(h5, data):
 
 def save_verified_h5(data, destination, source, source_type, sampling_rate, *,
                      user_units, local_units, steps, parent, fingerprint_result, calibration=None,
-                     source_channels=None):
+                     source_channels=None, display_names=None):
     with _save_stage("permission_check"):
         destination = Path(os.path.realpath(destination))
         existing = destination.exists()
@@ -162,7 +167,7 @@ def save_verified_h5(data, destination, source, source_type, sampling_rate, *,
                 attrs["source_channels"] = json.dumps(source_channels, ensure_ascii=False)
             with h5py.File(temporary, "w") as h5:
                 h5.attrs.update(attrs)
-                expected = _write_datasets(h5, data, user_units, local_units, calibration or {})
+                expected = _write_datasets(h5, data, user_units, local_units, calibration or {}, display_names)
             if isinstance(data, LdaRecording):
                 attrs.update(data.h5_root_attrs())
         with _save_stage("readback"):

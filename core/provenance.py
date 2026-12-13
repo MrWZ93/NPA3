@@ -10,7 +10,8 @@ import re
 
 import numpy as np
 
-from core import APP_STAGE, APP_VERSION
+from core import APP_STAGE
+from core.version_info import current_version
 from core.calibration import calibration, uses_legacy_voltage_gain
 from core.loaders.common import _is_time_channel
 from core.processing_ops import ProcessingOp
@@ -182,6 +183,7 @@ def read_provenance(attrs):
 
 
 def provenance_attrs(source, fingerprint_result, data, steps, parent, records=None):
+    version = current_version()
     digest, error = fingerprint_result
     processing = _processing(steps, parent)
     if records:
@@ -195,7 +197,8 @@ def provenance_attrs(source, fingerprint_result, data, steps, parent, records=No
     return {
         "source_file": ntpath.basename(os.fsdecode(source)),
         "source_sha256": digest,
-        "npa_version": APP_VERSION,
+        "npa_version": version.display,
+        "npa_commit": version.commit or "",
         "npa_stage": APP_STAGE,
         "processing_json": json.dumps(processing, ensure_ascii=False, allow_nan=False),
         "channels": json.dumps(channels, ensure_ascii=False),

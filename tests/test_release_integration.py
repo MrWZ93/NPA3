@@ -6,7 +6,8 @@ import h5py
 import numpy as np
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
-from core import APP_STAGE, APP_VERSION
+from core import APP_STAGE
+from core.version_info import current_version
 from core.processing_chain import replay_saved_h5
 from core.processing_ops import ProcessingOp
 from tests.test_b4_navigation import window
@@ -86,7 +87,8 @@ def test_calibrate_fill_shift_conductance_and_resave(window, tmp_path, monkeypat
                     assert ctx.channels[name].unit == units[name]
                     assert ctx.data[name].tobytes() == values.tobytes(), name
 
-            assert h.attrs["npa_version"] == APP_VERSION
+            assert h.attrs["npa_version"] == current_version().display
+            assert h.attrs["npa_commit"] == (current_version().commit or "")
             assert h.attrs["npa_stage"] == APP_STAGE
             assert h.attrs["source_file"] == source.name
             digest = hashlib.sha256(source.read_bytes()).hexdigest()
@@ -101,5 +103,5 @@ def test_calibrate_fill_shift_conductance_and_resave(window, tmp_path, monkeypat
             else:
                 assert not history.get("calibration")
             parent = dict(source_file=source.name, source_sha256=digest,
-                          npa_version=APP_VERSION, processing=history)
+                          npa_version=current_version().display, processing=history)
         source = target
